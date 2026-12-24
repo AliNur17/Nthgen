@@ -309,7 +309,7 @@ export class App {
       h('p', {}, 'Nthgen lets you build an environment and an agent, give it sensors, actions and rewards, then evolve a neural network brain. Work left to right through the modes in the top bar.'),
       h('div', { class: 'btn-row', style: 'margin-bottom:12px' }, btn('Take the tour', () => { document.querySelector('.modal-back')?.remove(); this.tour(); }, { icon: 'help', cls: 'primary' }), btn('Command palette', () => { document.querySelector('.modal-back')?.remove(); this.cmds.palette(); }, { icon: 'cmd' })),
       h('h3', { style: 'margin:8px 0 4px' }, 'Mouse'),
-      h('table', { class: 'data-table' }, h('tbody', {}, [['Left click', 'Select (Shift adds to selection)'], ['Left drag (Box tool)', 'Box select'], ['Middle drag / Alt + left drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom'], ['Timeline: Ctrl + wheel', 'Zoom time; Shift + wheel scrolls']].map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))),
+      h('table', { class: 'data-table' }, h('tbody', {}, [['Left click', 'Select (Shift adds to selection)'], ['Left drag (Box tool)', 'Box select'], ['Left drag on empty space (Select, Joint tool) / middle drag / Alt + left drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom'], ['Timeline: Ctrl + wheel', 'Zoom time; Shift + wheel scrolls']].map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))),
       ...[...groups].map(([g, cs]) => h('div', {}, h('h3', { style: 'margin:12px 0 4px' }, g), h('table', { class: 'data-table' }, h('tbody', {}, cs.map(c => h('tr', {}, h('td', {}, c.label), h('td', {}, h('kbd', {}, c.keys!)))))))),
       h('p', { style: 'margin-top:12px;color:var(--text-2)' }, `Nthgen · project schema v${SCHEMA_VERSION} · projects are stored in this browser (IndexedDB). Export files to back them up or move them.`),
     ], [{ label: 'Close', cls: 'primary' }], { wide: true });
@@ -405,7 +405,7 @@ export class App {
   private toolItems(): (ToolItem | null)[] {
     const on = (id: ToolId) => () => this.tools.tool === id;
     return [
-      { cmd: 'tool.select', icon: 'select', name: 'Select', desc: 'Pick objects, joints and zones.', use: 'Click to select, Shift+click to add. Works in every mode.', activeWhen: on('select') },
+      { cmd: 'tool.select', icon: 'select', name: 'Select', desc: 'Pick objects, joints and zones.', use: 'Click to select, Shift+click to add. Drag empty space to orbit the view. Works in every mode.', activeWhen: on('select') },
       { cmd: 'tool.boxselect', icon: 'box', name: 'Box select', desc: 'Select everything inside a dragged rectangle.', use: 'Drag in the viewport. Shift adds to the selection. In edit mode it selects points.', activeWhen: on('boxselect') },
       { cmd: 'tool.move', icon: 'move', name: 'Move', desc: 'Translate the selection with an on-screen gizmo.', use: 'Drag an arrow to move along one axis, a square for a plane. Snaps when Snap is on.', activeWhen: on('move') },
       { cmd: 'tool.rotate', icon: 'rotate', name: 'Rotate', desc: 'Rotate the selection.', use: 'Drag a ring of the gizmo.', activeWhen: on('rotate') },

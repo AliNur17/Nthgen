@@ -51,7 +51,9 @@ export function lineChart(title: string, series: Series[], opts: { height?: numb
     const y0 = ticks[0], y1 = ticks[ticks.length - 1];
     const X = (i: number) => L + (n <= 1 ? (W - L - R) / 2 : (i / (n - 1)) * (W - L - R));
     const Y = (v: number) => T + (1 - (v - y0) / (y1 - y0 || 1)) * (H - T - B);
-    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${title} line chart` });
+    // fixed height: first drawn off-page at a guessed width and redrawn once measured, so it must not change height
+    // in between (that resized the page around it and the browser shifted its scroll position)
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': `${title} line chart` });
     for (const t of ticks) {
       svg.append(s('line', { class: 'gridline', x1: L, x2: W - R, y1: Y(t), y2: Y(t) }));
       const tx = s('text', { x: L - 4, y: Y(t) + 3, 'text-anchor': 'end' }); tx.textContent = fmt(t); tx.setAttribute('class', 'axis-t'); svg.append(tx);

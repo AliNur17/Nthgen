@@ -8,7 +8,7 @@ interface Step { sel: string; title: string; text: string; mode?: AppMode }
 const STEPS: Step[] = [
   { sel: '.modes', title: 'One project, seven modes', text: 'Build the world, Rig the body, Animate with keyframes, set up the Experiment, Train, then Analyze. Every mode edits the same project.' },
   { sel: '#toolbar', title: 'Tools', text: 'Select and transform, add shapes, draw points and lines, mark objectives, place joints. Hover any tool to see what it does and its shortcut.', mode: 'build' },
-  { sel: '#viewport-wrap', title: 'The viewport', text: 'Left-click selects. Middle-drag (or Alt+left-drag) orbits, right-drag pans, wheel zooms. F frames the selection.', mode: 'build' },
+  { sel: '#viewport-wrap', title: 'The viewport', text: 'Left-click selects. Drag empty space (or middle-drag, or Alt+left-drag) to orbit, right-drag pans, wheel zooms. F frames the selection.', mode: 'build' },
   { sel: '#tree', title: 'Hierarchy', text: 'Everything in the scene: agents with their joints, objects grouped by collection. Drag to re-parent, double-click to rename, eye and lock to hide or protect.' },
   { sel: '#side', title: 'Inspector', text: 'Settings for whatever is selected. Hover the ? next to a field label for an explanation.' },
   { sel: '.timeline', title: 'Timeline', text: 'Keyframes and time ranges. Ranges decide when objects, joints, rewards or particles are active during an episode.', mode: 'animate' },

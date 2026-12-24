@@ -26,12 +26,17 @@ export class Tools {
   private measurePts: Vec3[] = [];
   private measureEl: HTMLElement | null = null;
   private gizmoStart: { kind: string; data: unknown } | null = null;
+  private orbiting = false;
   onChange = () => {};
 
   constructor(private vp: Viewport) {
     const el = vp.renderer.domElement;
-    // Alt+left-drag orbits (for touchpads without a middle button); runs before OrbitControls via capture.
-    vp.host.addEventListener('pointerdown', e => { vp.controls.mouseButtons.LEFT = (e.altKey ? THREE.MOUSE.ROTATE : null) as unknown as THREE.MOUSE; }, true);
+    // Left-drag orbits with Alt anywhere, and from empty space in the Select and Joint tools: touchpads have no middle
+    // button. Runs before OrbitControls via capture.
+    vp.host.addEventListener('pointerdown', e => {
+      this.orbiting = e.target === el && e.button === 0 && (e.altKey || this.emptySpaceDrag(e));
+      vp.controls.mouseButtons.LEFT = (this.orbiting ? THREE.MOUSE.ROTATE : null) as unknown as THREE.MOUSE;
+    }, true);
     el.addEventListener('pointerdown', e => this.onDown(e));
     el.addEventListener('pointermove', e => this.onMove(e));
     el.addEventListener('pointerup', e => this.onUp(e));
@@ -46,6 +51,10 @@ export class Tools {
     if (this.isDrawing && this.draft.length) this.cancelDraft();
     this.tool = t; this.measurePts = []; this.measureEl?.remove(); this.measureEl = null; this.drawPreview();
     this.attachGizmo(); this.onChange(); store.emit('tool');
+  }
+  /** A press on nothing pickable, in a tool where dragging over empty space has no other meaning. */
+  private emptySpaceDrag(e: PointerEvent) {
+    return (this.tool === 'select' || this.tool === 'joint') && !store.meshSel && !(this.vp.gizmo as unknown as { axis: string | null }).axis && !this.vp.pick(e);
   }
   get isDrawing() { return this.tool === 'points' || this.tool === 'lines' || this.tool === 'polygon'; }
 
@@ -76,7 +85,7 @@ export class Tools {
     if (this.isDrawing && this.draft.length) { const p = this.planeHit(e); if (p) this.drawPreview(p); }
     if (!this.down) return;
     const dx = e.clientX - this.down.x, dy = e.clientY - this.down.y;
-    if ((this.tool === 'select' || this.tool === 'boxselect' || this.tool === 'move' || this.tool === 'rotate' || this.tool === 'scale') && Math.hypot(dx, dy) > 5) {
+    if (!this.orbiting && (this.tool === 'select' || this.tool === 'boxselect' || this.tool === 'move' || this.tool === 'rotate' || this.tool === 'scale') && Math.hypot(dx, dy) > 5) {
       const r = this.vp.renderer.domElement.getBoundingClientRect();
       this.boxEl ??= this.vp.host.appendChild(h('div', { class: 'box-select' }));
       Object.assign(this.boxEl.style, { left: Math.min(e.clientX, this.down.x) - r.left + 'px', top: Math.min(e.clientY, this.down.y) - r.top + 'px', width: Math.abs(dx) + 'px', height: Math.abs(dy) + 'px' });

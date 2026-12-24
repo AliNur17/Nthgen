@@ -1,5 +1,5 @@
 // Train mode: configuration, controls, live metrics and charts. Owns the TrainingSession.
-import { h, clear, section, btn, note, guard, toast, selectField, numField, checkField, promptDialog } from './dom';
+import { h, section, btn, note, guard, toast, selectField, numField, checkField, promptDialog } from './dom';
 import { store } from '../app/Store';
 import { TrainingSession, type Individual } from '../training/TrainingSession';
 import { lineChart, barChart } from './Charts';
@@ -95,11 +95,11 @@ export class TrainPanel {
 
   render() {
     const scroll = this.el.parentElement?.scrollTop ?? 0;
-    clear(this.el);
     const s = this.tc.session, cfg = store.project.training, st = s.state, running = st === 'running' || st === 'paused';
     const last = s.stats[s.stats.length - 1];
     const upd = (label: string, fn: () => void) => guard(() => store.commit(label, fn));
-    this.el.append(
+    // swapped in one step (no emptying first), so the sidebar keeps its scroll position
+    this.el.replaceChildren(
       h('div', { class: 'status-strip' }, h('span', { class: 'state ' + st }, st), h('span', {}, running || s.gen ? `Generation ${s.gen}${cfg.generations ? ' / ' + cfg.generations : ''}` : 'Not started'), h('span', { class: 'spacer' }), running ? h('span', { style: 'color:var(--text-2)' }, s.workerCount ? `${s.workerCount} workers` : 'main thread') : null),
       h('div', { class: 'pad' },
         st === 'error' ? note(s.error, 'error') : null,
@@ -147,7 +147,8 @@ export class TrainPanel {
         checkField('Vary spawn each generation', cfg.randomizeSpawn, v => upd('Randomize spawn', () => { cfg.randomizeSpawn = v; })),
       ], { open: !running && !s.gen }),
     );
-    requestAnimationFrame(() => { if (this.el.parentElement) this.el.parentElement.scrollTop = scroll; });
+    const sc = this.el.parentElement;
+    if (sc && sc.scrollTop !== scroll) sc.scrollTop = scroll; // only when clamped: setting it cancels a scroll in progress
   }
 
   private metrics(l: NonNullable<TrainController['session']['stats'][number]>, gen: number) {

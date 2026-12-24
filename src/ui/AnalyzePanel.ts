@@ -1,5 +1,5 @@
 // Analyze mode: dashboard over the live session or saved runs, run comparison, and the brain viewer/editor.
-import { h, clear, btn, guard, toast, confirmDialog, promptDialog, note, numField } from './dom';
+import { h, btn, guard, toast, confirmDialog, promptDialog, note, numField } from './dom';
 import { store } from '../app/Store';
 import { lineChart, barChart } from './Charts';
 import { downloadText } from '../persistence/ProjectStorage';
@@ -36,8 +36,14 @@ export class AnalyzePanel {
   }
 
   render() {
-    const scroll = this.el.scrollTop;
-    clear(this.el);
+    // built off-page and swapped in one step: emptying the panel first collapses it and resets its scroll position
+    const scroll = this.el.scrollTop, out = document.createDocumentFragment();
+    this.build(out);
+    this.el.replaceChildren(out);
+    if (this.el.scrollTop !== scroll) this.el.scrollTop = scroll; // only when clamped: setting it cancels a scroll in progress
+  }
+
+  private build(out: DocumentFragment) {
     const p = store.project, cur = this.current(), stats = cur.stats;
     const srcSel = h('select', { 'aria-label': 'Data source' }, h('option', { value: 'session' }, `Current session (${this.tc.session.stats.length} gen)`), p.runs.map(r => h('option', { value: r.id }, `${r.name} (${r.stats.length} gen)`)));
     srcSel.value = this.source;
@@ -48,7 +54,7 @@ export class AnalyzePanel {
     slider.addEventListener('input', () => { this.gen = +slider.value === stats.length - 1 ? -1 : +slider.value; this.render(); });
     const agent = p.agents.find(a => a.id === p.training.agentId) ?? p.agents[0];
     const shape = agent ? brainShape(agent) : null;
-    this.el.append(h('div', { class: 'analyze-head' },
+    out.append(h('div', { class: 'analyze-head' },
       h('h2', {}, 'Analysis'), srcSel,
       stats.length ? h('span', { class: 'lbl', style: 'color:var(--text-2)' }, `Generation ${g?.gen ?? 0}${this.gen < 0 ? ' (latest)' : ''}`) : null,
       stats.length > 1 ? slider : null,
@@ -57,14 +63,14 @@ export class AnalyzePanel {
       btn('Export JSON', () => guard(() => { if (!stats.length) throw new Error('No data to export yet.'); downloadText(`${cur.name}.json`, JSON.stringify(cur.run ?? { name: cur.name, stats, champion: cur.champion }, null, 1)); }), { icon: 'download', cls: 'small' }),
     ));
     if (!stats.length) {
-      this.el.append(h('div', { class: 'empty', style: 'padding:60px' }, 'No training data yet.', h('br'), 'Train in Train mode, then come back here to see how the population improved.', h('br'), h('br'), btn('Go to Train mode', () => store.setMode('train'), { cls: 'primary' })));
-      this.el.append(this.runsPanel());
+      out.append(h('div', { class: 'empty', style: 'padding:60px' }, 'No training data yet.', h('br'), 'Train in Train mode, then come back here to see how the population improved.', h('br'), h('br'), btn('Go to Train mode', () => store.setMode('train'), { cls: 'primary' })));
+      out.append(this.runsPanel());
       return;
     }
     const panel = (cls: string, ...kids: (Node | null)[]) => h('div', { class: 'panel ' + cls }, ...kids);
     const fit = stats.map(s => s.best);
     const improving = fit.length > 5 ? fit[fit.length - 1] - fit[Math.max(0, fit.length - 11)] : 0;
-    this.el.append(h('div', { class: 'dash' },
+    out.append(h('div', { class: 'dash' },
       panel('span2', lineChart('Fitness per generation', [{ name: 'Best', values: fit, slot: 0 }, { name: 'Average', values: stats.map(s => s.avg), slot: 1 }, { name: 'Median', values: stats.map(s => s.median), slot: 3, dashed: true }, { name: 'Worst', values: stats.map(s => s.worst), slot: 2 }], { xLabel: 'Generation', height: 190, marker: gi }),
         fit.length > 15 && Math.abs(improving) < 1e-3 * Math.max(1, Math.abs(fit[fit.length - 1])) ? note('Best fitness has not improved for 10 generations. Try a larger mutation amount, a different reward, or a new seed.', 'warn') : null),
       panel('', lineChart('Success rates (%)', [{ name: 'Survival', values: stats.map(s => s.survival * 100), slot: 0 }, { name: 'Goal reached', values: stats.map(s => s.completion * 100), slot: 1 }], { xLabel: 'Generation', marker: gi })),
@@ -81,7 +87,6 @@ export class AnalyzePanel {
       this.compareChart(),
       this.runsPanel(),
     ));
-    this.el.scrollTop = scroll;
   }
 
   private compareChart() {

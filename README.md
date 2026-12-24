@@ -50,7 +50,7 @@ A first-run tour (reopen from Help) and a getting-started checklist walk you thr
 
 ### Mouse
 
-Left click selects (Shift adds). Middle-drag or Alt+left-drag orbits, right-drag pans, wheel zooms. In the timeline, Ctrl+wheel zooms time and Shift+wheel scrolls it.
+Left click selects (Shift adds). Dragging empty space with the Select or Joint tool orbits, as do middle-drag and Alt+left-drag anywhere; right-drag pans, wheel zooms. In the timeline, Ctrl+wheel zooms time and Shift+wheel scrolls it.
 
 ### Keyboard shortcuts
 
