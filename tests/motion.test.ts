@@ -244,7 +244,11 @@ describe('thrust action', () => {
     a.actions = [Object.assign(newAction('thrust', [c!.id]), { dof: 2 })]; // the pod's Z axis
     const sim = new Sim(p, a.id, null, { jitter: 0 }); sim.manualActions = [0.5];
     const r0 = sim.bodyPos(r.id), gap0 = v3.dist(r0, sim.bodyPos(c!.id));
-    for (let i = 0; i < 60; i++) sim.step();
+    for (let i = 0; i < 59; i++) sim.step();
+    const q = sim.bodyQuat(c!.id); sim.step(); // the push uses the pod's rotation at the start of the step
+    // the exhaust visual reads this: the pushed body, its world push axis and the level
+    expect(sim.thrusts).toEqual([{ actionId: a.actions[0].id, jointId: c!.id, dir: expect.any(Array), u: 0.5 }]);
+    near(sim.thrusts[0].dir, quat.rotate(q, [0, 0, 1]), 1e-6);
     const r1 = sim.bodyPos(r.id);
     expect(r1[2] - r0[2]).toBeGreaterThan(0.5); // the root moved though only the pod was pushed
     expect(Math.abs(v3.dist(r1, sim.bodyPos(c!.id)) - gap0)).toBeLessThan(0.01); // still welded

@@ -12,6 +12,11 @@ import { worldTransform, zoneCenter } from '../scene/SceneUtil';
 import { rangeActive, trackValue } from '../animation/Timeline';
 import { toast } from '../ui/dom';
 import { centroid } from '../geometry/MeshData';
+import { newEmitter } from '../model/defaults';
+import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
+
+// thrust exhaust: a short, fast flame; rate and speed are at output 1 and scale with the thrust level
+const EXHAUST = { rate: 140, speed: 3, spread: 12, gravity: 0, drag: 1.5, lifespan: 0.35, size: 0.12, sizeEnd: 0.02, maxParticles: 300 };
 
 export type BrainSource = 'auto' | 'random' | 'saved' | 'champion' | 'manual';
 export interface WatchItem { genome: Genome; seed: number; label: string }
@@ -81,7 +86,7 @@ export class SimController {
   private setSims(sims: Sim[], kind: 'preview' | 'watch') {
     for (const s of this.sims) s.dispose();
     this.sims = sims; this.kind = kind; this.paused = false; this.acc = 0; this.lastOutcome = ''; this.firedThresholds.clear();
-    this.vp.particles.clear();
+    this.vp.particles.clear(); this.clearExhaust();
     this.vp.setSims(sims);
     for (const s of sims.slice(0, 1)) this.handleEvents(s.events);
     store.emit('sim');
@@ -90,7 +95,7 @@ export class SimController {
   stop() {
     for (const s of this.sims) s.dispose();
     this.sims = []; this.kind = 'none'; this.paused = false;
-    this.vp.setSims([]); this.vp.particles.clear(); this.vp.sync();
+    this.vp.setSims([]); this.vp.particles.clear(); this.clearExhaust(); this.vp.sync();
     store.emit('sim');
   }
   restart() { if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : 'random'); }
@@ -99,7 +104,7 @@ export class SimController {
 
   private advance() {
     let alive = false;
-    this.sims.forEach((s, i) => { if (!s.done) { s.step(); alive = true; if (i === 0) this.handleEvents(s.events); } });
+    this.sims.forEach((s, i) => { if (!s.done) { s.step(); alive = true; if (i === 0) { this.handleEvents(s.events); this.emitExhaust(s); } } });
     return alive;
   }
 
@@ -175,6 +180,26 @@ export class SimController {
       sources.set(o.id, { at: this.emitterPos(o), continuous });
     }
     this.vp.particles.update(this.paused ? 0 : dt * Math.min(this.speed, 4), sources);
+    this.vp.exhaust.maxTotal = store.prefs.maxParticles;
+    this.vp.exhaust.update(this.paused ? 0 : dt * Math.min(this.speed, 4), new Map());
+  }
+
+  private exhaustDefs = new Map<string, SceneObject>(); private exhaustAcc = new Map<string, number>();
+  private clearExhaust() { this.exhaustDefs.clear(); this.exhaustAcc.clear(); this.vp.exhaust.sync([]); }
+
+  /** One flame per thrust action of the main agent: out of its body against the push, denser and faster the harder it pushes. */
+  private emitExhaust(s: Sim) {
+    if (!this.vp.overlays.particles) return;
+    for (const t of s.thrusts) {
+      const mag = Math.min(2, Math.abs(t.u)); if (mag < 0.02) continue;
+      let def = this.exhaustDefs.get(t.actionId);
+      if (!def) { def = newEmitter(); def.id = t.actionId; Object.assign(def.emitter!, PARTICLE_PRESETS.fire, EXHAUST); this.exhaustDefs.set(t.actionId, def); this.vp.exhaust.sync([...this.exhaustDefs.values()]); }
+      const e = def.emitter!, k = t.u > 0 ? -1 : 1; // exhaust leaves against the push
+      e.direction = [t.dir[0] * k, t.dir[1] * k, t.dir[2] * k]; e.speed = EXHAUST.speed * (0.5 + mag / 2);
+      const n = (this.exhaustAcc.get(t.actionId) ?? 0) + EXHAUST.rate * mag * s.dt, whole = Math.floor(n);
+      this.exhaustAcc.set(t.actionId, n - whole);
+      if (whole) this.vp.exhaust.emit(t.actionId, whole, s.bodyPos(t.jointId));
+    }
   }
 
   private handleEvents(evs: SimEvent[]) {

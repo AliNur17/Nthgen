@@ -38,6 +38,8 @@ export class Sim {
   actionLabels: string[] = []; actionValues: number[] = [];
   energy = 0; collisions = 0;
   events: SimEvent[] = [];
+  /** This step's thrust actions: body, world push direction (unit) and level, for the exhaust visual. */
+  thrusts: { actionId: string; jointId: string; dir: Vec3; u: number }[] = [];
   rays: { from: Vec3; to: Vec3; hit: boolean }[] = [];
   readonly bodies = new Map<string, RAPIER.RigidBody>();
   readonly envBodies = new Map<string, RAPIER.RigidBody>();
@@ -420,7 +422,7 @@ export class Sim {
   step() {
     if (this.done) return;
     const a = this.agent, frame = this.frame();
-    this.events = [];
+    this.events = []; this.thrusts = [];
     // brain
     let raw: number[] = [];
     if (this.manualActions) raw = this.manualActions;
@@ -541,6 +543,7 @@ export class Sim {
         const dir = quat.rotate(this.bodyQuat(id), AXES[clamp(Math.round(act.dof), 0, 2)]);
         // a force, not an impulse: it is integrated with gravity, so a thrust of exactly 1 hovers instead of creeping upward
         this.bodies.get(id)!.addForce(vec(v3.mul(dir, u * this.totalMass * 9.81)), true);
+        this.thrusts.push({ actionId: act.id, jointId: id, dir, u });
         break;
       }
       case 'custom': break;

@@ -29,6 +29,7 @@ export class Viewport {
   readonly gizmo: TransformControls;
   readonly gizmoProxy = new THREE.Object3D();
   readonly particles: ParticleField;
+  readonly exhaust: ParticleField; // thrust plumes: one pool per thrust action, not tied to scene emitters
   readonly drawLayer = new THREE.Group();
   shading: Shading = 'material';
   overlays: Overlays = { grid: true, axes: true, skeleton: true, limits: true, collision: false, sensors: true, rewards: true, particles: true, paths: true };
@@ -86,6 +87,7 @@ export class Viewport {
     this.defaultLight = new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 1.2);
     this.scene.add(this.grid, this.axes, this.ground, this.defaultLight, this.objRoot, this.agentRoot, this.overlayRoot, this.selRoot, this.simRoot, this.editRoot, this.drawLayer);
     this.particles = new ParticleField(this.scene);
+    this.exhaust = new ParticleField(this.scene);
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -100,7 +102,7 @@ export class Viewport {
     this.persp.aspect = w / h; this.persp.updateProjectionMatrix();
     const d = this.persp.position.distanceTo(this.controls.target) * 0.45, a = w / h;
     Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix();
-    this.particles.setHeight(h);
+    this.particles.setHeight(h); this.exhaust.setHeight(h);
   }
   get isOrtho() { return this.camera === this.ortho; }
   setOrtho(on: boolean) {
