@@ -157,6 +157,7 @@ export interface ActionDef {
   id: ID; name: string; type: ActionType;
   jointIds: ID[];           // target joints (flap uses several)
   dof: number;              // which axis of a ball joint (0 x, 1 y, 2 z); 0 for hinges and sliders; for thrust, the body's push axis
+  mount?: Vec3;             // thrust only: where the thruster sits, in the body's own coordinates from its node; unset = on its surface, on the push axis
   targetId: ID | null;      // emitter for particleEvent
   min: number; max: number; defaultValue: number;
   scale: number;

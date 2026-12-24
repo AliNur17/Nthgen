@@ -164,9 +164,20 @@ function bodyBounds(a: AgentDef, jointId: string, f: { p: Vec3; q: Quat }) {
   for (const pt of a.parts.filter(x => x.jointId === jointId)) {
     const pr = quat.fromEulerDeg(pt.rotation), at = (v: Vec3) => v3.add(f.p, quat.rotate(f.q, v3.add(pt.offset, quat.rotate(pr, v))));
     if (pt.mesh?.V.length) for (const v of pt.mesh.V) pts.push(at(v));
-    else { const r = Math.max(...pt.size) / 2; pts.push(at([-r, -r, -r]), at([r, r, r])); }
+    else { // the same extents as the part's collider, all eight corners so rotated parts are covered
+      const [x, y, z] = pt.size, e: Vec3 = pt.shape === 'box' ? [x / 2, y / 2, z / 2] : pt.shape === 'sphere' ? [x / 2, x / 2, x / 2] : pt.shape === 'mesh' ? [0.05, 0.05, 0.05] : [x / 2, y / 2, x / 2];
+      for (let k = 0; k < 8; k++) pts.push(at([k & 1 ? e[0] : -e[0], k & 2 ? e[1] : -e[1], k & 4 ? e[2] : -e[2]]));
+    }
   }
   return bounds(pts.length ? pts : [f.p]);
+}
+
+/** Where a body's push axis, through the middle of its geometry, leaves it on the exhaust side (against a push of sign dir),
+ *  in the body's own coordinates. shortcut: the box around its parts, not the exact surface; upgrade if odd meshes show the flame off the skin. */
+export function thrustSurface(a: AgentDef, jointId: string, axis: number, dir = 1): Vec3 {
+  const b = bodyBounds(a, jointId, { p: [0, 0, 0], q: [0, 0, 0, 1] }), m = v3.mul(v3.add(b.min, b.max), 0.5);
+  m[axis] = dir < 0 ? b.max[axis] : b.min[axis];
+  return m;
 }
 
 /** A world point as agent-space coordinates fixed to body pj, whose world frame is par (any pose). */

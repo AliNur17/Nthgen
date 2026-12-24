@@ -50,7 +50,7 @@ function normalize(p: Record<string, unknown>): Project {
     })),
     agents: arr<Project['agents'][number]>(p.agents).filter(a => a && typeof a.id === 'string').map(a => ({
       ...a, joints: arr<Project['agents'][number]['joints'][number]>(a.joints).map(j => ({ ...j, kind: j.kind ?? 'hinge', pivot: j.pivot ?? null })), parts: arr(a.parts), sensors: arr(a.sensors),
-      actions: arr<Project['agents'][number]['actions'][number]>(a.actions).map(x => ({ ...x, dof: x.dof ?? 0 })),
+      actions: arr<Project['agents'][number]['actions'][number]>(a.actions).map(x => ({ ...x, dof: x.dof ?? 0, mount: Array.isArray(x.mount) && x.mount.length === 3 ? x.mount.map(v => num(v, 0)) as typeof x.mount : undefined })),
       brain: fill<Project['agents'][number]['brain']>({ hidden: [12], activation: 'tanh' }, a.brain), savedBrain: a.savedBrain ?? null,
       failure: fill<Project['agents'][number]['failure']>({ fallHeight: 0, maxTilt: 0, tiltJointId: null, hazardEnds: true, boundaryEnds: true, goalEnds: true }, a.failure),
       spawn: fill<Project['agents'][number]['spawn']>({ p: [0, 1, 0], r: [0, 0, 0], jitter: 0 }, a.spawn), visible: a.visible !== false, locked: !!a.locked, meta: a.meta ?? {},

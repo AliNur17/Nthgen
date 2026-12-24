@@ -39,7 +39,7 @@ export class Sim {
   energy = 0; collisions = 0;
   events: SimEvent[] = [];
   /** This step's thrust actions: body, world push direction (unit) and level, for the exhaust visual. */
-  thrusts: { actionId: string; jointId: string; dir: Vec3; u: number }[] = [];
+  thrusts: { actionId: string; jointId: string; axis: number; dir: Vec3; u: number; at: Vec3 | null }[] = [];
   rays: { from: Vec3; to: Vec3; hit: boolean }[] = [];
   readonly bodies = new Map<string, RAPIER.RigidBody>();
   readonly envBodies = new Map<string, RAPIER.RigidBody>();
@@ -432,7 +432,7 @@ export class Sim {
     const aiTarget = new Map<string, number>(), aiOffset = new Map<string, number>();
     this.actionValues = [];
     let stepEnergy = 0;
-    for (const b of this.bodies.values()) b.resetForces(false); // forces persist in Rapier; thrust adds them afresh each step
+    for (const b of this.bodies.values()) b.resetForces(false), b.resetTorques(false); // these persist in Rapier; thrust adds them afresh each step
     a.actions.filter(x => x.enabled).forEach((act, k) => {
       let u = raw[k] ?? act.defaultValue;
       if (!this.brain && !this.manualActions) u = act.defaultValue;
@@ -537,13 +537,15 @@ export class Sim {
         break;
       }
       case 'thrust': {
-        // a push on one body along its own axis, at its centre of mass. Any body, stiff (welded) joints included: the joints
-        // carry it to the rest of the model. 1 = the whole agent's weight in standard gravity, so one thruster can lift it.
-        const id = act.jointIds.find(k => this.bodies.has(k)) ?? this.rootId();
-        const dir = quat.rotate(this.bodyQuat(id), AXES[clamp(Math.round(act.dof), 0, 2)]);
+        // a push on one body along its own axis, at its mount or else its centre of mass. Any body, stiff (welded) joints included:
+        // the joints carry it to the rest of the model. 1 = the whole agent's weight in standard gravity, so one thruster can lift it.
+        const id = act.jointIds.find(k => this.bodies.has(k)) ?? this.rootId(), axis = clamp(Math.round(act.dof), 0, 2), q = this.bodyQuat(id);
+        const dir = quat.rotate(q, AXES[axis]), f = vec(v3.mul(dir, u * this.totalMass * 9.81)), b = this.bodies.get(id)!;
+        // mounted off the push axis it also twists the body, like a real thruster
+        const at = act.mount ? v3.add(this.bodyPos(id), quat.rotate(q, act.mount)) : null;
         // a force, not an impulse: it is integrated with gravity, so a thrust of exactly 1 hovers instead of creeping upward
-        this.bodies.get(id)!.addForce(vec(v3.mul(dir, u * this.totalMass * 9.81)), true);
-        this.thrusts.push({ actionId: act.id, jointId: id, dir, u });
+        if (at) b.addForceAtPoint(f, vec(at), true); else b.addForce(f, true);
+        this.thrusts.push({ actionId: act.id, jointId: id, axis, dir, u, at });
         break;
       }
       case 'custom': break;

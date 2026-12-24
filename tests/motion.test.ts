@@ -2,7 +2,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { initPhysics, Sim } from '../src/physics/Sim';
 import { TEMPLATES } from '../src/templates/templates';
-import { agentFromObject, ballQuat, childTransform, forwardKinematics, jointById, linkObject, toBodySpace } from '../src/skeleton/Skeleton';
+import { agentFromObject, ballQuat, childTransform, forwardKinematics, jointById, linkObject, thrustSurface, toBodySpace } from '../src/skeleton/Skeleton';
+import { migrate } from '../src/persistence/Serializer';
 import { box, centerOfMass } from '../src/geometry/MeshData';
 import { newAction, newAgent, newJoint, newPart, newPrimitive, newProject, newSensor } from '../src/model/defaults';
 import { sensorLabels, undrivenDofs } from '../src/agents/AgentIO';
@@ -247,11 +248,47 @@ describe('thrust action', () => {
     for (let i = 0; i < 59; i++) sim.step();
     const q = sim.bodyQuat(c!.id); sim.step(); // the push uses the pod's rotation at the start of the step
     // the exhaust visual reads this: the pushed body, its world push axis and the level
-    expect(sim.thrusts).toEqual([{ actionId: a.actions[0].id, jointId: c!.id, dir: expect.any(Array), u: 0.5 }]);
+    expect(sim.thrusts).toEqual([{ actionId: a.actions[0].id, jointId: c!.id, axis: 2, dir: expect.any(Array), u: 0.5, at: null }]);
     near(sim.thrusts[0].dir, quat.rotate(q, [0, 0, 1]), 1e-6);
     const r1 = sim.bodyPos(r.id);
     expect(r1[2] - r0[2]).toBeGreaterThan(0.5); // the root moved though only the pod was pushed
     expect(Math.abs(v3.dist(r1, sim.bodyPos(c!.id)) - gap0)).toBeLessThan(0.01); // still welded
     sim.dispose();
+  });
+  it('with no mount, the flame starts on the surface opposite the push', () => {
+    const { a, r } = rig(0, false); // a 0.4 m box
+    expect(thrustSurface(a, r.id, 1)).toEqual([0, -0.2, 0]);    // pushing up: out of the bottom
+    expect(thrustSurface(a, r.id, 1, -1)).toEqual([0, 0.2, 0]); // pushing down: out of the top
+    expect(thrustSurface(a, r.id, 0)).toEqual([-0.2, 0, 0]);
+    a.parts[0].size = [1, 0.2, 0.5]; // a flat slab: its real faces, not a cube around it
+    expect(thrustSurface(a, r.id, 1)).toEqual([0, -0.1, 0]);
+    a.parts[0].rotation = [0, 0, 90]; // stood on end
+    near(thrustSurface(a, r.id, 1), [0, -0.5, 0], 1e-9);
+  });
+  it('a mount off the push axis twists the body; on the axis it only pushes', () => {
+    const fly = (mount: Vec3) => {
+      const { p, a, r } = rig(0, false);
+      a.actions = [Object.assign(newAction('thrust', [r.id]), { dof: 1, mount })];
+      const sim = new Sim(p, a.id, null, { jitter: 0 }); sim.manualActions = [0.2];
+      for (let i = 0; i < 29; i++) sim.step();
+      const pos = sim.bodyPos(r.id), q = sim.bodyQuat(r.id); sim.step();
+      const at = sim.thrusts[0].at!, turned = 2 * Math.acos(Math.min(1, Math.abs(sim.bodyQuat(r.id)[3])));
+      sim.dispose();
+      return { at, want: v3.add(pos, quat.rotate(q, mount)), turned };
+    };
+    const side = fly([0.2, 0, 0]), under = fly([0, -0.2, 0]);
+    near(side.at, side.want, 1e-6); near(under.at, under.want, 1e-6); // pushed (and the flame starts) at the mount
+    expect(side.turned).toBeGreaterThan(0.5);
+    expect(under.turned).toBeLessThan(1e-6);
+  });
+  it('a loaded mount is cleaned: bad numbers become 0, a non-vector is dropped', () => {
+    const p = newProject(), a = newAgent('Jet', [0, 1, 0]);
+    a.actions = [newAction('thrust', []), newAction('thrust', [])];
+    p.agents = [a];
+    const raw = JSON.parse(JSON.stringify(p));
+    raw.agents[0].actions[0].mount = ['x', 0.5, null]; raw.agents[0].actions[1].mount = 'up';
+    const acts = migrate(raw).agents[0].actions;
+    expect(acts[0].mount).toEqual([0, 0.5, 0]);
+    expect(acts[1].mount).toBeUndefined();
   });
 });

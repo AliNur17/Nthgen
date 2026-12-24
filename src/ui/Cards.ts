@@ -1,10 +1,11 @@
 // Editors for sensors, actions and reward rules. Each field change is one undo step.
-import { h, numField, selectField, textField, checkField, vecField, icon, guard, note } from './dom';
+import { h, numField, selectField, textField, checkField, vecField, icon, guard, note, btn } from './dom';
 import { store } from '../app/Store';
 import type { ActionDef, AgentDef, RewardRule, SensorDef } from '../model/types';
 import { sensorChannels } from '../agents/AgentIO';
 import { compileExpr, FORMULA_VARS } from '../rewards/Expr';
 import { prettyType } from '../app/Ops';
+import { thrustSurface } from '../skeleton/Skeleton';
 
 const upd = (label: string, fn: () => void, resetsBrain?: AgentDef) => guard(() => store.commit(label, () => { fn(); if (resetsBrain) resetsBrain.savedBrain = null; }));
 
@@ -99,8 +100,9 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
     selectField('Type', x.type, Object.keys(ACTION_HELP).map(k => [k, prettyType(k)] as [ActionDef['type'], string]), v => upd('Change action type', () => { x.type = v; })),
     needsJoints ? h('div', {}, h('span', { class: 'field-label' }, 'Target joints'), jointPicker, !x.jointIds.length ? note('Pick at least one joint for this action to move anything.', 'warn') : null) : null,
     needsJoints && x.jointIds.some(id => a.joints.find(j => j.id === id)?.kind === 'ball') ? selectField('Ball axis', String(x.dof), [['0', 'X'], ['1', 'Y'], ['2', 'Z']], v => upd('Action axis', () => { x.dof = +v; }, a), { help: 'Which of the ball joint’s three axes this action moves. Hinges and sliders ignore it.' }) : null,
-    x.type === 'thrust' ? selectField('Body', x.jointIds[0] ?? a.joints.find(j => !j.parentId)?.id ?? '', a.joints.map(j => [j.id, j.name + (j.parentId ? (j.controlMode === 'stiff' ? ' (stiff)' : '') : ' (root)')] as [string, string]), v => upd('Thrust body', () => { x.jointIds = [v]; }, a), { help: 'The body the push acts on, at its centre of mass.' }) : null,
+    x.type === 'thrust' ? selectField('Body', x.jointIds[0] ?? a.joints.find(j => !j.parentId)?.id ?? '', a.joints.map(j => [j.id, j.name + (j.parentId ? (j.controlMode === 'stiff' ? ' (stiff)' : '') : ' (root)')] as [string, string]), v => upd('Thrust body', () => { x.jointIds = [v]; delete x.mount; }, a), { help: 'The body the thruster is fixed to.' }) : null,
     x.type === 'thrust' ? selectField('Direction', String(x.dof), [['0', 'Body’s X (forward)'], ['1', 'Body’s Y (up)'], ['2', 'Body’s Z (side)']], v => upd('Thrust direction', () => { x.dof = +v; }, a), { help: 'Fixed to the body, so the push turns with it.' }) : null,
+    x.type === 'thrust' ? thrustMount(a, x) : null,
     x.type === 'particleEvent' ? selectField('Emitter', x.targetId ?? '', [['', '— choose —'], ...store.project.objects.filter(o => o.type === 'emitter').map(o => [o.id, o.name] as [string, string])], v => upd('Action emitter', () => { x.targetId = v || null; })) : null,
     numField('Min', x.min, v => upd('Action range', () => { x.min = v; }), { step: 0.1, help: 'Output −1 maps to this value.' }),
     numField('Max', x.max, v => upd('Action range', () => { x.max = v; }), { step: 0.1, help: 'Output +1 maps to this value.' }),
@@ -133,4 +135,13 @@ export function rewardCard(r: RewardRule, open: boolean, onOpen: () => void) {
     selectField('Active during', r.rangeId ?? '', [['', 'Whole episode'], ...p.animation.ranges.map(x => [x.id, `${x.name} (${x.start}–${x.end})`] as [string, string])], v => upd('Rule time range', () => { r.rangeId = v || null; }), { help: 'Only count this rule inside a timeline range.' }),
   ));
   return card;
+}
+
+/** Where a thruster sits on its body. Unset, it sits on the surface opposite the push and follows the Direction choice. */
+function thrustMount(a: AgentDef, x: ActionDef) {
+  const jid = x.jointIds[0] ?? a.joints.find(j => !j.parentId)?.id ?? '';
+  return h('div', {},
+    vecField('Mount', x.mount ?? thrustSurface(a, jid, x.dof), v => upd('Thrust mount', () => { x.mount = v; }, a),
+      { step: 0.05, help: 'Where the thruster sits, in the body’s own coordinates (metres from its joint node); the flame starts here. Off the push axis it also twists the body.' }),
+    x.mount ? btn('Back on the surface', () => upd('Thrust mount', () => { delete x.mount; }, a), { cls: 'small', title: 'Sit on the surface opposite the push again, and follow the Direction setting.' }) : null);
 }

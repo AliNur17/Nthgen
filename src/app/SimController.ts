@@ -5,9 +5,9 @@ import type { Viewport } from '../editor/Viewport';
 import type { Genome } from '../training/NeuralNetwork';
 import { createMLP, compatible } from '../training/NeuralNetwork';
 import { brainShape, agentIssues } from '../agents/AgentIO';
-import { rng, type Quat } from '../util/math';
+import { rng, quat, v3, type Quat } from '../util/math';
 import type { SceneObject, Vec3 } from '../model/types';
-import { forwardKinematics } from '../skeleton/Skeleton';
+import { forwardKinematics, thrustSurface } from '../skeleton/Skeleton';
 import { worldTransform, zoneCenter } from '../scene/SceneUtil';
 import { rangeActive, trackValue } from '../animation/Timeline';
 import { toast } from '../ui/dom';
@@ -198,7 +198,9 @@ export class SimController {
       e.direction = [t.dir[0] * k, t.dir[1] * k, t.dir[2] * k]; e.speed = EXHAUST.speed * (0.5 + mag / 2);
       const n = (this.exhaustAcc.get(t.actionId) ?? 0) + EXHAUST.rate * mag * s.dt, whole = Math.floor(n);
       this.exhaustAcc.set(t.actionId, n - whole);
-      if (whole) this.vp.exhaust.emit(t.actionId, whole, s.bodyPos(t.jointId));
+      // from the thruster's mount, else from the body's surface on the exhaust side
+      const at = t.at ?? v3.add(s.bodyPos(t.jointId), quat.rotate(s.bodyQuat(t.jointId), thrustSurface(s.agent, t.jointId, t.axis, t.u)));
+      if (whole) this.vp.exhaust.emit(t.actionId, whole, at);
     }
   }
 
