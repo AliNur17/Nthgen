@@ -1,0 +1,126 @@
+import type {
+  ActionDef, AgentDef, BodyPart, EmitterProps, JointDef, PhysicsProps, Project, RewardRule, SceneObject,
+  SensorDef, TrainingConfig, Vec3, ZoneProps, ZoneRole, PrimitiveKind, TimeRange,
+} from './types';
+import { SCHEMA_VERSION } from './types';
+import { primitiveMesh } from '../geometry/MeshData';
+
+export const uid = (): string => Math.random().toString(36).slice(2, 10);
+
+export const defaultPhysics = (body: PhysicsProps['body'] = 'static'): PhysicsProps => ({
+  body, collider: 'auto', mass: 1, friction: 0.8, restitution: 0.1, damping: 0.05, layer: 0, mask: 0xffff,
+});
+
+export function newObject(type: SceneObject['type'], name: string, p: Vec3 = [0, 0, 0]): SceneObject {
+  return {
+    id: uid(), name, type, parentId: null, collection: 'Scene', visible: true, locked: false,
+    transform: { p: [...p], r: [0, 0, 0], s: [1, 1, 1] },
+    material: { color: '#8a94a6', opacity: 1, emissive: 0, wireframe: false },
+    physics: defaultPhysics(type === 'mesh' ? 'static' : 'none'),
+    rangeId: null, meta: {},
+  };
+}
+
+export function newPrimitive(kind: PrimitiveKind, p: Vec3 = [0, 0.5, 0], size: Vec3 = [1, 1, 1]): SceneObject {
+  const names: Record<PrimitiveKind, string> = { cube: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', plane: 'Plane', roundedBox: 'Rounded box' };
+  const o = newObject('mesh', names[kind], p);
+  const segments = kind === 'cube' || kind === 'plane' ? 1 : kind === 'roundedBox' ? 3 : 16;
+  o.primitive = { kind, size: kind === 'plane' ? [size[0] * 4, 0, size[2] * 4] : [...size], segments };
+  o.mesh = primitiveMesh(o.primitive);
+  return o;
+}
+
+export const zoneColors: Record<ZoneRole, string> = {
+  goal: '#3ecf6e', hazard: '#e5484d', reward: '#46a7f5', penalty: '#f08c2e', spawn: '#b18cff', boundary: '#e8d44d', path: '#38d1c4', finish: '#ffffff',
+};
+
+export function newZone(role: ZoneRole, p: Vec3 = [0, 0, 0], shape: ZoneProps['shape'] = 'box', points: Vec3[] = []): SceneObject {
+  const o = newObject('zone', role[0].toUpperCase() + role.slice(1), p);
+  o.collection = 'Objectives';
+  o.material.color = zoneColors[role];
+  o.material.opacity = 0.35;
+  o.transform.s = shape === 'box' ? [2, 1, 2] : shape === 'sphere' ? [1, 1, 1] : [1, 1, 1];
+  o.zone = {
+    role, shape, points, height: 1,
+    value: role === 'goal' ? 10 : role === 'hazard' ? -10 : role === 'reward' ? 1 : role === 'penalty' ? -1 : role === 'finish' ? 10 : 0,
+    endEpisode: role === 'goal' || role === 'hazard' || role === 'finish',
+    pathWidth: 1, checkpoints: 8, timeLimit: 0,
+  };
+  return o;
+}
+
+export const emitterDefaults = (): EmitterProps => ({
+  preset: 'sparks', trigger: 'always', threshold: 5, attach: { kind: 'none', id: '' },
+  rate: 40, burst: 30, maxParticles: 400, speed: 2, spread: 30, direction: [0, 1, 0],
+  gravity: -2, drag: 0.5, lifespan: 1.2, size: 0.08, sizeVar: 0.3, sizeEnd: 0.2,
+  color: '#ffcc55', colorEnd: '#ff5522', colorVar: 0.1, opacity: 1, blend: 'additive', collide: false,
+});
+
+export function newEmitter(p: Vec3 = [0, 0.5, 0]): SceneObject {
+  const o = newObject('emitter', 'Emitter', p);
+  o.collection = 'Effects';
+  o.emitter = emitterDefaults();
+  return o;
+}
+
+export function newJoint(name: string, parentId: string | null, position: Vec3, mode: JointDef['controlMode'] = 'ai'): JointDef {
+  return {
+    id: uid(), name, parentId, kind: 'hinge', position: [...position], pivot: null, rotation: [0, 0, 0], axis: [0, 0, 1],
+    minAngle: -60, maxAngle: 60, motorStrength: 40, damping: 4, mass: 1, friction: 0.9,
+    controlMode: parentId ? mode : 'free', rangeId: null, restAngle: 0, meta: {},
+  };
+}
+
+export function newPart(jointId: string, shape: BodyPart['shape'], size: Vec3, offset: Vec3 = [0, 0, 0], color = '#c9d1dc'): BodyPart {
+  return { id: uid(), name: shape, jointId, shape, size: [...size], offset: [...offset], rotation: [0, 0, 0], color, density: 1, friction: 0.9, aero: 0 };
+}
+
+export function newSensor(type: SensorDef['type'], name: string = type): SensorDef {
+  return {
+    id: uid(), name, type, jointId: null, targetId: null, direction: [1, 0, 0],
+    range: type === 'raycast' ? 6 : 10, angle: type === 'raycast' ? 90 : 0, resolution: type === 'raycast' ? 5 : 1,
+    frequency: 0, noise: 0, normalize: true, enabled: true, debug: true,
+  };
+}
+
+export function newAction(type: ActionDef['type'], jointIds: string[] = [], name: string = type): ActionDef {
+  return { id: uid(), name, type, jointIds, dof: 0, targetId: null, min: -1, max: 1, defaultValue: 0, scale: 1, smoothing: 0, invert: false, enabled: true };
+}
+
+export function newReward(type: RewardRule['type'], value: number, name: string = type): RewardRule {
+  return { id: uid(), name, type, value, axis: 'x', targetId: null, jointId: null, formula: 'vx', rangeId: null, enabled: true };
+}
+
+export function newAgent(name = 'Agent', p: Vec3 = [0, 1, 0]): AgentDef {
+  return {
+    id: uid(), name, visible: true, locked: false,
+    spawn: { p: [...p], r: [0, 0, 0], jitter: 0 }, rootFixed: false,
+    joints: [], parts: [], sensors: [], actions: [],
+    brain: { hidden: [12], activation: 'tanh' }, savedBrain: null,
+    failure: { fallHeight: 0, maxTilt: 0, tiltJointId: null, hazardEnds: true, boundaryEnds: true, goalEnds: true },
+    meta: {},
+  };
+}
+
+export const defaultTraining = (): TrainingConfig => ({
+  agentId: null, algorithm: 'ga', populationSize: 48, generations: 0, episodeSeconds: 8,
+  mutationRate: 0.1, mutationAmount: 0.4, crossover: 0.5, elitism: 2, selection: 'tournament',
+  seed: 1, workers: 0, preserveChampion: true, randomizeSpawn: false,
+});
+
+export function newRange(name: string, start: number, end: number, color = '#4c9aff'): TimeRange {
+  return { id: uid(), name, start, end, color, active: true };
+}
+
+export function newProject(name = 'Untitled experiment'): Project {
+  const now = Date.now();
+  return {
+    schemaVersion: SCHEMA_VERSION, id: uid(),
+    meta: { name, description: '', created: now, modified: now, template: 'blank' },
+    settings: { seed: 1, units: 'm', gravity: 9.81, physicsHz: 60, solverIterations: 4, groundFriction: 0.9, ground: true },
+    objects: [], agents: [], rewards: [],
+    animation: { fps: 30, start: 0, end: 120, loop: true, tracks: [], ranges: [], markers: [] },
+    training: defaultTraining(), runs: [],
+    editor: { camera: { p: [6, 5, 8], target: [0, 0.5, 0] }, mode: 'build', checklist: {} },
+  };
+}

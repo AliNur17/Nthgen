@@ -1,0 +1,211 @@
+// Runs simulations on the main thread for preview/testing and for watching trained genomes.
+import { store } from './Store';
+import { Sim, initPhysics, type SimEvent } from '../physics/Sim';
+import type { Viewport } from '../editor/Viewport';
+import type { Genome } from '../training/NeuralNetwork';
+import { createMLP, compatible } from '../training/NeuralNetwork';
+import { brainShape, agentIssues } from '../agents/AgentIO';
+import { rng, type Quat } from '../util/math';
+import type { SceneObject, Vec3 } from '../model/types';
+import { forwardKinematics } from '../skeleton/Skeleton';
+import { worldTransform, zoneCenter } from '../scene/SceneUtil';
+import { rangeActive, trackValue } from '../animation/Timeline';
+import { toast } from '../ui/dom';
+import { centroid } from '../geometry/MeshData';
+
+export type BrainSource = 'auto' | 'random' | 'saved' | 'champion' | 'manual';
+export interface WatchItem { genome: Genome; seed: number; label: string }
+
+export class SimController {
+  sims: Sim[] = [];
+  paused = false;
+  speed = 1;
+  kind: 'none' | 'preview' | 'watch' = 'none';
+  brainLabel = '';
+  lastOutcome = '';
+  loopWatch = true;
+  particlePreview = false;
+  championProvider: () => Genome | null = () => null;
+  nextWatchProvider: (() => WatchItem[] | null) | null = null;
+  private acc = 0;
+  private firedThresholds = new Set<string>();
+  manual: number[] = [];
+  /** Motion-test joint targets, kept across restarts of a manual preview. */
+  manualJoints: Record<string, number[]> = {};
+
+  constructor(private vp: Viewport) {
+    vp.onFrame.push(dt => this.tick(dt));
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.kind !== 'none') this.paused = true, store.emit('sim'); });
+  }
+
+  get active() { return this.kind !== 'none'; }
+  get primary() { return this.sims[0] ?? null; }
+
+  /** Start a single-agent preview of the current agent. */
+  async preview(source: BrainSource = 'auto') {
+    await initPhysics();
+    const p = store.project, a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
+    const errs = agentIssues(a ?? null).filter(i => i.level === 'error');
+    if (!a || (errs.length && source !== 'manual')) { toast(errs[0]?.text ?? 'No agent to preview.', 'error'); return; }
+    const shape = brainShape(a);
+    let g: Genome | null = null;
+    const champ = this.championProvider();
+    const fits = (x: Genome | null) => !!x && compatible(x, shape.inputs.length, shape.outputs.length);
+    if (source === 'manual') { this.brainLabel = 'Manual control'; }
+    else if ((source === 'saved' || source === 'auto') && fits(a.savedBrain)) { g = a.savedBrain; this.brainLabel = 'Saved brain'; }
+    else if ((source === 'champion' || source === 'auto') && fits(champ)) { g = champ; this.brainLabel = 'Training champion'; }
+    else { g = createMLP(shape.inputs, shape.outputs, shape.hidden, shape.activation, rng(p.training.seed)); this.brainLabel = 'Random (untrained) brain'; if (source !== 'random' && source !== 'auto') toast('No compatible trained brain yet; using a random brain.', 'info'); }
+    try {
+      const sim = new Sim(p, a.id, g, { episodeSeconds: p.training.episodeSeconds });
+      if (source === 'manual') {
+        if (!(this.kind === 'preview' && this.brainLabel === 'Manual control' && this.manual.length === sim.actionLabels.length)) this.manual = new Array(sim.actionLabels.length).fill(0);
+        sim.manualActions = this.manual; sim.manualJoints = this.manualJoints;
+      } else this.manualJoints = {};
+      this.setSims([sim], 'preview');
+      store.check('preview');
+    } catch (e) { toast((e as Error).message, 'error'); }
+  }
+
+  /** Watch genomes from training (best / random / all). */
+  async watch(items: WatchItem[]) {
+    await initPhysics();
+    const p = store.project, a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
+    if (!a || !items.length) { toast('Nothing to watch yet: train at least one generation.', 'info'); return; }
+    try {
+      const sims = items.map(it => new Sim(p, a.id, it.genome, { seed: it.seed, jitter: a.spawn.jitter || (p.training.randomizeSpawn ? 0.25 : 0) }));
+      this.brainLabel = items.length === 1 ? items[0].label : `${items.length} agents`;
+      this.setSims(sims, 'watch');
+    } catch (e) { toast((e as Error).message, 'error'); }
+  }
+
+  private setSims(sims: Sim[], kind: 'preview' | 'watch') {
+    for (const s of this.sims) s.dispose();
+    this.sims = sims; this.kind = kind; this.paused = false; this.acc = 0; this.lastOutcome = ''; this.firedThresholds.clear();
+    this.vp.particles.clear();
+    this.vp.setSims(sims);
+    for (const s of sims.slice(0, 1)) this.handleEvents(s.events);
+    store.emit('sim');
+  }
+
+  stop() {
+    for (const s of this.sims) s.dispose();
+    this.sims = []; this.kind = 'none'; this.paused = false;
+    this.vp.setSims([]); this.vp.particles.clear(); this.vp.sync();
+    store.emit('sim');
+  }
+  restart() { if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : 'random'); }
+  togglePause() { if (this.active) { this.paused = !this.paused; store.emit('sim'); } }
+  stepOnce() { if (!this.active) return; this.paused = true; this.advance(); this.vp.updateSims(); store.emit('sim'); }
+
+  private advance() {
+    let alive = false;
+    this.sims.forEach((s, i) => { if (!s.done) { s.step(); alive = true; if (i === 0) this.handleEvents(s.events); } });
+    return alive;
+  }
+
+  private tick(dt: number) {
+    this.updateParticles(dt);
+    if (!this.active) { this.playTimeline(dt); return; }
+    if (this.paused) return;
+    const step = this.sims[0].dt;
+    this.acc += dt * this.speed;
+    // capped: at most ~1/4 s of wall-clock work per frame worth of steps, so slow machines degrade gracefully
+    const maxSteps = Math.max(1, Math.floor(240 / Math.max(1, this.sims.length)));
+    let n = 0, alive = true;
+    while (this.acc >= step && n < maxSteps) { alive = this.advance(); this.acc -= step; n++; if (!alive) break; }
+    if (n >= maxSteps) this.acc = 0;
+    this.vp.updateSims();
+    const s0 = this.sims[0];
+    if (s0 && store.mode === 'animate') store.setFrame(Math.round(s0.frame()));
+    if (!alive) {
+      this.lastOutcome = s0.outcome;
+      if (this.kind === 'watch' && this.loopWatch && this.nextWatchProvider) { const next = this.nextWatchProvider(); if (next) { this.watch(next); return; } }
+      this.paused = true;
+    }
+    store.emit('sim');
+  }
+
+  /** Animate mode playback without a simulation. */
+  private tAcc = 0;
+  private playTimeline(dt: number) {
+    if (!store.playing) return;
+    const a = store.project.animation;
+    this.tAcc += dt * a.fps * this.speed;
+    const whole = Math.floor(this.tAcc); if (!whole) return;
+    this.tAcc -= whole;
+    let f = store.frame + whole * store.playing;
+    if (f > a.end) { if (a.loop) f = a.start; else { f = a.end; store.playing = 0; } }
+    if (f < a.start) { if (a.loop) f = a.end; else { f = a.start; store.playing = 0; } }
+    store.setFrame(f);
+  }
+
+  // ---------------- particles ----------------
+
+  private emitterPos(o: SceneObject): Vec3 {
+    const p = store.project, at = o.emitter!.attach, sim = this.primary;
+    if (at.kind === 'joint' && at.agentId) {
+      if (sim && sim.agent.id === at.agentId) return sim.bodyPos(at.id);
+      const a = p.agents.find(x => x.id === at.agentId); const f = a && forwardKinematics(a).get(at.id); if (f) return f.p;
+    }
+    if (at.kind === 'object' || at.kind === 'zone' || at.kind === 'vertex' || at.kind === 'face') {
+      const t = p.objects.find(x => x.id === at.id);
+      if (t) {
+        const tf = worldTransform(p, t), live = sim?.envTransforms().get(t.id);
+        const base = live ? { ...tf, p: live.p, q: live.q as Quat } : tf;
+        if ((at.kind === 'vertex' || at.kind === 'face') && t.mesh) {
+          const idx = at.index ?? 0;
+          const local = at.kind === 'vertex' ? t.mesh.V[idx] : t.mesh.F[idx] ? centroid(t.mesh, t.mesh.F[idx]) : null;
+          if (local) { const s = [local[0] * tf.s[0], local[1] * tf.s[1], local[2] * tf.s[2]] as Vec3; const r = rotate(base.q, s); return [base.p[0] + r[0], base.p[1] + r[1], base.p[2] + r[2]]; }
+        }
+        return t.zone ? zoneCenter(t.zone, base) : base.p;
+      }
+    }
+    return worldTransform(p, o).p;
+  }
+
+  private updateParticles(dt: number) {
+    const p = store.project, sources = new Map<string, { at: Vec3; continuous: boolean }>();
+    const live = (this.active && !this.paused) || store.playing !== 0 || this.particlePreview;
+    const frame = this.primary ? this.primary.frame() : store.frame;
+    this.vp.particles.maxTotal = store.prefs.maxParticles;
+    for (const o of p.objects) {
+      if (o.type !== 'emitter' || !o.emitter) continue;
+      const e = o.emitter, inRange = rangeActive(p, o.rangeId, frame), tv = trackValue(p.animation, `emitter:${o.id}:active`, frame);
+      const continuous = live && this.vp.overlays.particles && (e.trigger === 'always' || (e.trigger === 'timeline' && inRange && (!tv || tv[0] > 0.5)));
+      sources.set(o.id, { at: this.emitterPos(o), continuous });
+    }
+    this.vp.particles.update(this.paused ? 0 : dt * Math.min(this.speed, 4), sources);
+  }
+
+  private handleEvents(evs: SimEvent[]) {
+    if (!evs.length || !this.vp.overlays.particles) return;
+    const p = store.project;
+    for (const ev of evs) for (const o of p.objects) {
+      const e = o.emitter; if (o.type !== 'emitter' || !e || !o.visible) continue;
+      const at = e.attach;
+      let fire = false;
+      if (ev.kind === 'particleAction') fire = ev.targetId === o.id;
+      else if (ev.kind === 'spawn') fire = e.trigger === 'spawn';
+      else if (ev.kind === 'collision') fire = e.trigger === 'collision' && (at.kind !== 'object' || at.id === ev.targetId);
+      else if (ev.kind === 'goal') fire = e.trigger === 'goal' && (at.kind !== 'zone' || at.id === ev.targetId);
+      else if (ev.kind === 'failure') fire = e.trigger === 'failure';
+      else if (ev.kind === 'jointActive') fire = e.trigger === 'jointActive' && (at.kind !== 'joint' || at.id === ev.jointId);
+      else if (ev.kind === 'reward') { const k = o.id; fire = e.trigger === 'rewardThreshold' && (ev.value ?? 0) >= e.threshold && !this.firedThresholds.has(k); if (fire) this.firedThresholds.add(k); }
+      if (!fire || !rangeActive(p, o.rangeId, this.primary?.frame() ?? 0)) continue;
+      this.vp.particles.emit(o.id, e.burst, at.kind === 'none' ? ev.p : this.emitterPos(o));
+    }
+  }
+
+  /** Burst every 'generation' emitter (called by training when a generation completes). */
+  generationBurst() {
+    if (!this.vp.overlays.particles) return;
+    for (const o of store.project.objects) if (o.type === 'emitter' && o.emitter?.trigger === 'generation' && o.visible) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o));
+  }
+
+  previewBurst(o: SceneObject) { if (o.emitter) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o)); }
+}
+
+const rotate = (q: Quat, v: Vec3): Vec3 => {
+  const [x, y, z, w] = q, ix = w * v[0] + y * v[2] - z * v[1], iy = w * v[1] + z * v[0] - x * v[2], iz = w * v[2] + x * v[1] - y * v[0], iw = -x * v[0] - y * v[1] - z * v[2];
+  return [ix * w + iw * -x + iy * -z - iz * -y, iy * w + iw * -y + iz * -x - ix * -z, iz * w + iw * -z + ix * -y - iy * -x];
+};

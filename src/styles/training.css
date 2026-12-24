@@ -1,0 +1,59 @@
+/* Training & analysis: slightly more colour, strong status, readable metrics. */
+.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 6px; }
+.metric { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; }
+.metric .k { color: var(--text-2); font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px; }
+.metric .v { font: 600 17px var(--mono); color: var(--text-0); }
+.metric .v.good { color: #7fe3a2; } .metric .v.bad { color: #ff9a9d; }
+.metric .d { color: var(--text-2); font-size: 10.5px; }
+.train-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.train-controls .btn { width: 100%; }
+.status-strip { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.status-strip .state { font-weight: 700; text-transform: uppercase; letter-spacing: .6px; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--bg-3); }
+.status-strip .state.running { background: rgba(62,207,110,.18); color: #7fe3a2; }
+.status-strip .state.paused { background: rgba(232,197,71,.18); color: #f0d77b; }
+.status-strip .state.error { background: rgba(229,72,77,.2); color: #ff9a9d; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; }
+.chart .axis text { fill: var(--text-2); font: 10px var(--mono); }
+.chart .axis line, .chart .axis path { stroke: var(--line-strong); }
+.chart .gridline { stroke: #262a31; }
+.chart-title { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.chart-title h4 { font-size: 12px; color: var(--text-1); }
+.chart-title .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--text-1); }
+.chart-title .legend i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; border-radius: 2px; }
+.chart-tip { position: absolute; pointer-events: none; background: #0b0d10; border: 1px solid var(--line-strong); border-radius: 3px; padding: 4px 6px; font: 11px var(--mono); white-space: nowrap; z-index: 3; }
+.failures { display: grid; gap: 3px; font-size: 11.5px; }
+.failures div { display: grid; grid-template-columns: 1fr 80px 34px; gap: 6px; align-items: center; }
+.analyze { position: absolute; inset: 0; overflow-y: auto; background: var(--bg-0); padding: 14px 16px 40px; z-index: 6; }
+.analyze-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.analyze-head h2 { font-size: 16px; margin-right: 8px; }
+.analyze-head select { width: auto; }
+.dash { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; }
+.dash .panel { background: var(--bg-1); border: 1px solid var(--line); border-radius: 6px; padding: 10px; min-width: 0; }
+.dash .panel.span2 { grid-column: span 2; }
+.nn-wrap { position: relative; }
+.nn-wrap svg { width: 100%; display: block; background: #0f1114; border-radius: 4px; }
+.nn-wrap .conn { cursor: pointer; }
+.nn-wrap .conn.off { stroke-dasharray: 3 3; opacity: .35; }
+.nn-wrap .node-c { cursor: pointer; }
+.nn-wrap text { fill: var(--text-1); font: 10px var(--mono); }
+.nn-info { margin-top: 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-height: 28px; }
+.signal { stroke-dasharray: 2 10; animation: flow 0.8s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -12; } }
+@media (max-width: 1100px) { .dash { grid-template-columns: 1fr; } .dash .panel.span2 { grid-column: auto; } #app { grid-template-columns: 44px 190px 1fr 290px; } }
+.chart .axis-t { fill: var(--text-2); font: 10px var(--mono); }
+.chart .end-label { fill: var(--text-1); font: 10px var(--mono); }
+.data-table { width: 100%; border-collapse: collapse; font: 11px var(--mono); }
+.data-table th, .data-table td { padding: 2px 6px; text-align: right; border-bottom: 1px solid var(--line); }
+.data-table th { color: var(--text-2); position: sticky; top: 0; background: var(--bg-1); font-weight: 600; }
+.data-table th:first-child, .data-table td:first-child { text-align: left; }
+.hbars { display: grid; gap: 3px; }
+.bar-row { display: grid; grid-template-columns: minmax(70px, 1fr) 2fr 58px; gap: 6px; align-items: center; font-size: 11px; }
+.bar-label { color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-track { position: relative; height: 10px; }
+.bar-track b { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
+.bar-track .bar-zero { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--line-strong); }
+.bar-val { font: 10.5px var(--mono); color: var(--text-1); text-align: right; }
+.train-panel { padding: 0 0 20px; }
+.train-panel .pad { padding: 8px 10px; display: grid; gap: 8px; }
+.watch-row { display: flex; gap: 4px; flex-wrap: wrap; }

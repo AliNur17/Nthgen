@@ -1,0 +1,39 @@
+:root {
+  --bg-0: #121418;      /* app background */
+  --bg-1: #191c21;      /* panels */
+  --bg-2: #20242b;      /* inputs, cards */
+  --bg-3: #2a2f38;      /* hover */
+  --line: #30353f;
+  --line-strong: #434a57;
+  --text-0: #e9edf2;
+  --text-1: #b4bcc8;
+  --text-2: #7f8896;
+  --accent: #4c9aff;    /* primary actions, AI */
+  --select: #f08c2e;    /* selection */
+  --ok: #3ecf6e;
+  --warn: #e8c547;
+  --err: #e5484d;
+  --ctl-stiff: #8a94a6;
+  --ctl-free: #d0d6de;
+  --ctl-ai: #4c9aff;
+  --ctl-timeline: #e8c547;
+  --ctl-hybrid: #3ecf6e;
+  --chart-1: #338ced;   /* validated dark categorical slots (dataviz palette), in fixed order */
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --chart-6: #0aac23;
+  --radius: 4px;
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --fs: 12px;
+  --row: 26px;
+  color-scheme: dark;
+}
+body.high-contrast {
+  --bg-0: #000; --bg-1: #0b0b0b; --bg-2: #141414; --bg-3: #262626;
+  --line: #6b6b6b; --line-strong: #a0a0a0;
+  --text-0: #fff; --text-1: #f0f0f0; --text-2: #cfcfcf;
+  --accent: #66b2ff; --select: #ffa040;
+}

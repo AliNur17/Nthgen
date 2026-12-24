@@ -1,0 +1,187 @@
+// Experiment mode side panel (sensors, actions, rewards, failure, physics) and the live test overlay.
+import { h, clear, section, btn, note, guard, selectField, numField, checkField, icon } from './dom';
+import { store } from '../app/Store';
+import * as Ops from '../app/Ops';
+import { sensorCard, actionCard, rewardCard, SENSOR_HELP, ACTION_HELP, REWARD_HELP } from './Cards';
+import { agentIssues, brainShape, dofCount, dofLabel, jointDofs, undrivenDofs } from '../agents/AgentIO';
+import type { SimController, BrainSource } from '../app/SimController';
+import type { Inspector } from './Inspector';
+import type { ActionDef, RewardRule, SensorDef } from '../model/types';
+
+export class ExperimentPanel {
+  readonly el = h('div', {});
+  private open = new Set<string>();
+  private pending = false;
+  constructor(private sim: SimController, private insp: Inspector) {
+    for (const t of ['project', 'selection'] as const) store.on(t, () => this.queue());
+  }
+  private queue() { if (this.pending || !this.el.isConnected) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; this.render(); }); }
+  private toggle(id: string) { this.open.has(id) ? this.open.delete(id) : this.open.add(id); this.render(); }
+
+  render() {
+    const scroll = this.el.parentElement?.scrollTop ?? 0;
+    clear(this.el);
+    const p = store.project, a = Ops.currentAgent();
+    this.el.append(h('div', { class: 'panel-head' }, icon('sensor', 14), 'Experiment'));
+    if (!a) { this.el.append(h('div', { class: 'empty' }, 'There is no agent yet. Create one in Rig mode (Joint tool) or start from a template.', h('br'), btn('Go to Rig mode', () => store.setMode('rig'), { cls: 'small' }))); return; }
+    const shape = brainShape(a), issues = agentIssues(a);
+    const addMenu = <T extends string>(label: string, help: Record<T, string>, add: (t: T) => void) => {
+      const sel = h('select', { 'aria-label': label, style: 'width:auto;flex:1' }, h('option', { value: '' }, label), Object.keys(help).map(k => h('option', { value: k, title: help[k as T] }, Ops.prettyType(k))));
+      sel.addEventListener('change', () => { if (sel.value) guard(() => add(sel.value as T)); sel.value = ''; });
+      return sel;
+    };
+    this.el.append(
+      section('Agent', [
+        p.agents.length > 1 ? selectField('Train agent', p.training.agentId ?? p.agents[0].id, p.agents.map(x => [x.id, x.name] as [string, string]), v => guard(() => store.commit('Training agent', () => { p.training.agentId = v; }))) : null,
+        h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Brain'), h('span', { style: 'color:var(--text-1)' }, `${shape.inputs.length} inputs → ${a.brain.hidden.join('×') || 'direct'} → ${shape.outputs.length} outputs`)),
+        ...issues.map(i => note(i.text, i.level)),
+        h('div', { class: 'btn-row' },
+          btn(this.sim.kind === 'preview' ? 'Restart preview' : 'Run preview', () => this.sim.preview('auto'), { icon: 'play', cls: 'primary', title: 'Simulate the agent with its current brain (or a random one) and watch sensors, actions and rewards live.' }),
+          btn('Manual test', () => this.sim.preview('manual'), { icon: 'joint', title: 'Drive each action yourself with sliders to check the agent can physically do what you ask.' })),
+      ]),
+      section(`Sensors (${a.sensors.length})`, [
+        h('p', { class: 'sec-help', style: 'padding:0 0 6px' }, 'What the agent can perceive. Each sensor becomes one or more neural network inputs.'),
+        ...a.sensors.map(s => sensorCard(a, s, this.open.has(s.id), () => this.toggle(s.id))),
+        h('div', { class: 'btn-row' }, addMenu<SensorDef['type']>('+ Add sensor…', SENSOR_HELP, t => { const s = Ops.addSensor(t); if (s) this.open.add(s.id); })),
+      ]),
+      section(`Actions (${a.actions.length})`, [
+        h('p', { class: 'sec-help', style: 'padding:0 0 6px' }, 'What the agent can do. Each enabled action is one neural network output.'),
+        ...a.actions.map(x => actionCard(a, x, this.open.has(x.id), () => this.toggle(x.id))),
+        h('div', { class: 'btn-row' }, addMenu<ActionDef['type']>('+ Add action…', ACTION_HELP, t => { const x = Ops.addAction(t); if (x) this.open.add(x.id); }),
+          undrivenDofs(a).length ? btn('Auto-create', () => guard(Ops.autoActions), { cls: 'small', title: 'Create one target-angle action for every AI joint that has none.' }) : null),
+      ]),
+      section(`Rewards (${p.rewards.length})`, [
+        h('p', { class: 'sec-help', style: 'padding:0 0 6px' }, 'Fitness = the sum of these rules (plus the values of zones the agent triggers). Training maximises it.'),
+        ...p.rewards.map(r => rewardCard(r, this.open.has(r.id), () => this.toggle(r.id))),
+        !p.rewards.length && !p.objects.some(o => o.zone && ['goal', 'finish', 'reward', 'path'].includes(o.zone.role)) ? note('No reward rules and no goal zones: every agent will score 0 and nothing can be learned.', 'warn') : null,
+        h('div', { class: 'btn-row' }, addMenu<RewardRule['type']>('+ Add reward rule…', REWARD_HELP, t => { const r = Ops.addReward(t); if (r) this.open.add(r.id); store.check('reward'); })),
+      ]),
+      section('Failure conditions', [
+        numField('Fall height', a.failure.fallHeight, v => guard(() => store.commit('Fall height', () => { a.failure.fallHeight = v; })), { min: 0, step: 0.05, unit: 'm', help: 'Ends the episode (“Fell over”) when the root body drops below this height. 0 = off.' }),
+        numField('Max tilt', a.failure.maxTilt, v => guard(() => store.commit('Max tilt', () => { a.failure.maxTilt = v; })), { min: 0, max: 180, step: 5, unit: '°', help: 'Ends the episode when the body tilts more than this. 0 = off.' }),
+        checkField('Hazards end episode', a.failure.hazardEnds, v => guard(() => store.commit('Hazard ends', () => { a.failure.hazardEnds = v; }))),
+        checkField('Leaving boundary ends', a.failure.boundaryEnds, v => guard(() => store.commit('Boundary ends', () => { a.failure.boundaryEnds = v; }))),
+        checkField('Reaching goal ends', a.failure.goalEnds, v => guard(() => store.commit('Goal ends', () => { a.failure.goalEnds = v; }))),
+        numField('Episode length', p.training.episodeSeconds, v => guard(() => store.commit('Episode length', () => { if (!(v > 0)) throw new Error('Episode length must be positive.'); p.training.episodeSeconds = v; })), { min: 0.5, step: 0.5, unit: 's', help: 'Maximum simulated time per episode (“Timed out” when reached).' }),
+      ], { open: false }),
+      section('Spawn', [
+        numField('Random offset', a.spawn.jitter, v => guard(() => store.commit('Spawn jitter', () => { a.spawn.jitter = v; })), { min: 0, step: 0.05, unit: 'm', help: 'Random start position per episode for robustness.' }),
+        checkField('Vary every generation', p.training.randomizeSpawn, v => guard(() => store.commit('Randomize spawn', () => { p.training.randomizeSpawn = v; })), { help: 'Use a new random start each generation instead of always the same one.' }),
+        h('p', { class: 'sec-help', style: 'padding:0' }, 'Move the spawn point by selecting the agent and using the Move tool.'),
+      ], { open: false }),
+      section('World physics', this.insp.physicsFields(), { open: false }),
+    );
+    requestAnimationFrame(() => { if (this.el.parentElement) this.el.parentElement.scrollTop = scroll; });
+  }
+}
+
+/** Floating panel over the viewport while a simulation preview / watch is active. */
+export class TestPanel {
+  readonly el = h('div', { class: 'test-panel', style: 'display:none', role: 'region', 'aria-label': 'Simulation test panel' });
+  private built = '';
+  private live = { sensors: h('div', { class: 'bars' }), actions: h('div', { class: 'bars' }), joints: h('div', { class: 'bars' }), breakdown: h('div', { class: 'breakdown' }), status: h('div', { style: 'font:11px var(--mono);color:var(--text-1);padding:4px 0' }) };
+  private last = 0;
+  constructor(private sim: SimController) {
+    store.on('sim', () => this.update());
+  }
+
+  private build() {
+    const s = this.sim, sim = s.primary!;
+    this.built = `${s.kind}|${s.brainLabel}|${sim.sensorLabels.length}|${sim.actionLabels.length}|${s.sims.length}`;
+    const speed = h('select', { 'aria-label': 'Simulation speed', style: 'width:auto' }, [0.1, 0.25, 0.5, 1, 2, 4, 8].map(v => h('option', { value: String(v), selected: v === s.speed }, `${v}×`)));
+    speed.addEventListener('change', () => { s.speed = +speed.value; });
+    const brainSel = h('select', { 'aria-label': 'Brain', style: 'width:auto' }, ([['auto', 'Best available'], ['random', 'Random brain'], ['saved', 'Saved brain'], ['champion', 'Training champion'], ['manual', 'Manual control']] as [BrainSource, string][]).map(([v, l]) => h('option', { value: v }, l)));
+    brainSel.addEventListener('change', () => s.preview(brainSel.value as BrainSource));
+    const manual = s.brainLabel === 'Manual control';
+    clear(this.el);
+    this.el.append(
+      h('div', { class: 'panel-head' }, icon('play', 13), s.kind === 'watch' ? 'Watching training' : 'Preview', h('span', { class: 'spacer' }), h('span', { style: 'text-transform:none;font-weight:400' }, s.brainLabel),
+        h('button', { class: 'node-btn on', title: 'Close (Esc)', 'aria-label': 'Close simulation', onclick: () => s.stop() }, icon('x', 13))),
+      h('div', { style: 'padding:6px 10px;display:grid;gap:6px' },
+        h('div', { class: 'btn-row' },
+          btn('', () => s.togglePause(), { icon: s.paused ? 'play' : 'pause', iconOnly: true, title: 'Play / pause (Space)', cls: 'small' }),
+          btn('', () => s.stepOnce(), { icon: 'stepf', iconOnly: true, title: 'Step one physics tick', cls: 'small' }),
+          btn('', () => (s.kind === 'preview' ? s.restart() : s.nextWatchProvider && s.watch(s.nextWatchProvider() ?? [])), { icon: 'sync', iconOnly: true, title: 'Restart episode', cls: 'small' }),
+          btn('', () => s.stop(), { icon: 'stop', iconOnly: true, title: 'Stop', cls: 'small' }),
+          speed, s.kind === 'preview' ? brainSel : null),
+        this.live.status,
+        s.sims.length === 1 ? h('div', {},
+          h('div', { class: 'field-label', style: 'margin:4px 0 2px' }, 'Reward breakdown'), this.live.breakdown,
+          h('div', { class: 'field-label', style: 'margin:8px 0 2px' }, manual ? 'Actions (drag to control)' : 'Actions (brain outputs)'), manual ? this.manualSliders() : this.live.actions,
+          manual ? h('div', { class: 'field-label', style: 'margin:8px 0 2px', title: 'Drives any joint axis directly, even ones no action controls. Double-click a slider to hand the joint back to its actions/timeline.' }, 'Joints (drag to pose directly)') : null,
+          manual ? this.jointSliders() : null,
+          h('div', { class: 'field-label', style: 'margin:8px 0 2px' }, 'Sensors (brain inputs)'), this.live.sensors,
+          h('div', { class: 'field-label', style: 'margin:8px 0 2px' }, 'Joint angles'), this.live.joints) : h('p', { class: 'sec-help', style: 'padding:0' }, 'Showing several agents at once. Watch a single agent to see its live sensors and rewards.'),
+      ));
+    (brainSel as HTMLSelectElement).value = manual ? 'manual' : s.brainLabel === 'Saved brain' ? 'saved' : s.brainLabel === 'Training champion' ? 'champion' : 'random';
+  }
+
+  private manualSliders() {
+    const s = this.sim, sim = s.primary!;
+    return h('div', { style: 'display:grid;gap:2px' }, sim.actionLabels.map((l, i) => {
+      const r = h('input', { type: 'range', min: '-1', max: '1', step: '0.01', value: String(s.manual[i] ?? 0), 'aria-label': l });
+      r.addEventListener('input', () => { s.manual[i] = +r.value; });
+      r.addEventListener('dblclick', () => { s.manual[i] = 0; r.value = '0'; });
+      return h('label', { class: 'field', style: 'grid-template-columns:110px 1fr' }, h('span', { class: 'field-label', title: l }, l), r);
+    }));
+  }
+
+  /** Motion test: one slider per joint axis, overriding brain and timeline for that joint until released. */
+  private jointSliders() {
+    const s = this.sim, a = s.primary!.agent, dofs = jointDofs(a.joints.filter(j => j.parentId && j.controlMode !== 'stiff'));
+    if (!dofs.length) return h('p', { class: 'sec-help', style: 'padding:0' }, 'No movable joints: every joint is Stiff. Change a joint’s control mode in Rig mode.');
+    const shows: (() => void)[] = [];
+    return h('div', { style: 'display:grid;gap:2px' }, dofs.map(({ j, dof }) => {
+      const l = dofLabel(j, dof), slider = j.kind === 'slider', rest = j.kind === 'ball' ? 0 : j.restAngle;
+      const val = h('span', { class: 'bv', style: 'width:44px;text-align:right' });
+      const r = h('input', { type: 'range', min: String(j.minAngle), max: String(j.maxAngle), step: slider ? '0.005' : '1', value: String(s.manualJoints[j.id]?.[dof] ?? rest), 'aria-label': `${l} target` });
+      const show = () => { const v = s.manualJoints[j.id]?.[dof]; r.value = String(v ?? rest); val.textContent = v === undefined ? 'free' : slider ? `${v.toFixed(2)} m` : `${v.toFixed(0)}°`; };
+      // touching one axis takes over the whole joint; its other axes hold at the values their sliders show (rest)
+      r.addEventListener('input', () => { (s.manualJoints[j.id] ??= Array.from({ length: dofCount(j) }, () => rest))[dof] = +r.value; shows.forEach(f => f()); });
+      r.addEventListener('dblclick', () => { delete s.manualJoints[j.id]; r.value = String(rest); shows.forEach(f => f()); });
+      shows.push(show); show();
+      return h('label', { class: 'field', style: 'grid-template-columns:110px 1fr auto' }, h('span', { class: 'field-label', title: l }, l), r, val);
+    }));
+  }
+
+  private bars(el: HTMLElement, labels: string[], values: number[], signed = true, fmt = (v: number, _i: number) => v.toFixed(2), max = 1) {
+    if (el.childElementCount !== labels.length * 3) {
+      clear(el);
+      labels.forEach(l => el.append(h('span', { class: 'bl', title: l }, l), h('span', { class: 'bar' + (signed ? ' signed' : '') }, h('i')), h('span', { class: 'bv' })));
+    }
+    for (let i = 0; i < labels.length; i++) {
+      const v = values[i] ?? 0, bar = el.children[i * 3 + 1] as HTMLElement, fill = bar.firstChild as HTMLElement, val = el.children[i * 3 + 2] as HTMLElement;
+      const f = Math.max(-1, Math.min(1, v / max));
+      if (signed) { fill.style.left = f < 0 ? `${50 + f * 50}%` : '50%'; fill.style.width = `${Math.abs(f) * 50}%`; fill.className = f < 0 ? 'neg' : ''; }
+      else { fill.style.left = '0'; fill.style.width = `${Math.abs(f) * 100}%`; }
+      val.textContent = fmt(v, i);
+    }
+  }
+
+  update() {
+    const s = this.sim;
+    if (!s.active || !s.primary) { this.el.style.display = 'none'; this.built = ''; return; }
+    this.el.style.display = '';
+    const sim = s.primary;
+    const key = `${s.kind}|${s.brainLabel}|${sim.sensorLabels.length}|${sim.actionLabels.length}|${s.sims.length}`;
+    if (key !== this.built) this.build();
+    const now = performance.now();
+    if (now - this.last < 80 && !s.paused) return; // ~12 Hz panel refresh keeps the viewport smooth
+    this.last = now;
+    const done = s.sims.filter(x => x.done).length;
+    this.live.status.textContent = s.sims.length > 1
+      ? `t ${sim.t.toFixed(2)}s · ${done}/${s.sims.length} finished · best ${Math.max(...s.sims.map(x => x.reward)).toFixed(2)}`
+      : `t ${sim.t.toFixed(2)} / ${sim.T}s · reward ${sim.reward.toFixed(2)}${sim.done ? ` · ${sim.outcome}` : s.paused ? ' · paused' : ''}`;
+    if (s.sims.length !== 1) return;
+    const bd = Object.entries(sim.breakdown);
+    clear(this.live.breakdown);
+    if (!bd.length) this.live.breakdown.append(h('div', { style: 'color:var(--text-2)' }, 'No reward yet'));
+    for (const [k, v] of bd) this.live.breakdown.append(h('div', {}, h('span', {}, k), h('span', { class: v >= 0 ? 'pos' : 'neg' }, (v >= 0 ? '+' : '') + v.toFixed(2))));
+    this.live.breakdown.append(h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {}, sim.reward.toFixed(2))));
+    if (s.brainLabel !== 'Manual control') this.bars(this.live.actions, sim.actionLabels, sim.actionValues);
+    this.bars(this.live.sensors, sim.sensorLabels, sim.sensorValues);
+    const ds = jointDofs(sim.agent.joints.filter(j => j.parentId));
+    // bars scale to ±180° (or ±1 m for sliders); the value text carries the unit
+    this.bars(this.live.joints, ds.map(({ j, dof }) => dofLabel(j, dof)), ds.map(({ j, dof }) => { const v = sim.jointAngle(j.id, dof); return j.kind === 'slider' ? v * 180 : v; }), true, (v, i) => (ds[i].j.kind === 'slider' ? `${(v / 180).toFixed(2)}m` : `${v.toFixed(0)}°`), 180);
+  }
+}

@@ -1,0 +1,675 @@
+// One episode of one agent in its own Rapier world: physics, sensors, brain, actions, zones,
+// rewards and failure rules. Used identically by preview, training workers and replays, so what
+// you watch is exactly what was scored.
+import RAPIER from '@dimforge/rapier3d-compat';
+import type { ActionDef, AgentDef, BodyPart, JointDef, Project, RewardRule, SceneObject, SensorDef, Vec3 } from '../model/types';
+import { DEG, clamp, quat, rng, v3, type Quat, type Rng } from '../util/math';
+import { ordered, jointById, childrenOf, descendants, childTransform, ballAngles } from '../skeleton/Skeleton';
+import { findObject, polylineInfo, worldTransform, zoneCenter, zoneContains, type WorldTf } from '../scene/SceneUtil';
+import { rangeActive, trackValue } from '../animation/Timeline';
+import { compileExpr } from '../rewards/Expr';
+import { Network, type Genome } from '../training/NeuralNetwork';
+import { leafJoints, sensorChannels, controllable, dofCount, jointDofs } from '../agents/AgentIO';
+import { triangulate } from '../geometry/MeshData';
+
+let ready: Promise<void> | null = null;
+export const initPhysics = () => (ready ??= RAPIER.init());
+
+export const AGENT_LAYER = 15;
+const groups = (layer: number, mask: number) => (((1 << layer) & 0xffff) << 16) | (mask & 0xffff);
+const BALL_AXES = [RAPIER.JointAxis.AngX, RAPIER.JointAxis.AngY, RAPIER.JointAxis.AngZ];
+const AXES: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+/** Joint axis (agent space, parent frame) that coordinate dof of j moves along or about. */
+const dofAxis = (j: JointDef, dof: number): Vec3 => (j.kind === 'ball' ? AXES[dof] : v3.norm(j.axis));
+const restOf = (j: JointDef) => (j.kind === 'ball' ? 0 : j.restAngle);
+
+export interface SimEvent { kind: 'spawn' | 'collision' | 'goal' | 'failure' | 'jointActive' | 'particleAction' | 'reward'; p: Vec3; targetId?: string; jointId?: string; value?: number }
+export interface SimOptions { seed?: number; episodeSeconds?: number; jitter?: number; record?: boolean }
+interface ZoneRt { o: SceneObject; tf: WorldTf; inside: boolean; touched: boolean; done: boolean }
+
+export class Sim {
+  readonly world: RAPIER.World;
+  readonly dt: number;
+  readonly agent: AgentDef;
+  readonly T: number;
+  t = 0; steps = 0; done = false; outcome = ''; success = false;
+  reward = 0; breakdown: Record<string, number> = {};
+  sensorLabels: string[] = []; sensorValues: number[] = [];
+  actionLabels: string[] = []; actionValues: number[] = [];
+  energy = 0; collisions = 0;
+  events: SimEvent[] = [];
+  rays: { from: Vec3; to: Vec3; hit: boolean }[] = [];
+  readonly bodies = new Map<string, RAPIER.RigidBody>();
+  readonly envBodies = new Map<string, RAPIER.RigidBody>();
+  readonly brain: Network | null;
+  private joints = new Map<string, RAPIER.ImpulseJoint>();
+  private restRel = new Map<string, Quat>();
+  private agentColliders = new Set<number>();
+  private colliderOwner = new Map<number, { kind: 'agent' | 'env' | 'ground'; id: string }>();
+  private envColliders: { o: SceneObject; c: RAPIER.Collider }[] = [];
+  private kinematic: { o: SceneObject; b: RAPIER.RigidBody }[] = [];
+  private zones: ZoneRt[] = [];
+  private eq = new RAPIER.EventQueue(true);
+  private r: Rng;
+  private spawnP: Vec3;
+  private totalMass = 0;
+  private smoothed: number[] = [];
+  private held: { last: number; vals: number[] }[] = [];
+  private prevDist = new Map<string, number>();
+  private prevArc = new Map<string, number>();
+  private exprs = new Map<string, (v: Record<string, number>) => number>();
+  private lastJump = -1;
+  private wasActive = new Map<string, boolean>();
+  private prevAction = new Map<string, number>();
+  private touching = new Set<string>();
+  private thresholdsHit = new Set<number>();
+  private torqueJoints = new Set<string>();
+  private inertia = new Map<string, number>();
+  private speedJoints = new Set<string>();
+  /** Test mode: raw action outputs (-1..1) set by the user instead of the brain. */
+  manualActions: number[] | null = null;
+  /** Motion test: joint id → target per axis (degrees, metres for sliders), overriding brain and timeline for that joint. */
+  manualJoints: Record<string, number[]> | null = null;
+
+  constructor(readonly project: Project, agentId: string | null, genome: Genome | null, opts: SimOptions = {}) {
+    const a = agentId ? project.agents.find(x => x.id === agentId) : project.agents[0];
+    if (!a) throw new Error('No agent exists in this project.');
+    this.agent = a;
+    this.r = rng(opts.seed ?? project.settings.seed);
+    this.dt = 1 / project.settings.physicsHz;
+    this.T = opts.episodeSeconds ?? project.training.episodeSeconds;
+    this.world = new RAPIER.World({ x: 0, y: -project.settings.gravity, z: 0 });
+    this.world.timestep = this.dt;
+    this.world.integrationParameters.numSolverIterations = Math.max(1, project.settings.solverIterations);
+    this.buildEnvironment();
+    const j = opts.jitter ?? a.spawn.jitter;
+    this.spawnP = [a.spawn.p[0] + (j ? this.r.range(-j, j) : 0), a.spawn.p[1], a.spawn.p[2] + (j ? this.r.range(-j, j) : 0)];
+    this.buildAgent(j ? this.r.range(-j, j) * 20 : 0);
+    this.sensorLabels = a.sensors.filter(s => s.enabled).flatMap(s => sensorChannels(a, s));
+    this.actionLabels = a.actions.filter(x => x.enabled).map(x => x.name);
+    this.brain = genome ? new Network(genome) : null;
+    if (this.brain && (this.brain.inputCount !== this.sensorLabels.length || this.brain.outputCount !== this.actionLabels.length))
+      throw new Error(`The brain has ${this.brain.inputCount} inputs/${this.brain.outputCount} outputs but the agent now has ${this.sensorLabels.length} sensor values/${this.actionLabels.length} actions. Retrain or reset the brain.`);
+    for (const rr of project.rewards) if (rr.enabled && rr.type === 'formula') this.exprs.set(rr.id, compileExpr(rr.formula));
+    this.world.timestep = 0; this.world.step(); this.world.timestep = this.dt; // builds the broad phase so first-frame raycasts work
+    this.events.push({ kind: 'spawn', p: this.rootPos() });
+    this.readSensors();
+  }
+
+  // ---------------- construction ----------------
+
+  private buildEnvironment() {
+    const p = this.project;
+    if (p.settings.ground) {
+      const g = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+      const c = this.world.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setFriction(p.settings.groundFriction).setCollisionGroups(groups(0, 0xffff)), g);
+      this.colliderOwner.set(c.handle, { kind: 'ground', id: 'ground' });
+    }
+    for (const o of p.objects) {
+      if (o.type === 'zone' && o.zone) { this.zones.push({ o, tf: worldTransform(p, o), inside: false, touched: false, done: false }); continue; }
+      if (o.type !== 'mesh' || !o.mesh || o.physics.body === 'none' || o.physics.collider === 'none' || !o.visible) continue;
+      const tf = worldTransform(p, o), ph = o.physics;
+      const desc = ph.body === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic() : ph.body === 'kinematic' ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.fixed();
+      desc.setTranslation(...tf.p).setRotation({ x: tf.q[0], y: tf.q[1], z: tf.q[2], w: tf.q[3] }).setLinearDamping(ph.damping).setAngularDamping(ph.damping);
+      const b = this.world.createRigidBody(desc);
+      const cd = this.envCollider(o, tf.s);
+      if (!cd) continue;
+      cd.setFriction(ph.friction).setRestitution(ph.restitution).setCollisionGroups(groups(ph.layer, ph.mask));
+      if (ph.body === 'dynamic') cd.setMass(Math.max(0.01, ph.mass));
+      const c = this.world.createCollider(cd, b);
+      this.colliderOwner.set(c.handle, { kind: 'env', id: o.id });
+      this.envColliders.push({ o, c });
+      if (ph.body !== 'static') this.envBodies.set(o.id, b);
+      if (ph.body === 'kinematic') this.kinematic.push({ o, b });
+    }
+  }
+
+  private envCollider(o: SceneObject, s: Vec3): RAPIER.ColliderDesc | null {
+    const m = o.mesh!, pr = o.primitive, col = o.physics.collider;
+    const uniform = Math.abs(s[0] - s[1]) < 1e-6 && Math.abs(s[1] - s[2]) < 1e-6;
+    const pts = new Float32Array(m.V.flatMap(v => [v[0] * s[0], v[1] * s[1], v[2] * s[2]]));
+    if (!m.V.length) return null;
+    const bb = boundsOf(m.V.map(v => [v[0] * s[0], v[1] * s[1], v[2] * s[2]] as Vec3));
+    if (col === 'box') return RAPIER.ColliderDesc.cuboid(...(v3.mul(bb.size, 0.5).map(x => Math.max(x, 0.005)) as Vec3)).setTranslation(...bb.center);
+    if (col === 'sphere') return RAPIER.ColliderDesc.ball(Math.max(...bb.size) / 2).setTranslation(...bb.center);
+    if (col === 'auto' && pr) {
+      const [w, h, d] = pr.size;
+      if (pr.kind === 'cube' || pr.kind === 'roundedBox') return RAPIER.ColliderDesc.cuboid((w * s[0]) / 2, (h * s[1]) / 2, (d * s[2]) / 2);
+      if (pr.kind === 'plane') return RAPIER.ColliderDesc.cuboid((w * s[0]) / 2, 0.01, (d * s[2]) / 2);
+      if (uniform && pr.kind === 'sphere' && Math.abs(h - w) < 1e-6) return RAPIER.ColliderDesc.ball((w * s[0]) / 2);
+      if (Math.abs(s[0] - s[2]) < 1e-6) {
+        const r = (w * s[0]) / 2, hh = (h * s[1]) / 2;
+        if (pr.kind === 'cylinder') return RAPIER.ColliderDesc.cylinder(hh, r);
+        if (pr.kind === 'cone') return RAPIER.ColliderDesc.cone(hh, r);
+        if (pr.kind === 'capsule') return RAPIER.ColliderDesc.capsule(Math.max(0.001, hh - r), r);
+      }
+    }
+    if (col === 'mesh' || (col === 'auto' && o.physics.body === 'static' && m.F.length)) {
+      const tris = triangulate(m);
+      if (tris.length) return RAPIER.ColliderDesc.trimesh(pts, new Uint32Array(tris.flatMap(t => [t[0], t[1], t[2]])));
+    }
+    return RAPIER.ColliderDesc.convexHull(pts) ?? RAPIER.ColliderDesc.cuboid(...(v3.mul(bb.size, 0.5).map(x => Math.max(x, 0.005)) as Vec3));
+  }
+
+  private buildAgent(yawDeg: number) {
+    const a = this.agent;
+    const r0 = quat.mul(quat.axisAngle([0, 1, 0], yawDeg * DEG), quat.fromEulerDeg(a.spawn.r));
+    const fk = new Map<string, { p: Vec3; q: Quat }>();
+    for (const j of ordered(a)) {
+      const { p, q } = j.parentId ? childTransform(j, jointById(a, j.parentId)!, fk.get(j.parentId)!) : { p: this.spawnP, q: r0 };
+      fk.set(j.id, { p, q });
+      const desc = (!j.parentId && a.rootFixed ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.dynamic())
+        .setTranslation(...p).setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] }).setLinearDamping(0.05).setAngularDamping(0.2).setCanSleep(false); // sleeping freezes joints short of their motor targets
+      const b = this.world.createRigidBody(desc);
+      this.bodies.set(j.id, b);
+      const parts = a.parts.filter(pt => pt.jointId === j.id);
+      const descs = parts.length ? parts.map(pt => this.partCollider(pt, j)) : [this.defaultCollider(a, j)];
+      for (const cd of descs) {
+        cd.setCollisionGroups(groups(AGENT_LAYER, 0xffff & ~(1 << AGENT_LAYER))).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+        const c = this.world.createCollider(cd, b);
+        this.agentColliders.add(c.handle);
+        this.colliderOwner.set(c.handle, { kind: 'agent', id: j.id });
+      }
+      this.totalMass += b.mass();
+      if (!j.parentId) continue;
+      const pb = this.bodies.get(j.parentId)!, par = fk.get(j.parentId)!, pj = jointById(a, j.parentId)!;
+      const rel = quat.mul(quat.inv(par.q), q);
+      this.restRel.set(j.id, rel);
+      // anchors in each body's local frame: the pivot for hinge/ball, the child node for slider and fixed joints
+      const c = j.kind === 'slider' ? j.position : (j.pivot ?? j.position), a1 = vec(v3.sub(c, pj.position)), a2 = vec(v3.sub(c, j.position));
+      let jd: RAPIER.JointData;
+      if (j.controlMode === 'stiff') jd = RAPIER.JointData.fixed(vec(quat.rotate(quat.inv(par.q), v3.sub(p, par.p))), qrot(rel), vec([0, 0, 0]), qrot(quat.id()));
+      else if (j.kind === 'ball') jd = RAPIER.JointData.spherical(a1, a2);
+      else if (j.kind === 'slider') jd = RAPIER.JointData.prismatic(a1, a2, vec(v3.norm(j.axis)));
+      else jd = RAPIER.JointData.revolute(a1, a2, vec(v3.norm(j.axis)));
+      const ij = this.world.createImpulseJoint(jd, pb, b, true);
+      // Rapier 0.21 returns spherical joints as its generic class, which lacks the per-axis motor methods; the spherical class's only use the handle
+      if (j.kind === 'ball' && j.controlMode !== 'stiff') Object.setPrototypeOf(ij, RAPIER.SphericalImpulseJoint.prototype);
+      ij.setContactsEnabled(false);
+      if (j.controlMode !== 'stiff') {
+        if (j.kind === 'ball') for (const ax of BALL_AXES) (ij as RAPIER.SphericalImpulseJoint).configureMotorModel(ax, RAPIER.MotorModel.ForceBased);
+        else {
+          const uj = ij as RAPIER.UnitImpulseJoint;
+          if (j.kind === 'slider') uj.setLimits(j.minAngle, j.maxAngle);
+          else if (j.minAngle > -180 || j.maxAngle < 180) uj.setLimits(j.minAngle * DEG, j.maxAngle * DEG); // ±180 or wider = free spinning (wheels)
+          uj.configureMotorModel(RAPIER.MotorModel.ForceBased);
+        }
+      }
+      this.joints.set(j.id, ij);
+    }
+    // Rapier's acceleration-based motors use the child's inertia about its own centre of mass, which makes
+    // long limbs far too weak. Scale force-based gains by the subtree's inertia about the hinge instead, so
+    // motorStrength means "acceleration per radian of error" whatever the limb size.
+    // Sliders use the subtree's mass instead, so motorStrength is "acceleration per metre of error".
+    // shortcut: gains use the inertia of the built pose, so poses that swing a lot of mass out respond slower; recompute per step if that matters
+    for (const j of a.joints) {
+      if (!j.parentId || j.controlMode === 'stiff') continue;
+      const sub = [j.id, ...descendants(a, j.id)].map(id => this.bodies.get(id)!), pq = this.bodyQuat(j.parentId);
+      const anchor = j.kind === 'slider' ? this.bodyPos(j.id) : v3.add(this.bodyPos(j.id), quat.rotate(this.bodyQuat(j.id), v3.sub(j.pivot ?? j.position, j.position)));
+      const Is = Array.from({ length: dofCount(j) }, (_, d) => {
+        const axis = quat.rotate(pq, dofAxis(j, d));
+        let I = 0;
+        for (const b of sub) {
+          if (j.kind === 'slider') { I += b.mass(); continue; }
+          const pf = b.principalInertiaLocalFrame(), pi = b.principalInertia(), r0 = b.rotation(), fq = quat.mul([r0.x, r0.y, r0.z, r0.w], [pf.x, pf.y, pf.z, pf.w]);
+          I += pi.x * v3.dot(quat.rotate(fq, [1, 0, 0]), axis) ** 2 + pi.y * v3.dot(quat.rotate(fq, [0, 1, 0]), axis) ** 2 + pi.z * v3.dot(quat.rotate(fq, [0, 0, 1]), axis) ** 2;
+          const c = b.worldCom(), r = v3.sub([c.x, c.y, c.z], anchor), along = v3.dot(r, axis);
+          I += b.mass() * Math.max(0, v3.dot(r, r) - along * along);
+        }
+        return Math.max(1e-4, I);
+      });
+      // A limb has almost no inertia about its own length, so a ball joint's twist gain would be too weak to hold once
+      // anything below it bends: give each of its axes at least the average.
+      if (j.kind === 'ball') { const avg = (Is[0] + Is[1] + Is[2]) / 3; for (let d = 0; d < 3; d++) Is[d] = Math.max(Is[d], avg); }
+      Is.forEach((I, d) => {
+        this.inertia.set(j.id + ':' + d, I);
+        if (j.controlMode === 'free') this.motorVelocity(j, d, 0, j.damping * 0.02 * I);
+        else this.drive(j, d, restOf(j));
+      });
+    }
+  }
+
+  /** Position-servo one axis of a joint to target (degrees, metres for sliders). */
+  private drive(j: JointDef, dof: number, target: number) {
+    const ij = this.joints.get(j.id), I = this.inertia.get(j.id + ':' + dof) ?? 1, x = j.kind === 'slider' ? target : target * DEG;
+    if (j.kind === 'ball') (ij as RAPIER.SphericalImpulseJoint).configureMotorPosition(BALL_AXES[dof], x, j.motorStrength * I, j.damping * I);
+    else (ij as RAPIER.UnitImpulseJoint).configureMotorPosition(x, j.motorStrength * I, j.damping * I);
+  }
+  private motorVelocity(j: JointDef, dof: number, vel: number, factor: number) {
+    const ij = this.joints.get(j.id);
+    if (j.kind === 'ball') (ij as RAPIER.SphericalImpulseJoint).configureMotorVelocity(BALL_AXES[dof], vel, factor);
+    else (ij as RAPIER.UnitImpulseJoint).configureMotorVelocity(vel, factor);
+  }
+
+  private partCollider(pt: BodyPart, j: JointDef): RAPIER.ColliderDesc {
+    const [x, y, z] = pt.size;
+    let cd: RAPIER.ColliderDesc;
+    if (pt.shape === 'box') cd = RAPIER.ColliderDesc.cuboid(x / 2, y / 2, z / 2);
+    else if (pt.shape === 'sphere') cd = RAPIER.ColliderDesc.ball(x / 2);
+    else if (pt.shape === 'capsule') cd = RAPIER.ColliderDesc.capsule(Math.max(0.001, y / 2 - x / 2), x / 2);
+    else if (pt.shape === 'cylinder') cd = RAPIER.ColliderDesc.cylinder(y / 2, x / 2);
+    else cd = (pt.mesh && RAPIER.ColliderDesc.convexHull(new Float32Array(pt.mesh.V.flat()))) || RAPIER.ColliderDesc.ball(0.05);
+    const q = quat.fromEulerDeg(pt.rotation);
+    void j;
+    return cd.setTranslation(...pt.offset).setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] }).setDensity(Math.max(0.01, pt.density) * 1000).setFriction(pt.friction);
+  }
+
+  private defaultCollider(a: AgentDef, j: JointDef): RAPIER.ColliderDesc {
+    const kids = childrenOf(a, j.id);
+    if (kids.length === 1) {
+      const d = v3.sub(kids[0].position, j.position), L = v3.len(d);
+      if (L > 1e-4) {
+        const r = Math.min(0.07, L * 0.18), dir = v3.norm(d), ax = v3.cross([0, 1, 0], dir), ang = Math.acos(clamp(dir[1], -1, 1));
+        const q = v3.len(ax) < 1e-6 ? (dir[1] > 0 ? quat.id() : quat.axisAngle([1, 0, 0], Math.PI)) : quat.axisAngle(ax, ang);
+        const cd = RAPIER.ColliderDesc.capsule(Math.max(0.001, L * 0.45 - r), r).setTranslation(...v3.mul(d, 0.5)).setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] });
+        return cd.setMass(Math.max(0.05, j.mass)).setFriction(j.friction);
+      }
+    }
+    return RAPIER.ColliderDesc.ball(j.parentId ? 0.06 : 0.1).setMass(Math.max(0.05, j.mass)).setFriction(j.friction);
+  }
+
+  // ---------------- queries ----------------
+
+  rootId() { return ordered(this.agent)[0].id; }
+  rootBody() { return this.bodies.get(this.rootId())!; }
+  rootPos(): Vec3 { const t = this.rootBody().translation(); return [t.x, t.y, t.z]; }
+  bodyPos(id: string | null): Vec3 { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const t = b.translation(); return [t.x, t.y, t.z]; }
+  bodyQuat(id: string | null): Quat { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const r = b.rotation(); return [r.x, r.y, r.z, r.w]; }
+  bodyVel(id: string | null): Vec3 { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const v = b.linvel(); return [v.x, v.y, v.z]; }
+  frame() {
+    const an = this.project.animation, f = this.t * an.fps, len = an.end - an.start + 1;
+    return an.loop ? an.start + (f % len) : Math.min(an.end, an.start + f);
+  }
+  /** Current coordinate of one axis of a joint (degrees, metres for sliders), from body transforms. */
+  jointAngle(id: string, dof = 0): number {
+    const j = jointById(this.agent, id); if (!j || !j.parentId) return 0;
+    const pq = this.bodyQuat(j.parentId), rel = quat.mul(quat.inv(pq), this.bodyQuat(id));
+    if (j.kind === 'ball') return ballAngles(rel)[dof] ?? 0;
+    if (j.kind === 'slider') {
+      const pj = jointById(this.agent, j.parentId)!;
+      return v3.dot(v3.sub(quat.rotate(quat.inv(pq), v3.sub(this.bodyPos(id), this.bodyPos(j.parentId))), v3.sub(j.position, pj.position)), v3.norm(j.axis));
+    }
+    const rest = this.restRel.get(id)!;
+    return j.restAngle + quat.twist(quat.mul(quat.inv(rest), rel), v3.norm(j.axis)) / DEG;
+  }
+  /** Rate of one joint axis (rad/s, m/s for sliders). */
+  jointVelocity(id: string, dof = 0): number {
+    const j = jointById(this.agent, id); if (!j || !j.parentId) return 0;
+    const pb = this.bodies.get(j.parentId)!, w1 = pb.angvel(), ax = quat.rotate(this.bodyQuat(j.parentId), dofAxis(j, dof));
+    if (j.kind === 'slider') {
+      const v1 = pb.linvel(), r = v3.sub(this.bodyPos(id), this.bodyPos(j.parentId)), vp = v3.add([v1.x, v1.y, v1.z], v3.cross([w1.x, w1.y, w1.z], r));
+      return v3.dot(v3.sub(this.bodyVel(id), vp), ax);
+    }
+    const w2 = this.bodies.get(id)!.angvel();
+    return v3.dot([w2.x - w1.x, w2.y - w1.y, w2.z - w1.z], ax);
+  }
+  transforms(): Map<string, { p: Vec3; q: Quat }> {
+    const out = new Map<string, { p: Vec3; q: Quat }>();
+    for (const [id, b] of this.bodies) { const t = b.translation(), r = b.rotation(); out.set(id, { p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w] }); }
+    return out;
+  }
+  envTransforms(): Map<string, { p: Vec3; q: Quat }> {
+    const out = new Map<string, { p: Vec3; q: Quat }>();
+    for (const [id, b] of this.envBodies) { const t = b.translation(), r = b.rotation(); out.set(id, { p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w] }); }
+    return out;
+  }
+  private touchingEnv(id: string): boolean {
+    const b = this.bodies.get(id); if (!b) return false;
+    let hit = false;
+    for (let i = 0; i < b.numColliders() && !hit; i++) {
+      const c = b.collider(i);
+      this.world.contactPairsWith(c, c2 => {
+        if (hit || this.agentColliders.has(c2.handle)) return;
+        this.world.contactPair(c, c2, man => { if (man.numContacts() > 0) hit = true; });
+      });
+    }
+    return hit;
+  }
+  private zoneActive(o: SceneObject) {
+    if (!rangeActive(this.project, o.rangeId, this.frame())) return false;
+    const tv = trackValue(this.project.animation, `obj:${o.id}:active`, this.frame());
+    return !tv || tv[0] > 0.5;
+  }
+  private targetPoint(targetId: string | null): Vec3 | null {
+    const o = findObject(this.project, targetId);
+    if (o) return o.zone ? zoneCenter(o.zone, worldTransform(this.project, o)) : worldTransform(this.project, o).p;
+    const goals = this.zones.filter(z => z.o.zone!.role === 'goal' || z.o.zone!.role === 'finish');
+    if (!goals.length) return null;
+    const p = this.rootPos();
+    return goals.map(z => zoneCenter(z.o.zone!, z.tf)).sort((a, b) => v3.dist(a, p) - v3.dist(b, p))[0];
+  }
+
+  // ---------------- sensors ----------------
+
+  private readSensors() {
+    const a = this.agent, out: number[] = [];
+    this.rays = [];
+    a.sensors.filter(s => s.enabled).forEach((s, si) => {
+      const hold = (this.held[si] ??= { last: -1e9, vals: [] });
+      if (s.frequency > 0 && this.t - hold.last < 1 / s.frequency && hold.vals.length) { out.push(...hold.vals); if (s.type === 'raycast') this.castRays(s); return; }
+      let v = this.sense(s);
+      if (s.noise > 0) v = v.map(x => x + this.r.gauss() * s.noise);
+      hold.last = this.t; hold.vals = v;
+      out.push(...v);
+    });
+    this.sensorValues = out;
+  }
+
+  private sense(s: SensorDef): number[] {
+    const a = this.agent, nrm = s.normalize;
+    const q = this.bodyQuat(s.jointId), p = this.bodyPos(s.jointId);
+    const toAgent = (w: Vec3) => quat.rotate(quat.inv(this.bodyQuat(null)), w);
+    switch (s.type) {
+      case 'position': { const d = v3.sub(p, this.spawnP); return nrm ? d.map(x => clamp(x / s.range, -1, 1)) : d; }
+      case 'velocity': { const v = this.bodyVel(s.jointId); return nrm ? v.map(x => clamp(x / 5, -1, 1)) : v; }
+      case 'rotation': return [...quat.rotate(q, [0, 1, 0]), ...quat.rotate(q, [1, 0, 0])];
+      case 'jointAngle': {
+        const js = s.jointId ? a.joints.filter(j => j.id === s.jointId) : controllable(a);
+        return jointDofs(js).map(({ j, dof }) => { const ang = this.jointAngle(j.id, dof); return nrm ? clamp(((ang - j.minAngle) / Math.max(1e-6, j.maxAngle - j.minAngle)) * 2 - 1, -1, 1) : ang; });
+      }
+      case 'jointVelocity': {
+        const js = s.jointId ? a.joints.filter(j => j.id === s.jointId) : controllable(a);
+        return jointDofs(js).map(({ j, dof }) => { const w = this.jointVelocity(j.id, dof); return nrm ? clamp(w / 10, -1, 1) : w; });
+      }
+      case 'raycast': return this.castRays(s);
+      case 'targetDistance': case 'objectProximity': {
+        let tp = s.type === 'targetDistance' ? this.targetPoint(s.targetId) : null;
+        if (s.type === 'objectProximity') {
+          const o = findObject(this.project, s.targetId);
+          if (o) tp = worldTransform(this.project, o).p;
+          else { const objs = this.envColliders.map(e => { const t = e.c.translation(); return [t.x, t.y, t.z] as Vec3; }); tp = objs.sort((x, y) => v3.dist(x, p) - v3.dist(y, p))[0] ?? null; }
+        }
+        if (!tp) return [nrm ? 1 : s.range, 0, 0];
+        const d = v3.sub(tp, p), dist = Math.hypot(d[0], d[2]), dl = toAgent(v3.norm([d[0], 0, d[2]]));
+        return [nrm ? clamp(dist / s.range, 0, 1) : dist, dl[0], dl[2]];
+      }
+      case 'groundContact': {
+        const js = s.jointId ? a.joints.filter(j => j.id === s.jointId) : leafJoints(a);
+        return js.length ? js.map(j => (this.touchingEnv(j.id) ? 1 : 0)) : [this.touchingEnv(this.rootId()) ? 1 : 0];
+      }
+      case 'collision': return [this.touching.size ? 1 : 0];
+      case 'boundaryProximity': {
+        let best = Infinity;
+        for (const z of this.zones) if (z.o.zone!.role === 'boundary' && z.o.zone!.points.length >= 2) {
+          const l = quat.rotate(quat.inv(z.tf.q), v3.sub(p, z.tf.p));
+          best = Math.min(best, polylineInfo(z.o.zone!.points, l[0] / z.tf.s[0], l[2] / z.tf.s[2], z.o.zone!.shape === 'polygon').dist);
+        }
+        return [Number.isFinite(best) ? (nrm ? 1 - clamp(best / s.range, 0, 1) : best) : 0];
+      }
+      case 'timeRemaining': return [nrm ? 1 - this.t / this.T : this.T - this.t];
+      case 'clock': { const ph = (2 * Math.PI * this.t) / Math.max(0.05, s.range); return [Math.sin(ph), Math.cos(ph)]; }
+    }
+    return [0];
+  }
+
+  private castRays(s: SensorDef): number[] {
+    const q = this.bodyQuat(s.jointId), o = this.bodyPos(s.jointId), n = Math.max(1, s.resolution), out: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const ang = n === 1 ? 0 : (-s.angle / 2 + (s.angle * i) / (n - 1)) * DEG;
+      const d = v3.norm(quat.rotate(q, quat.rotate(quat.axisAngle([0, 1, 0], ang), s.direction)));
+      const hit = this.world.castRay(new RAPIER.Ray(vec(o), vec(d)), s.range, true, undefined, undefined, undefined, undefined, c => !this.agentColliders.has(c.handle));
+      const toi = hit ? hit.timeOfImpact : s.range;
+      if (s.debug) this.rays.push({ from: o, to: v3.add(o, v3.mul(d, toi)), hit: !!hit });
+      out.push(s.normalize ? 1 - toi / s.range : toi);
+    }
+    return out;
+  }
+
+  // ---------------- step ----------------
+
+  step() {
+    if (this.done) return;
+    const a = this.agent, frame = this.frame();
+    this.events = [];
+    // brain
+    let raw: number[] = [];
+    if (this.manualActions) raw = this.manualActions;
+    else if (this.brain) raw = this.brain.forward(this.sensorValues);
+    if (raw.some(x => !Number.isFinite(x))) return this.finish('Invalid action', false);
+    // actions → joint targets
+    const aiTarget = new Map<string, number>(), aiOffset = new Map<string, number>();
+    this.actionValues = [];
+    let stepEnergy = 0;
+    a.actions.filter(x => x.enabled).forEach((act, k) => {
+      let u = raw[k] ?? act.defaultValue;
+      if (!this.brain && !this.manualActions) u = act.defaultValue;
+      if (act.invert) u = -u;
+      u = act.min + ((u + 1) / 2) * (act.max - act.min);
+      u *= act.scale;
+      const sm = clamp(act.smoothing, 0, 0.95);
+      u = this.smoothed[k] = (this.smoothed[k] ?? u) * sm + u * (1 - sm);
+      this.actionValues.push(u);
+      stepEnergy += u * u * this.dt;
+      this.applyAction(act, u, aiTarget, aiOffset);
+    });
+    this.energy = stepEnergy;
+    for (const j of a.joints) {
+      const manual = this.manualJoints?.[j.id];
+      if (!j.parentId || j.controlMode === 'stiff' || (j.controlMode === 'free' && !manual)) continue;
+      const inRange = rangeActive(this.project, j.rangeId, frame);
+      const anim = trackValue(this.project.animation, `joint:${a.id}:${j.id}:angle`, frame);
+      const timelineOn = (j.controlMode === 'timeline' || j.controlMode === 'hybrid') && inRange;
+      const was = this.wasActive.get(j.id);
+      if (timelineOn && was === false) this.events.push({ kind: 'jointActive', p: this.bodyPos(j.id), jointId: j.id });
+      this.wasActive.set(j.id, timelineOn);
+      for (let d = 0; d < dofCount(j); d++) {
+        const key = j.id + ':' + d, rest = restOf(j);
+        if (this.torqueJoints.has(key) || this.speedJoints.has(key)) continue; // driven by torque/speed this step
+        // Outside its time range a timeline/hybrid joint falls back to the AI (or its rest pose).
+        let target: number;
+        if (manual) target = manual[d] ?? rest;
+        else if (!timelineOn) target = aiTarget.get(key) ?? rest;
+        else if (j.controlMode === 'timeline') target = anim?.[d] ?? rest;
+        else target = (anim?.[d] ?? rest) + (aiOffset.get(key) ?? 0);
+        // shortcut: ball-joint limits come only from clamping targets (Rapier's JS API has no per-axis spherical limits), so a strong push can exceed them
+        this.drive(j, d, clamp(target, j.minAngle, j.maxAngle));
+      }
+    }
+    this.torqueJoints.clear(); this.speedJoints.clear();
+    // kinematic environment animation
+    for (const { o, b } of this.kinematic) {
+      const pv = trackValue(this.project.animation, `obj:${o.id}:position`, frame), rv = trackValue(this.project.animation, `obj:${o.id}:rotation`, frame);
+      if (pv || rv) {
+        const tf = worldTransform(this.project, o, { p: (pv as Vec3) ?? o.transform.p, r: (rv as Vec3) ?? o.transform.r });
+        b.setNextKinematicTranslation(vec(tf.p)); b.setNextKinematicRotation(qrot(tf.q));
+      }
+    }
+    for (const { o, c } of this.envColliders) if (o.rangeId || this.project.animation.tracks.some(t => t.target === `obj:${o.id}:active`)) c.setEnabled(this.zoneActive(o));
+    this.applyAero();
+    this.world.step(this.eq);
+    this.eq.drainCollisionEvents((h1, h2, started) => {
+      const A = this.colliderOwner.get(h1), B = this.colliderOwner.get(h2);
+      if (!A || !B) return;
+      const ag = A.kind === 'agent' ? A : B.kind === 'agent' ? B : null, other = ag === A ? B : A;
+      if (!ag || other.kind === 'agent') return;
+      const k = ag.id + '|' + other.id;
+      if (started) {
+        if (other.kind === 'env' && !this.touching.has(k)) { this.collisions++; this.events.push({ kind: 'collision', p: this.bodyPos(ag.id), targetId: other.id, jointId: ag.id }); this.addReward('collisionCount', 1); }
+        if (other.kind === 'env') this.touching.add(k);
+      } else this.touching.delete(k);
+    });
+    this.t += this.dt; this.steps++;
+    this.readSensors();
+    this.evaluateZonesAndRewards(frame);
+    for (const id of this.bodies.keys()) { const pp = this.bodyPos(id), vv = this.bodyVel(id); if (pp.some(x => !Number.isFinite(x)) || v3.len(vv) > 200) return this.finish('Physics instability', false); }
+    if (!this.done) this.checkFailure();
+    if (!this.done && this.t >= this.T - 1e-9) this.finish('Timed out', false, true);
+  }
+
+  private applyAction(act: ActionDef, u: number, aiTarget: Map<string, number>, aiOffset: Map<string, number>) {
+    const a = this.agent, root = this.rootBody(), dt = this.dt;
+    const js = act.jointIds.map(id => jointById(a, id)).filter((j): j is JointDef => !!j && !!j.parentId);
+    const toTarget = (j: JointDef, x: number) => j.minAngle + ((clamp(x, -1, 1) + 1) / 2) * (j.maxAngle - j.minAngle);
+    const dof = (j: JointDef) => (j.kind === 'ball' ? clamp(Math.round(act.dof), 0, 2) : 0), key = (j: JointDef) => j.id + ':' + dof(j);
+    switch (act.type) {
+      case 'jointTarget': case 'flap':
+        for (const j of js) { aiTarget.set(key(j), toTarget(j, u)); aiOffset.set(key(j), clamp(u, -1, 1) * (j.maxAngle - j.minAngle) / 4); }
+        break;
+      case 'extend': for (const j of js) aiTarget.set(key(j), restOf(j) + Math.max(0, u) * (j.maxAngle - restOf(j))); break;
+      case 'retract': for (const j of js) aiTarget.set(key(j), restOf(j) + Math.max(0, u) * (j.minAngle - restOf(j))); break;
+      case 'jointTorque':
+        for (const j of js) {
+          if (!this.joints.has(j.id) || j.controlMode === 'stiff') continue;
+          this.motorVelocity(j, dof(j), 0, 0); this.torqueJoints.add(key(j));
+          const ax = quat.rotate(this.bodyQuat(j.parentId), dofAxis(j, dof(j))), imp = v3.mul(ax, u * j.motorStrength * 0.5 * (this.inertia.get(key(j)) ?? 1) * dt);
+          const child = this.bodies.get(j.id)!, parent = this.bodies.get(j.parentId!)!;
+          if (j.kind === 'slider') { child.applyImpulse(vec(imp), true); parent.applyImpulse(vec(v3.mul(imp, -1)), true); } // force along the slide
+          else { child.applyTorqueImpulse(vec(imp), true); parent.applyTorqueImpulse(vec(v3.mul(imp, -1)), true); }
+        }
+        break;
+      case 'jointSpeed':
+        for (const j of js) {
+          if (!this.joints.has(j.id) || j.controlMode === 'stiff') continue;
+          this.motorVelocity(j, dof(j), u * (j.kind === 'slider' ? 1 : 6), j.motorStrength * 0.25 * (this.inertia.get(key(j)) ?? 1)); this.speedJoints.add(key(j));
+        }
+        break;
+      case 'moveForward': { const f = quat.rotate(this.bodyQuat(null), [1, 0, 0]); root.applyImpulse(vec(v3.mul([f[0], 0, f[2]], u * 10 * this.totalMass * dt)), true); break; }
+      case 'turn': root.applyTorqueImpulse({ x: 0, y: u * 1.5 * this.totalMass * dt, z: 0 }, true); break;
+      case 'jump':
+        if (u > 0.5 && this.t - this.lastJump > 0.5 && [...this.bodies.keys()].some(id => this.touchingEnv(id))) { root.applyImpulse({ x: 0, y: this.totalMass * 4, z: 0 }, true); this.lastJump = this.t; }
+        break;
+      case 'particleEvent': {
+        const prev = this.prevAction.get(act.id) ?? 0;
+        if (u > 0.5 && prev <= 0.5) this.events.push({ kind: 'particleAction', p: this.rootPos(), targetId: act.targetId ?? undefined });
+        break;
+      }
+      case 'custom': break;
+    }
+    this.prevAction.set(act.id, u);
+  }
+
+  private applyAero() {
+    for (const pt of this.agent.parts) {
+      if (!pt.aero) continue;
+      const b = this.bodies.get(pt.jointId); if (!b) continue;
+      const q = this.bodyQuat(pt.jointId), pq = quat.mul(q, quat.fromEulerDeg(pt.rotation));
+      const c = v3.add(this.bodyPos(pt.jointId), quat.rotate(q, pt.offset));
+      const lv = b.linvel(), av = b.angvel(), r = v3.sub(c, this.bodyPos(pt.jointId));
+      const vel = v3.add([lv.x, lv.y, lv.z], v3.cross([av.x, av.y, av.z], r));
+      const n = quat.rotate(pq, [0, 1, 0]), vn = v3.dot(vel, n), area = pt.size[0] * (pt.shape === 'box' ? pt.size[2] : pt.size[1]);
+      const F = v3.mul(n, -1.2 * pt.aero * area * vn * Math.abs(vn));
+      b.applyImpulseAtPoint(vec(v3.mul(F, this.dt)), vec(c), true);
+    }
+  }
+
+  // ---------------- zones, rewards, failure ----------------
+
+  private add(name: string, v: number) {
+    if (!v || !Number.isFinite(v)) return;
+    this.reward += v; this.breakdown[name] = (this.breakdown[name] ?? 0) + v;
+    if (Math.abs(v) > 0) for (const th of [1, 5, 10, 25, 50, 100]) if (this.reward >= th && !this.thresholdsHit.has(th)) { this.thresholdsHit.add(th); this.events.push({ kind: 'reward', p: this.rootPos(), value: th }); }
+  }
+  private ruleOn(rr: RewardRule, frame: number) {
+    if (!rr.enabled || !rangeActive(this.project, rr.rangeId, frame)) return false;
+    const tv = trackValue(this.project.animation, `reward:${rr.id}:active`, frame);
+    return !tv || tv[0] > 0.5;
+  }
+  private addReward(type: RewardRule['type'], mult: number) {
+    const f = this.frame();
+    for (const rr of this.project.rewards) if (rr.type === type && this.ruleOn(rr, f)) this.add(rr.name, rr.value * mult);
+  }
+
+  private evaluateZonesAndRewards(frame: number) {
+    const a = this.agent, p = this.rootPos(), dt = this.dt, F = this.agent.failure;
+    for (const z of this.zones) {
+      const zp = z.o.zone!, active = this.zoneActive(z.o);
+      if (!active) { z.inside = false; continue; }
+      const anyInside = zp.role === 'hazard' ? [...this.bodies.keys()].some(id => zoneContains(zp, z.tf, this.bodyPos(id))) : zoneContains(zp, z.tf, p);
+      const entered = anyInside && !z.inside;
+      z.inside = anyInside;
+      switch (zp.role) {
+        case 'goal': case 'finish':
+          if (entered && !z.done) {
+            z.done = true; this.add(z.o.name, zp.value); this.addReward('goalEnter', 1);
+            this.events.push({ kind: 'goal', p, targetId: z.o.id });
+            if (zp.endEpisode && F.goalEnds) { this.addReward('completionTime', 1 - this.t / this.T); this.finish('Reached goal', true, true); return; }
+          }
+          break;
+        case 'hazard':
+          if (entered) { this.add(z.o.name, zp.value); this.addReward('hazardTouch', 1); if (zp.endEpisode && F.hazardEnds) { this.finish('Hit hazard', false); return; } }
+          break;
+        case 'reward': case 'penalty': if (anyInside) this.add(z.o.name, zp.value * dt); break;
+        case 'boundary':
+          if (zp.shape === 'polygon' || zp.shape === 'box' || zp.shape === 'sphere') {
+            if (!anyInside && !z.touched) { z.touched = true; this.add(z.o.name, zp.value); this.addReward('boundaryLeave', 1); if (F.boundaryEnds) { this.finish('Left boundary', false); return; } }
+          }
+          break;
+        case 'path': {
+          if (zp.points.length < 2) break;
+          const l = quat.rotate(quat.inv(z.tf.q), v3.sub(p, z.tf.p)), info = polylineInfo(zp.points, l[0] / z.tf.s[0], l[2] / z.tf.s[2]);
+          const prev = this.prevArc.get(z.o.id) ?? info.arc;
+          if (info.dist <= zp.pathWidth) {
+            const d = info.arc - prev;
+            for (const rr of this.project.rewards) if (rr.type === 'pathProgress' && this.ruleOn(rr, frame) && (!rr.targetId || rr.targetId === z.o.id)) this.add(rr.name, rr.value * d);
+            if (zp.value) this.add(z.o.name, zp.value * d);
+            this.prevArc.set(z.o.id, info.arc);
+          }
+          if (info.arc >= info.total * 0.98 && info.dist <= zp.pathWidth && !z.done) {
+            z.done = true; const inTime = !zp.timeLimit || this.t <= zp.timeLimit;
+            if (inTime) this.addReward('completionTime', 1 - this.t / this.T);
+            this.events.push({ kind: 'goal', p, targetId: z.o.id });
+            if (zp.endEpisode && F.goalEnds) { this.finish('Reached goal', true, true); return; }
+          }
+          break;
+        }
+      }
+    }
+    // continuous rules
+    const v = this.bodyVel(null), up = quat.rotate(this.bodyQuat(null), [0, 1, 0]), fwd = quat.rotate(this.bodyQuat(null), [1, 0, 0]);
+    let contactsCache: number | null = null;
+    const contacts = () => (contactsCache ??= [...this.bodies.keys()].filter(id => this.touchingEnv(id)).length);
+    for (const rr of this.project.rewards) {
+      if (!this.ruleOn(rr, frame)) continue;
+      const bp = this.bodyPos(rr.jointId), bv = this.bodyVel(rr.jointId), bq = this.bodyQuat(rr.jointId);
+      switch (rr.type) {
+        case 'targetDistance': {
+          const tp = this.targetPoint(rr.targetId); if (!tp) break;
+          const d = Math.hypot(tp[0] - bp[0], tp[2] - bp[2]), prev = this.prevDist.get(rr.id) ?? d;
+          this.prevDist.set(rr.id, d); this.add(rr.name, rr.value * (prev - d));
+          break;
+        }
+        case 'velocity': { const s = rr.axis === 'forward' ? v3.dot(bv, fwd) : bv['xyz'.indexOf(rr.axis)]; this.add(rr.name, rr.value * s * dt); break; }
+        case 'stability': { const w = this.bodies.get(rr.jointId ?? this.rootId())!.angvel(); this.add(rr.name, rr.value * (1 - clamp(Math.hypot(w.x, w.y, w.z) / 5, 0, 1)) * dt); break; }
+        case 'upright': this.add(rr.name, rr.value * Math.max(0, quat.rotate(bq, [0, 1, 0])[1]) * dt); break;
+        case 'groundContact': this.add(rr.name, rr.value * (rr.jointId ? (this.touchingEnv(rr.jointId) ? 1 : 0) : contacts() / Math.max(1, this.bodies.size)) * dt); break;
+        case 'energy': this.add(rr.name, rr.value * this.energy); break;
+        case 'survival': this.add(rr.name, rr.value * dt); break;
+        case 'formula': {
+          const fn = this.exprs.get(rr.id); if (!fn) break;
+          const tp = this.targetPoint(rr.targetId);
+          const vars = { x: p[0] - this.spawnP[0], y: p[1], z: p[2] - this.spawnP[2], vx: v[0], vy: v[1], vz: v[2], speed: v3.len(v), height: p[1], upright: up[1], energy: this.energy, t: this.t, dt, dist: tp ? v3.dist(tp, p) : 0, progress: [...this.prevArc.values()][0] ?? 0, contacts: contacts(), collisions: this.collisions };
+          this.add(rr.name, rr.value * fn(vars) * dt);
+          break;
+        }
+      }
+    }
+    void a;
+  }
+
+  private checkFailure() {
+    const F = this.agent.failure, p = this.rootPos();
+    if (F.fallHeight > 0 && p[1] < F.fallHeight) return this.finish('Fell over', false);
+    if (F.maxTilt > 0) {
+      const up = quat.rotate(this.bodyQuat(F.tiltJointId), [0, 1, 0]);
+      if (Math.acos(clamp(up[1], -1, 1)) / DEG > F.maxTilt) return this.finish('Fell over', false);
+    }
+  }
+
+  private finish(outcome: string, success: boolean, _survived = false) {
+    this.done = true; this.outcome = outcome; this.success = success;
+    if (!_survived && !success) this.events.push({ kind: 'failure', p: this.rootPos() });
+  }
+  get survived() { return this.outcome === 'Timed out' || this.success; }
+
+  run(maxSteps = 1e6) { let n = 0; while (!this.done && n++ < maxSteps) this.step(); return this; }
+
+  dispose() { this.eq.free(); this.world.free(); }
+}
+
+const vec = (v: Vec3) => ({ x: v[0], y: v[1], z: v[2] });
+const qrot = (q: Quat) => ({ x: q[0], y: q[1], z: q[2], w: q[3] });
+function boundsOf(V: Vec3[]) {
+  const mn: Vec3 = [Infinity, Infinity, Infinity], mx: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const v of V) for (let i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], v[i]); mx[i] = Math.max(mx[i], v[i]); }
+  return { size: v3.sub(mx, mn), center: v3.mul(v3.add(mn, mx), 0.5) };
+}

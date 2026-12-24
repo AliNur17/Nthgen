@@ -1,0 +1,331 @@
+// Bottom timeline: ruler + markers, time ranges (first-class, draggable), keyframe tracks.
+import { h, icon, btn, guard, toast, promptDialog } from './dom';
+import { store } from '../app/Store';
+import { setKey, deleteKeys, shiftKeys, scaleKeys, copyKeys, pasteKeys, describeTarget, type KeyRef, type Clipboard } from '../animation/Timeline';
+import { newRange, uid } from '../model/defaults';
+import { objectOf, agentOf } from '../app/Ops';
+import { jointById } from '../skeleton/Skeleton';
+import { jointPose } from '../agents/AgentIO';
+import type { SimController } from '../app/SimController';
+
+const RULER = 20, RANGE_ROW = 18, ROW = 20;
+
+/** Insert keyframes for whatever is selected (object transform or joint angle) at the current frame. */
+export function keySelection() {
+  const f = store.frame, a = store.project.animation;
+  const sels = store.selection.filter(s => s.kind === 'object' || s.kind === 'joint');
+  if (!sels.length) throw new Error('Select an object or a joint to insert a keyframe.');
+  store.commit('Insert keyframe', () => {
+    for (const s of sels) {
+      if (s.kind === 'object') { const o = objectOf(s.id)!; setKey(a, `obj:${o.id}:position`, f, o.transform.p); setKey(a, `obj:${o.id}:rotation`, f, o.transform.r); }
+      else { const ag = agentOf(s.agentId)!, j = jointById(ag, s.id)!; setKey(a, `joint:${ag.id}:${j.id}:angle`, f, jointPose(store.project, ag, j, f)); }
+    }
+  });
+  toast(`Keyframe inserted at frame ${f}.`, 'success', 1800);
+}
+
+export class TimelinePanel {
+  readonly el = h('div', { class: 'timeline', role: 'region', 'aria-label': 'Timeline' });
+  private canvas = h('canvas', { tabIndex: 0, 'aria-label': 'Timeline keyframes. Click to scrub, drag keys to move, Delete removes selected keys.' });
+  private trackList = h('div', { class: 'tl-tracks' });
+  private timeEl = h('span', { class: 'tl-time' });
+  private filter = h('input', { type: 'text', placeholder: 'Filter tracks', 'aria-label': 'Filter tracks', style: 'width:110px' });
+  private view0 = 0; private ppf = 6; private scrollY = 0;
+  private selKeys: KeyRef[] = [];
+  private clip: Clipboard | null = null;
+  private drag: null | { kind: 'scrub' | 'keys' | 'box' | 'range-move' | 'range-l' | 'range-r' | 'marker' | 'pan'; x0: number; y0: number; f0: number; id?: string; orig?: [number, number]; moved?: number; x1?: number; y1?: number } = null;
+  private collapsed = false;
+  private pending = false;
+
+  constructor(private sim: SimController) {
+    const wrap = h('div', { class: 'tl-canvas-wrap' }, this.canvas);
+    this.el.append(this.bar(), h('div', { class: 'tl-body' }, this.trackList, wrap));
+    let fitted = false;
+    new ResizeObserver(() => { if (!fitted && wrap.clientWidth) { fitted = true; this.fit(); } else this.draw(); }).observe(wrap);
+    for (const t of ['project', 'frame', 'selection', 'sim'] as const) store.on(t, () => this.queue());
+    store.on('project', () => this.renderTracks());
+    this.filter.addEventListener('input', () => { this.renderTracks(); this.draw(); });
+    this.canvas.addEventListener('pointerdown', e => this.down(e));
+    this.canvas.addEventListener('pointermove', e => this.move(e));
+    this.canvas.addEventListener('pointerup', e => this.up(e));
+    this.canvas.addEventListener('dblclick', e => this.dbl(e));
+    this.canvas.addEventListener('wheel', e => this.wheel(e), { passive: false });
+    this.canvas.addEventListener('keydown', e => this.key(e));
+    this.renderTracks();
+  }
+  private queue() { if (this.pending) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; this.timeEl.textContent = this.timeText(); this.draw(); }); }
+  private timeText() { const a = store.project.animation; return `${String(store.frame).padStart(4, ' ')} / ${a.end}  ${(store.frame / a.fps).toFixed(2)}s`; }
+
+  private tracks() {
+    const q = this.filter.value.toLowerCase().trim(), p = store.project;
+    return p.animation.tracks.filter(t => !q || describeTarget(p, t.target).toLowerCase().includes(q));
+  }
+
+  private bar() {
+    const a = () => store.project.animation;
+    const num = (label: string, get: () => number, set: (v: number) => void, title: string) => {
+      const inp = h('input', { type: 'number', value: String(get()), title, 'aria-label': title });
+      store.on('project', () => { if (document.activeElement !== inp) inp.value = String(get()); });
+      inp.addEventListener('change', () => guard(() => { const v = Math.round(+inp.value); if (!Number.isFinite(v)) throw new Error('Enter a number.'); store.commit(title, () => set(v)); }));
+      return [h('span', { class: 'lbl' }, label), inp];
+    };
+    const play = (dir: number) => { if (this.sim.active) { this.sim.togglePause(); return; } store.playing = store.playing === dir ? 0 : dir; store.emit('sim'); };
+    const loopBtn = btn('', () => store.commit('Toggle loop', () => { a().loop = !a().loop; }), { icon: 'loop', iconOnly: true, title: 'Loop playback', cls: 'small' });
+    store.on('project', () => loopBtn.classList.toggle('on', a().loop)); loopBtn.classList.toggle('on', a().loop);
+    const collapse = btn('', () => { this.collapsed = !this.collapsed; this.el.classList.toggle('collapsed', this.collapsed); window.dispatchEvent(new Event('resize')); }, { icon: 'down', iconOnly: true, title: 'Collapse / expand timeline', cls: 'small' });
+    this.timeEl.textContent = this.timeText();
+    return h('div', { class: 'tl-bar' },
+      collapse,
+      btn('', () => store.setFrame(a().start), { icon: 'first', iconOnly: true, title: 'Go to start (Shift+←)', cls: 'small' }),
+      btn('', () => this.jumpKey(-1), { icon: 'prev', iconOnly: true, title: 'Previous keyframe', cls: 'small' }),
+      btn('', () => play(-1), { icon: 'reverse', iconOnly: true, title: 'Play backward', cls: 'small' }),
+      btn('', () => play(1), { icon: 'play', iconOnly: true, title: 'Play forward (Space)', cls: 'small' }),
+      btn('', () => { store.playing = 0; store.emit('sim'); }, { icon: 'pause', iconOnly: true, title: 'Pause', cls: 'small' }),
+      btn('', () => this.jumpKey(1), { icon: 'next', iconOnly: true, title: 'Next keyframe', cls: 'small' }),
+      btn('', () => store.setFrame(a().end), { icon: 'last', iconOnly: true, title: 'Go to end (Shift+→)', cls: 'small' }),
+      loopBtn, this.timeEl,
+      ...num('FPS', () => a().fps, v => { if (v < 1 || v > 240) throw new Error('FPS must be between 1 and 240.'); a().fps = v; }, 'Frames per second'),
+      ...num('Start', () => a().start, v => { if (v >= a().end) throw new Error('Start must be before end.'); a().start = v; }, 'Start frame'),
+      ...num('End', () => a().end, v => { if (v <= a().start) throw new Error('End must be after start.'); a().end = v; }, 'End frame'),
+      h('span', { class: 'lbl' }), btn('Key', () => guard(keySelection), { icon: 'key', cls: 'small', title: 'Insert keyframe for the selection (K)' }),
+      btn('Range', () => this.addRange(), { icon: 'plus', cls: 'small', title: 'Add a time range starting at the current frame' }),
+      btn('Marker', () => this.addMarker(), { icon: 'flag', cls: 'small', title: 'Add a marker at the current frame' }),
+      btn('Scale…', () => this.scaleSel(), { cls: 'small', title: 'Scale the timing of selected keys around the current frame' }),
+      btn('', () => this.fit(), { icon: 'fit', iconOnly: true, cls: 'small', title: 'Zoom to fit' }),
+      this.filter,
+    );
+  }
+
+  private renderTracks() {
+    const ts = this.tracks(), p = store.project;
+    this.trackList.replaceChildren(
+      h('div', { class: 'tl-track-row head', style: `height:${RULER}px` }, 'Time'),
+      h('div', { class: 'tl-track-row head', style: `height:${RANGE_ROW}px` }, 'Ranges'),
+      h('div', { style: `transform:translateY(${-this.scrollY}px)` }, ts.map(t => h('div', { class: 'tl-track-row' },
+        h('span', { class: 'name', title: describeTarget(p, t.target) }, describeTarget(p, t.target)),
+        h('button', { class: 'node-btn on', title: t.locked ? 'Unlock track' : 'Lock track', 'aria-label': t.locked ? 'Unlock track' : 'Lock track', onclick: () => store.commit(t.locked ? 'Unlock track' : 'Lock track', () => { t.locked = !t.locked; }) }, icon(t.locked ? 'lock' : 'unlock', 12)),
+        h('button', { class: 'node-btn on', title: 'Delete track', 'aria-label': 'Delete track', onclick: () => guard(() => { if (t.locked) throw new Error('This track is locked. Unlock it first.'); store.commit('Delete track', pr => { pr.animation.tracks = pr.animation.tracks.filter(x => x !== t); }); }) }, icon('trash', 12))))),
+      ...(ts.length ? [] : [h('div', { class: 'tl-track-row', style: 'color:var(--text-2);height:auto;white-space:normal;padding:6px' }, store.project.animation.tracks.length ? 'No tracks match the filter.' : 'No keyframes yet. Select an object or joint and press K (or Key) to animate it.')]),
+    );
+  }
+
+  // ---------------- geometry ----------------
+  private fx(f: number) { return (f - this.view0) * this.ppf; }
+  private xf(x: number) { return x / this.ppf + this.view0; }
+  private trackAt(y: number) { const i = Math.floor((y - RULER - RANGE_ROW + this.scrollY) / ROW); return this.tracks()[i] ?? null; }
+  private keysInBox(x0: number, y0: number, x1: number, y1: number): KeyRef[] {
+    const [ax, bx, ay, by] = [Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1)];
+    const out: KeyRef[] = [];
+    this.tracks().forEach((t, i) => {
+      const cy = RULER + RANGE_ROW + i * ROW + ROW / 2 - this.scrollY;
+      if (cy < ay - 5 || cy > by + 5) return;
+      for (const k of t.keys) { const x = this.fx(k.frame); if (x >= ax - 4 && x <= bx + 4) out.push({ trackId: t.id, frame: k.frame }); }
+    });
+    return out;
+  }
+  private hitKey(x: number, y: number): KeyRef | null {
+    const t = this.trackAt(y); if (!t || y < RULER + RANGE_ROW) return null;
+    const k = t.keys.find(k => Math.abs(this.fx(k.frame) - x) <= 5);
+    return k ? { trackId: t.id, frame: k.frame } : null;
+  }
+  private hitRange(x: number) {
+    for (const r of [...store.project.animation.ranges].reverse()) {
+      const a = this.fx(r.start), b = this.fx(r.end);
+      if (Math.abs(x - a) <= 4) return { r, part: 'range-l' as const };
+      if (Math.abs(x - b) <= 4) return { r, part: 'range-r' as const };
+      if (x > a && x < b) return { r, part: 'range-move' as const };
+    }
+    return null;
+  }
+  private hitMarker(x: number) { return store.project.animation.markers.find(m => Math.abs(this.fx(m.frame) - x) <= 5) ?? null; }
+  private isSel(trackId: string, frame: number) { return this.selKeys.some(k => k.trackId === trackId && k.frame === frame); }
+
+  // ---------------- input ----------------
+  private pos(e: MouseEvent) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+
+  private down(e: PointerEvent) {
+    this.canvas.focus();
+    const { x, y } = this.pos(e), f = Math.round(this.xf(x));
+    this.canvas.setPointerCapture(e.pointerId);
+    if (e.button === 1) { this.drag = { kind: 'pan', x0: x, y0: y, f0: this.view0 }; return; }
+    if (y < RULER) {
+      const m = this.hitMarker(x);
+      if (m && !e.shiftKey) { store.select({ kind: 'marker', id: m.id }); this.drag = { kind: 'marker', x0: x, y0: y, f0: m.frame, id: m.id, moved: 0 }; return; }
+      this.drag = { kind: 'scrub', x0: x, y0: y, f0: f }; store.setFrame(f); return;
+    }
+    if (y < RULER + RANGE_ROW) {
+      const hit = this.hitRange(x);
+      if (hit) { store.select({ kind: 'range', id: hit.r.id }); this.drag = { kind: hit.part, x0: x, y0: y, f0: f, id: hit.r.id, orig: [hit.r.start, hit.r.end], moved: 0 }; }
+      return;
+    }
+    const k = this.hitKey(x, y);
+    if (k) {
+      if (e.shiftKey || e.ctrlKey) { this.selKeys = this.isSel(k.trackId, k.frame) ? this.selKeys.filter(s => !(s.trackId === k.trackId && s.frame === k.frame)) : [...this.selKeys, k]; }
+      else if (!this.isSel(k.trackId, k.frame)) this.selKeys = [k];
+      this.drag = { kind: 'keys', x0: x, y0: y, f0: f, moved: 0 };
+    } else {
+      if (!e.shiftKey) this.selKeys = [];
+      this.drag = { kind: 'box', x0: x, y0: y, f0: f, x1: x, y1: y };
+    }
+    this.draw();
+  }
+  private move(e: PointerEvent) {
+    const d = this.drag; if (!d) { this.hover(e); return; }
+    const { x, y } = this.pos(e), f = Math.round(this.xf(x)), df = f - d.f0;
+    const a = store.project.animation;
+    if (d.kind === 'scrub') store.setFrame(f);
+    else if (d.kind === 'pan') { this.view0 = d.f0 - (x - d.x0) / this.ppf; this.draw(); }
+    else if (d.kind === 'box') { d.x1 = x; d.y1 = y; this.draw(); }
+    else if (d.kind === 'keys') { d.moved = Math.round((x - d.x0) / this.ppf); this.draw(); }
+    else if (d.kind === 'marker') { const m = a.markers.find(m => m.id === d.id)!; d.moved = 1; m.frame = Math.round(this.xf(x)); this.draw(); }
+    else if (d.id) {
+      const r = a.ranges.find(r => r.id === d.id)!, [s0, e0] = d.orig!; d.moved = 1;
+      if (d.kind === 'range-move') { r.start = s0 + df; r.end = e0 + df; }
+      if (d.kind === 'range-l') r.start = Math.min(e0 - 1, s0 + df);
+      if (d.kind === 'range-r') r.end = Math.max(s0 + 1, e0 + df);
+      this.draw();
+    }
+  }
+  private up(e: PointerEvent) {
+    const d = this.drag; this.drag = null;
+    if (!d) return;
+    try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    const a = store.project.animation;
+    if (d.kind === 'box') { this.selKeys = [...this.selKeys, ...this.keysInBox(d.x0, d.y0, d.x1!, d.y1!)]; if (Math.abs(d.x1! - d.x0) < 3 && Math.abs(d.y1! - d.y0) < 3) store.setFrame(d.f0); this.draw(); }
+    else if (d.kind === 'keys' && d.moved) { const delta = d.moved; guard(() => store.commit('Move keyframes', pr => { this.selKeys = shiftKeys(pr.animation, this.selKeys, delta); })); }
+    else if ((d.kind === 'marker' || d.kind.startsWith('range')) && d.moved) {
+      // live-dragged in place: commit a snapshot of the final state as one undo step
+      const final = structuredClone(d.kind === 'marker' ? a.markers.find(m => m.id === d.id) : a.ranges.find(r => r.id === d.id));
+      if (d.kind === 'marker') a.markers.find(m => m.id === d.id)!.frame = d.f0; else { const r = a.ranges.find(r => r.id === d.id)!; [r.start, r.end] = d.orig!; }
+      store.commit(d.kind === 'marker' ? 'Move marker' : 'Edit time range', pr => { if (d.kind === 'marker') Object.assign(pr.animation.markers.find(m => m.id === d.id)!, final); else Object.assign(pr.animation.ranges.find(r => r.id === d.id)!, final); });
+    }
+  }
+  private hover(e: PointerEvent) {
+    const { x, y } = this.pos(e);
+    let c = 'default';
+    if (y < RULER) c = this.hitMarker(x) ? 'grab' : 'col-resize';
+    else if (y < RULER + RANGE_ROW) { const h = this.hitRange(x); c = h ? (h.part === 'range-move' ? 'grab' : 'ew-resize') : 'default'; }
+    else if (this.hitKey(x, y)) c = 'pointer';
+    this.canvas.style.cursor = c;
+  }
+  private async dbl(e: MouseEvent) {
+    const { x, y } = this.pos(e);
+    if (y < RULER) { const m = this.hitMarker(x); if (m) { const n = await promptDialog('Rename marker', 'Name', m.name); if (n) store.commit('Rename marker', () => { m.name = n; }); } else this.addMarker(Math.round(this.xf(x))); }
+    else if (y < RULER + RANGE_ROW) { const h = this.hitRange(x); if (h) { const n = await promptDialog('Rename time range', 'Name', h.r.name); if (n) store.commit('Rename range', () => { h.r.name = n; }); } else this.addRange(Math.round(this.xf(x))); }
+  }
+  private wheel(e: WheelEvent) {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      const { x } = this.pos(e), f = this.xf(x);
+      this.ppf = Math.max(0.5, Math.min(60, this.ppf * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+      this.view0 = f - x / this.ppf;
+    } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) this.view0 += (e.deltaX || e.deltaY) / this.ppf;
+    else { const max = Math.max(0, this.tracks().length * ROW - (this.canvas.clientHeight - RULER - RANGE_ROW)); this.scrollY = Math.max(0, Math.min(max, this.scrollY + e.deltaY)); this.renderTracks(); }
+    this.draw();
+  }
+  private key(e: KeyboardEvent) {
+    const a = store.project.animation;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (e.key === 'Delete' || e.key === 'Backspace' || e.key === 'x' || e.key === 'X') { if (ctrl) return; e.stopPropagation(); e.preventDefault(); if (this.selKeys.length) guard(() => store.commit('Delete keyframes', pr => { deleteKeys(pr.animation, this.selKeys); this.selKeys = []; })); return; }
+    if (ctrl && e.key.toLowerCase() === 'c') { e.preventDefault(); e.stopPropagation(); if (this.selKeys.length) { this.clip = copyKeys(a, this.selKeys); toast(`Copied ${this.selKeys.length} keyframe(s).`, 'info', 1500); } return; }
+    if (ctrl && e.key.toLowerCase() === 'v') { e.preventDefault(); e.stopPropagation(); const c = this.clip; if (c) guard(() => store.commit('Paste keyframes', pr => { this.selKeys = pasteKeys(pr.animation, c, store.frame); })); return; }
+    if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); e.stopPropagation(); if (this.selKeys.length) { const c = copyKeys(a, this.selKeys); guard(() => store.commit('Duplicate keyframes', pr => { this.selKeys = pasteKeys(pr.animation, c, store.frame); })); } return; }
+    if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); e.stopPropagation(); this.selKeys = this.tracks().flatMap(t => t.keys.map(k => ({ trackId: t.id, frame: k.frame }))); this.draw(); return; }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); const d = e.key === 'ArrowLeft' ? -1 : 1; if (e.altKey && this.selKeys.length) guard(() => store.commit('Nudge keyframes', pr => { this.selKeys = shiftKeys(pr.animation, this.selKeys, d); })); else store.setFrame(store.frame + d); }
+  }
+
+  // ---------------- actions ----------------
+  private jumpKey(dir: number) {
+    const frames = [...new Set(store.project.animation.tracks.flatMap(t => t.keys.map(k => k.frame)))].sort((a, b) => a - b);
+    const f = dir > 0 ? frames.find(x => x > store.frame) : [...frames].reverse().find(x => x < store.frame);
+    if (f !== undefined) store.setFrame(f);
+  }
+  private addRange(at = store.frame) {
+    const a = store.project.animation;
+    const len = Math.max(10, Math.round(a.fps)), s0 = Math.max(a.start, Math.min(at, a.end - len));
+    const r = newRange(`Range ${a.ranges.length + 1}`, s0, Math.min(a.end, s0 + len), ['#4c9aff', '#3ecf6e', '#e8c547', '#b18cff', '#f08c2e'][a.ranges.length % 5]);
+    store.commit('Add time range', pr => { pr.animation.ranges.push(r); });
+    store.select({ kind: 'range', id: r.id });
+  }
+  private addMarker(at = store.frame) {
+    const m = { id: uid(), name: `Marker ${store.project.animation.markers.length + 1}`, frame: at };
+    store.commit('Add marker', pr => { pr.animation.markers.push(m); });
+    store.select({ kind: 'marker', id: m.id });
+  }
+  private async scaleSel() {
+    if (!this.selKeys.length) { toast('Select keyframes first (click or drag a box in the timeline).', 'info'); return; }
+    const v = await promptDialog('Scale keyframe timing', `Factor (pivot = frame ${store.frame})`, '1.5');
+    if (v === null) return;
+    const k = parseFloat(v);
+    guard(() => { if (!(k > 0)) throw new Error('The scale factor must be a positive number.'); store.commit('Scale keyframes', pr => { this.selKeys = scaleKeys(pr.animation, this.selKeys, k, store.frame); }); });
+  }
+  private fit() { const a = store.project.animation, w = this.canvas.clientWidth || 600; this.ppf = Math.max(0.5, (w - 20) / Math.max(1, a.end - a.start)); this.view0 = a.start - 10 / this.ppf; this.draw(); }
+
+  // ---------------- drawing ----------------
+  draw() {
+    const c = this.canvas, W = c.clientWidth, H = c.clientHeight;
+    if (!W || !H) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (c.width !== W * dpr || c.height !== H * dpr) { c.width = W * dpr; c.height = H * dpr; }
+    const g = c.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const a = store.project.animation, css = getComputedStyle(document.body);
+    const col = (v: string) => css.getPropertyValue(v).trim() || '#888';
+    g.fillStyle = col('--bg-1'); g.fillRect(0, 0, W, H);
+    // out-of-range shading
+    g.fillStyle = 'rgba(0,0,0,.25)';
+    g.fillRect(0, 0, Math.max(0, this.fx(a.start)), H); g.fillRect(this.fx(a.end), 0, W, H);
+    // ruler ticks
+    const stepChoices = [1, 2, 5, 10, 20, 50, 100, 200, 500];
+    const step = stepChoices.find(s => s * this.ppf >= 46) ?? 1000;
+    g.font = '10px ' + col('--mono'); g.textBaseline = 'middle';
+    g.strokeStyle = '#262a31'; g.fillStyle = col('--text-2');
+    const first = Math.floor(this.view0 / step) * step;
+    for (let f = first; this.fx(f) < W; f += step) {
+      const x = Math.round(this.fx(f)) + 0.5;
+      g.beginPath(); g.moveTo(x, RULER - 6); g.lineTo(x, H); g.stroke();
+      g.fillText(String(f), x + 3, 8);
+    }
+    g.strokeStyle = col('--line'); g.beginPath(); g.moveTo(0, RULER + 0.5); g.lineTo(W, RULER + 0.5); g.moveTo(0, RULER + RANGE_ROW + 0.5); g.lineTo(W, RULER + RANGE_ROW + 0.5); g.stroke();
+    // ranges
+    for (const r of a.ranges) {
+      const x0 = this.fx(r.start), x1 = this.fx(r.end), sel = store.isSelected('range', r.id);
+      g.globalAlpha = r.active ? 0.28 : 0.1; g.fillStyle = r.color; g.fillRect(x0, RULER + 2, x1 - x0, RANGE_ROW - 4);
+      g.globalAlpha = 0.07; g.fillRect(x0, RULER + RANGE_ROW, x1 - x0, H);
+      g.globalAlpha = 1; g.strokeStyle = sel ? col('--select') : r.color; g.lineWidth = sel ? 2 : 1;
+      g.strokeRect(x0 + 0.5, RULER + 2.5, x1 - x0 - 1, RANGE_ROW - 5); g.lineWidth = 1;
+      g.fillStyle = r.color; g.fillRect(x0, RULER + 2, 3, RANGE_ROW - 4); g.fillRect(x1 - 3, RULER + 2, 3, RANGE_ROW - 4);
+      g.fillStyle = col('--text-0'); g.save(); g.beginPath(); g.rect(x0 + 5, RULER, Math.max(0, x1 - x0 - 10), RANGE_ROW); g.clip(); g.fillText(r.name, x0 + 6, RULER + RANGE_ROW / 2); g.restore();
+    }
+    // keyframe rows
+    g.save(); g.beginPath(); g.rect(0, RULER + RANGE_ROW, W, H); g.clip();
+    const ts = this.tracks(), d = this.drag;
+    ts.forEach((t, i) => {
+      const y = RULER + RANGE_ROW + i * ROW - this.scrollY;
+      g.strokeStyle = '#1d2026'; g.beginPath(); g.moveTo(0, y + ROW + 0.5); g.lineTo(W, y + ROW + 0.5); g.stroke();
+      if (t.keys.length > 1) { g.strokeStyle = t.locked ? '#3a3f48' : '#3b4350'; g.beginPath(); g.moveTo(this.fx(t.keys[0].frame), y + ROW / 2); g.lineTo(this.fx(t.keys[t.keys.length - 1].frame), y + ROW / 2); g.stroke(); }
+      for (const k of t.keys) {
+        const sel = this.isSel(t.id, k.frame), off = sel && d?.kind === 'keys' ? (d.moved ?? 0) : 0;
+        const x = this.fx(k.frame + off), cy = y + ROW / 2;
+        g.fillStyle = sel ? col('--select') : t.locked ? '#5d6472' : t.target.startsWith('joint:') ? col('--ctl-timeline') : col('--text-1');
+        g.beginPath(); g.moveTo(x, cy - 5); g.lineTo(x + 5, cy); g.lineTo(x, cy + 5); g.lineTo(x - 5, cy); g.closePath(); g.fill();
+        if (k.interp === 'step') { g.strokeStyle = col('--bg-1'); g.strokeRect(x - 1.5, cy - 1.5, 3, 3); }
+      }
+    });
+    g.restore();
+    // markers
+    for (const m of a.markers) {
+      const x = this.fx(m.frame), sel = store.isSelected('marker', m.id);
+      g.fillStyle = sel ? col('--select') : col('--warn');
+      g.beginPath(); g.moveTo(x - 5, RULER - 10); g.lineTo(x + 5, RULER - 10); g.lineTo(x, RULER - 2); g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(232,197,71,.35)'; g.beginPath(); g.moveTo(x + 0.5, RULER); g.lineTo(x + 0.5, H); g.stroke();
+      g.fillStyle = col('--text-1'); g.fillText(m.name, x + 7, RULER - 6);
+    }
+    // box select
+    if (d?.kind === 'box') { g.strokeStyle = col('--select'); g.setLineDash([3, 3]); g.strokeRect(Math.min(d.x0, d.x1!), Math.min(d.y0, d.y1!), Math.abs(d.x1! - d.x0), Math.abs(d.y1! - d.y0)); g.setLineDash([]); }
+    // playhead
+    const px = Math.round(this.fx(this.sim.primary ? this.sim.primary.frame() : store.frame)) + 0.5;
+    g.strokeStyle = col('--accent'); g.lineWidth = 1.5; g.beginPath(); g.moveTo(px, 0); g.lineTo(px, H); g.stroke(); g.lineWidth = 1;
+    g.fillStyle = col('--accent'); g.fillRect(px - 4, 0, 8, 6);
+  }
+}
+

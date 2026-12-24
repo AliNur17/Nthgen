@@ -1,0 +1,395 @@
+// Viewport tools: selection, gizmo transforms, measuring, drawing points/lines/polygons/freehand,
+// objectives, joints, and mesh edit-mode picking.
+import * as THREE from 'three';
+import type { Viewport, DrawPlane } from './Viewport';
+import { store, type Sel } from '../app/Store';
+import * as Ops from '../app/Ops';
+import type { MeshData, Vec3, ZoneRole } from '../model/types';
+import { h, guard, toast, choiceDialog } from '../ui/dom';
+import { simplifyStroke, centroid, edges as meshEdges } from '../geometry/MeshData';
+import { forwardKinematics, jointById, toBodySpace } from '../skeleton/Skeleton';
+import { jointPose } from '../agents/AgentIO';
+import { quat, v3 } from '../util/math';
+import { worldTransform } from '../scene/SceneUtil';
+
+export type ToolId = 'select' | 'boxselect' | 'move' | 'rotate' | 'scale' | 'measure' | 'points' | 'lines' | 'polygon' | 'freehand' | 'objective' | 'joint';
+
+export class Tools {
+  tool: ToolId = 'select';
+  plane: DrawPlane = 'ground';
+  planeLevel = 0;
+  objectiveRole: ZoneRole = 'goal';
+  draft: Vec3[] = [];
+  private stroke: Vec3[] | null = null;
+  private down: { x: number; y: number; world: Vec3 | null } | null = null;
+  private boxEl: HTMLElement | null = null;
+  private measurePts: Vec3[] = [];
+  private measureEl: HTMLElement | null = null;
+  private gizmoStart: { kind: string; data: unknown } | null = null;
+  onChange = () => {};
+
+  constructor(private vp: Viewport) {
+    const el = vp.renderer.domElement;
+    // Alt+left-drag orbits (for touchpads without a middle button); runs before OrbitControls via capture.
+    vp.host.addEventListener('pointerdown', e => { vp.controls.mouseButtons.LEFT = (e.altKey ? THREE.MOUSE.ROTATE : null) as unknown as THREE.MOUSE; }, true);
+    el.addEventListener('pointerdown', e => this.onDown(e));
+    el.addEventListener('pointermove', e => this.onMove(e));
+    el.addEventListener('pointerup', e => this.onUp(e));
+    el.addEventListener('dblclick', () => { if (this.isDrawing && this.draft.length) this.finishDraft(false); });
+    vp.gizmo.addEventListener('mouseDown', () => this.gizmoBegin());
+    vp.gizmo.addEventListener('objectChange', () => this.gizmoLive());
+    vp.gizmo.addEventListener('mouseUp', () => this.gizmoEnd());
+  }
+
+  setTool(t: ToolId) {
+    if (this.tool === t) return;
+    if (this.isDrawing && this.draft.length) this.cancelDraft();
+    this.tool = t; this.measurePts = []; this.measureEl?.remove(); this.measureEl = null; this.drawPreview();
+    this.attachGizmo(); this.onChange(); store.emit('tool');
+  }
+  get isDrawing() { return this.tool === 'points' || this.tool === 'lines' || this.tool === 'polygon'; }
+
+  private snap(v: Vec3): Vec3 {
+    if (!store.prefs.snap) return v;
+    const g = store.prefs.gridSize || 0.25;
+    return v.map(c => Math.round(c / g) * g) as Vec3;
+  }
+  private planeHit(e: PointerEvent | MouseEvent): Vec3 | null {
+    const through: Vec3 = this.plane === 'top' ? [0, this.planeLevel, 0] : this.plane === 'front' ? [0, 0, this.planeLevel] : this.plane === 'side' ? [this.planeLevel, 0, 0] : [this.vp.controls.target.x, this.vp.controls.target.y, this.vp.controls.target.z];
+    const p = this.vp.planePoint(e, this.plane, through);
+    return p ? this.snap(p) : null;
+  }
+
+  // ---------------- pointer ----------------
+
+  private onDown(e: PointerEvent) {
+    if (e.button !== 0 || e.altKey) return;
+    if ((this.vp.gizmo as unknown as { axis: string | null }).axis) return; // gizmo handle grabbed
+    this.vp.renderer.domElement.focus();
+    this.down = { x: e.clientX, y: e.clientY, world: null };
+    if (this.tool === 'freehand') { const p = this.vp.planePoint(e, 'ground'); if (p) { this.stroke = [p]; (e.target as Element).setPointerCapture(e.pointerId); } return; }
+    if (this.tool === 'objective') { this.down.world = this.vp.planePoint(e, 'ground'); (e.target as Element).setPointerCapture(e.pointerId); return; }
+  }
+
+  private onMove(e: PointerEvent) {
+    if (this.stroke) { const p = this.vp.planePoint(e, 'ground'); if (p) { this.stroke.push(p); this.drawPreview(); } return; }
+    if (this.isDrawing && this.draft.length) { const p = this.planeHit(e); if (p) this.drawPreview(p); }
+    if (!this.down) return;
+    const dx = e.clientX - this.down.x, dy = e.clientY - this.down.y;
+    if ((this.tool === 'select' || this.tool === 'boxselect' || this.tool === 'move' || this.tool === 'rotate' || this.tool === 'scale') && Math.hypot(dx, dy) > 5) {
+      const r = this.vp.renderer.domElement.getBoundingClientRect();
+      this.boxEl ??= this.vp.host.appendChild(h('div', { class: 'box-select' }));
+      Object.assign(this.boxEl.style, { left: Math.min(e.clientX, this.down.x) - r.left + 'px', top: Math.min(e.clientY, this.down.y) - r.top + 'px', width: Math.abs(dx) + 'px', height: Math.abs(dy) + 'px' });
+    }
+    if (this.tool === 'objective' && this.down.world) { const p = this.vp.planePoint(e, 'ground'); if (p) this.drawRect(this.down.world, p); }
+  }
+
+  private onUp(e: PointerEvent) {
+    const d = this.down; this.down = null;
+    if (this.stroke) { const s = this.stroke; this.stroke = null; this.drawPreview(); this.finishFreehand(s); return; }
+    if (!d) return;
+    if (this.boxEl) { const r = this.boxEl.getBoundingClientRect(); this.boxEl.remove(); this.boxEl = null; this.boxSelect(r, e.shiftKey); return; }
+    if (this.tool === 'objective' && d.world) {
+      const p = this.vp.planePoint(e, 'ground'); this.drawPreview();
+      if (!p) return;
+      const sx = Math.abs(p[0] - d.world[0]), sz = Math.abs(p[2] - d.world[2]);
+      const c: Vec3 = [(p[0] + d.world[0]) / 2, 0, (p[2] + d.world[2]) / 2];
+      guard(() => Ops.addZone(this.objectiveRole, c, [Math.max(0.5, sx), 1, Math.max(0.5, sz)]));
+      return;
+    }
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
+    this.click(e);
+  }
+
+  private click(e: PointerEvent) {
+    switch (this.tool) {
+      case 'measure': {
+        const p = this.vp.surfacePoint(e); if (!p) return;
+        if (this.measurePts.length >= 2) this.measurePts = [];
+        this.measurePts.push(p); this.drawPreview(); return;
+      }
+      case 'points': case 'lines': case 'polygon': {
+        const p = this.planeHit(e); if (!p) return;
+        if (this.tool === 'polygon' && this.draft.length >= 3) {
+          const s = this.vp.toScreen(this.draft[0]), r = this.vp.renderer.domElement.getBoundingClientRect();
+          if (Math.hypot(s.x - (e.clientX - r.left), s.y - (e.clientY - r.top)) < 12) { this.finishDraft(true); return; }
+        }
+        if (this.tool === 'lines' && this.draft.length >= 3) {
+          const s = this.vp.toScreen(this.draft[0]), r = this.vp.renderer.domElement.getBoundingClientRect();
+          if (Math.hypot(s.x - (e.clientX - r.left), s.y - (e.clientY - r.top)) < 12) { this.finishDraft(true); return; }
+        }
+        this.draft.push(p); this.drawPreview(); this.onChange(); return;
+      }
+      case 'joint': {
+        const hit = this.vp.pick(e);
+        if (hit?.kind === 'joint') { store.select(hit); this.attachGizmo(); return; } // pick the body to build from
+        if (hit?.kind === 'object' && Ops.objectOf(hit.id)?.type === 'mesh') { guard(() => this.jointOnObject(hit.id)); return; }
+        const s = this.jointPlanePoint(e); if (s) guard(() => Ops.addJointAt(s)); return;
+      }
+    }
+    if (store.meshSel) { this.meshClick(e); return; }
+    const hit = this.vp.pick(e);
+    store.select(hit, e.shiftKey);
+    if (hit?.kind === 'joint' || hit?.kind === 'part' || hit?.kind === 'agent') store.check('agent');
+    if (hit?.kind === 'object' && Ops.objectOf(hit.id)?.type === 'zone') store.check('objective');
+    this.attachGizmo();
+  }
+
+  /** Clicking an object with the Joint tool: connect it, centre to centre, to the selected body; or make it the first body. */
+  private jointOnObject(id: string) {
+    const s = store.active, name = Ops.objectOf(id)?.name;
+    if (s?.kind === 'joint' && s.agentId) { Ops.connectObject(id, s.agentId, s.id); toast(`Connected “${name}” centre to centre. Set its joint type and pivot in the inspector.`, 'success'); }
+    else { Ops.bodyFromObject(id); toast(`“${name}” is now a body with a node at its centre of mass. Click another object to connect it.`, 'success'); }
+    store.check('agent'); this.attachGizmo();
+  }
+
+  /** New joints go on the camera-facing plane through the parent joint. */
+  private jointPlanePoint(e: PointerEvent): Vec3 | null {
+    const a = Ops.currentAgent();
+    if (!a) { toast('Click an object to make it the first body, or add a skeleton first (toolbar → Add skeleton).', 'warn'); return null; }
+    const s = store.active, fk = forwardKinematics(a);
+    const par = s?.kind === 'joint' && fk.get(s.id) ? fk.get(s.id)! : fk.values().next().value;
+    return this.vp.planePoint(e, 'camera', par?.p ?? a.spawn.p);
+  }
+
+  private boxSelect(r: DOMRect, add: boolean) {
+    const cr = this.vp.renderer.domElement.getBoundingClientRect();
+    const inside = (p: Vec3) => { const s = this.vp.toScreen(p); const x = s.x + cr.left, y = s.y + cr.top; return !s.behind && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
+    if (store.meshSel) {
+      const o = Ops.objectOf(store.meshSel.objectId)!, node = this.vp.objectNode(o.id)!;
+      const hits = o.mesh!.V.map((v, i) => (inside(new THREE.Vector3(...v).applyMatrix4(node.matrixWorld).toArray() as Vec3) ? i : -1)).filter(i => i >= 0);
+      if (!add) store.meshSel.verts.clear();
+      hits.forEach(i => store.meshSel!.verts.add(i));
+      store.emit('meshsel'); this.attachGizmo(); return;
+    }
+    const sel: Sel[] = add ? [...store.selection] : [];
+    for (const o of store.project.objects) { if (!o.visible || o.locked) continue; const n = this.vp.objectNode(o.id); if (n && inside(n.position.toArray() as Vec3) && !sel.some(s => s.id === o.id)) sel.push({ kind: 'object', id: o.id }); }
+    for (const a of store.project.agents) { if (!a.visible || a.locked) continue; const fk = forwardKinematics(a); for (const j of a.joints) { const f = fk.get(j.id); if (f && inside(f.p) && store.mode === 'rig') sel.push({ kind: 'joint', id: j.id, agentId: a.id }); } }
+    store.selection = sel; store.emit('selection'); this.attachGizmo();
+  }
+
+  // ---------------- mesh edit picking ----------------
+
+  private meshClick(e: PointerEvent) {
+    const ms = store.meshSel!, o = Ops.objectOf(ms.objectId)!, node = this.vp.objectNode(o.id)!, m = o.mesh!;
+    const r = this.vp.renderer.domElement.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const scr = m.V.map(v => this.vp.toScreen(new THREE.Vector3(...v).applyMatrix4(node.matrixWorld).toArray() as Vec3));
+    let hit: number[] = [];
+    if (ms.mode === 'vertex') {
+      let best = 14, bi = -1; scr.forEach((s, i) => { const d = Math.hypot(s.x - mx, s.y - my); if (!s.behind && d < best) { best = d; bi = i; } });
+      if (bi >= 0) hit = [bi];
+    } else if (ms.mode === 'edge') {
+      let best = 9, be: number[] = [];
+      for (const [a, b] of meshEdges(m)) {
+        const A = scr[a], B = scr[b], dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy || 1;
+        const u = Math.max(0, Math.min(1, ((mx - A.x) * dx + (my - A.y) * dy) / L2)), d = Math.hypot(A.x + u * dx - mx, A.y + u * dy - my);
+        if (d < best) { best = d; be = [a, b]; }
+      }
+      hit = be;
+    } else { const f = this.vp.pickFace(e, o.id); if (f !== null && m.F[f]) hit = m.F[f]; }
+    if (!e.shiftKey) ms.verts.clear();
+    if (hit.length) { const allIn = hit.every(i => ms.verts.has(i)); for (const i of hit) { if (e.shiftKey && allIn) ms.verts.delete(i); else ms.verts.add(i); } }
+    store.emit('meshsel'); this.attachGizmo();
+  }
+
+  // ---------------- drawing ----------------
+
+  private previewObj: THREE.Object3D | null = null;
+  drawPreview(cursor?: Vec3) {
+    if (this.previewObj) { this.vp.drawLayer.remove(this.previewObj); this.previewObj.traverse(c => (c as THREE.Mesh).geometry?.dispose()); this.previewObj = null; }
+    const g = new THREE.Group();
+    const pts = this.stroke ?? [...this.draft, ...(cursor && this.tool !== 'points' ? [cursor] : [])];
+    if (pts.length) {
+      const v = pts.map(p => new THREE.Vector3(...p));
+      if (this.tool !== 'points' && v.length > 1) g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.tool === 'polygon' && !this.stroke ? [...v, v[0]] : v), new THREE.LineBasicMaterial({ color: 0xffa64d, depthTest: false })));
+      g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(this.stroke ? [v[0]] : v), new THREE.PointsMaterial({ color: 0xffffff, size: 7, sizeAttenuation: false, depthTest: false })));
+    }
+    if (this.measurePts.length) {
+      const v = this.measurePts.map(p => new THREE.Vector3(...p));
+      g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(v), new THREE.PointsMaterial({ color: 0xf08c2e, size: 8, sizeAttenuation: false, depthTest: false })));
+      this.measureEl?.remove(); this.measureEl = null;
+      if (v.length === 2) {
+        g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color: 0xf08c2e, depthTest: false })));
+        const mid = v[0].clone().add(v[1]).multiplyScalar(0.5), s = this.vp.toScreen(mid.toArray() as Vec3), d = v[0].distanceTo(v[1]);
+        this.measureEl = this.vp.host.appendChild(h('div', { class: 'measure-label', style: `left:${s.x}px;top:${s.y}px` }, `${d.toFixed(3)} m  (Δx ${(v[1].x - v[0].x).toFixed(2)}, Δy ${(v[1].y - v[0].y).toFixed(2)}, Δz ${(v[1].z - v[0].z).toFixed(2)})`));
+      }
+    }
+    g.renderOrder = 40;
+    this.previewObj = g; this.vp.drawLayer.add(g);
+  }
+  private drawRect(a: Vec3, b: Vec3) {
+    this.drawPreview();
+    const pts = [[a[0], 0.02, a[2]], [b[0], 0.02, a[2]], [b[0], 0.02, b[2]], [a[0], 0.02, b[2]], [a[0], 0.02, a[2]]].map(p => new THREE.Vector3(...(p as Vec3)));
+    this.previewObj!.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x3ecf6e, depthTest: false })));
+  }
+
+  addTypedPoint(p: Vec3) { if (!this.isDrawing) this.setTool('points'); this.draft.push(p); this.drawPreview(); this.onChange(); }
+
+  /** Finish the point/line/polygon draft into a new mesh, or append it to the mesh in edit mode. */
+  finishDraft(closed: boolean) {
+    const pts = this.draft; if (!pts.length) return;
+    const isPoly = this.tool === 'polygon' || (this.tool === 'lines' && closed);
+    if (isPoly && pts.length < 3) { toast('A face requires at least three connected points.', 'error'); return; }
+    const build = (m: MeshData, base: number, toLocal: (v: Vec3) => Vec3) => {
+      pts.forEach(v => m.V.push(toLocal(v)));
+      const ids = pts.map((_, i) => base + i);
+      if (this.tool === 'polygon') m.F.push(ids);
+      else if (this.tool === 'lines') { for (let i = 0; i + 1 < ids.length; i++) m.E.push([ids[i], ids[i + 1]]); if (closed) m.F.push(ids); }
+      return ids;
+    };
+    const ms = store.meshSel;
+    if (ms) {
+      const o = Ops.objectOf(ms.objectId)!, inv = this.vp.objectNode(o.id)!.matrixWorld.clone().invert();
+      guard(() => store.commit('Add geometry', () => { o.primitive = undefined; const ids = build(o.mesh!, o.mesh!.V.length, v => new THREE.Vector3(...v).applyMatrix4(inv).toArray() as Vec3); ms.verts = new Set(ids); }));
+    } else {
+      const c = this.snap(centroid({ V: pts, E: [], F: [] }, pts.map((_, i) => i)));
+      const m: MeshData = { V: [], E: [], F: [] };
+      build(m, 0, v => [v[0] - c[0], v[1] - c[1], v[2] - c[2]]);
+      const o = guard(() => Ops.addMesh(this.tool === 'points' ? 'Points' : this.tool === 'lines' ? (closed ? 'Loop' : 'Line structure') : 'Polygon', m, c));
+      if (o) { o.material.color = '#c9d1dc'; o.physics.collider = m.F.length ? 'auto' : 'none'; store.emit('project'); }
+    }
+    this.draft = []; this.drawPreview(); this.onChange();
+  }
+  cancelDraft() { this.draft = []; this.stroke = null; this.drawPreview(); this.onChange(); }
+
+  private async finishFreehand(raw: Vec3[]) {
+    if (raw.length < 3) return;
+    const pts = simplifyStroke(raw, 0.08);
+    const closed = pts.length >= 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][2] - pts[pts.length - 1][2]) < 0.6;
+    if (closed) pts.pop();
+    const choices = closed
+      ? [{ value: 'zone', label: 'Filled zone (goal)', desc: 'A goal region agents should reach.' }, { value: 'wall', label: 'Physical wall', desc: 'A solid wall along the outline.' }, { value: 'trigger', label: 'Trigger volume', desc: 'An invisible volume you can attach rules to.' }, { value: 'path', label: 'Navigation path', desc: 'A loop path with progress rewards.' }, { value: 'hazard', label: 'Hazard region', desc: 'Touching it penalises or ends the episode.' }, { value: 'reward', label: 'Reward region', desc: 'Gives reward every second an agent is inside.' }, { value: 'boundary', label: 'Boundary', desc: 'Leaving it fails the episode.' }]
+      : [{ value: 'wall', label: 'Physical wall', desc: 'A solid wall along the stroke.' }, { value: 'path', label: 'Navigation path', desc: 'Reward progress along this line.' }];
+    const kind = await choiceDialog(closed ? 'Closed stroke' : 'Open stroke', closed ? 'What should this outline become?' : 'This stroke is open. Close it near its start for zones and boundaries.', choices);
+    if (kind) guard(() => Ops.addStrokeResult(kind as Parameters<typeof Ops.addStrokeResult>[0], pts, closed));
+  }
+
+  // ---------------- gizmo ----------------
+
+  attachGizmo() {
+    const g = this.vp.gizmo, proxy = this.vp.gizmoProxy;
+    const mode = this.tool === 'rotate' ? 'rotate' : this.tool === 'scale' ? 'scale' : 'translate';
+    const want = this.tool === 'move' || this.tool === 'rotate' || this.tool === 'scale';
+    g.detach();
+    const pv = store.active;
+    // a picked pivot is its own handle, in the select and joint tools too; it only moves
+    if (pv?.kind === 'joint' && pv.pivot && !store.meshSel && (want || this.tool === 'select' || this.tool === 'joint')) {
+      const t = this.pivotFrame(pv); if (!t) return;
+      g.setMode('translate'); proxy.position.set(...v3.add(t.par.p, quat.rotate(t.par.q, v3.sub(t.j.pivot ?? t.j.position, t.pj.position))));
+      proxy.quaternion.set(...t.par.q); proxy.scale.set(1, 1, 1); g.attach(proxy); return;
+    }
+    if (!want) return;
+    g.setMode(mode);
+    const ms = store.meshSel;
+    if (ms) {
+      if (!ms.verts.size) return;
+      const o = Ops.objectOf(ms.objectId)!, node = this.vp.objectNode(o.id)!;
+      const c = centroid(o.mesh!, [...ms.verts]);
+      proxy.position.copy(new THREE.Vector3(...c).applyMatrix4(node.matrixWorld)); proxy.quaternion.copy(node.quaternion); proxy.scale.set(1, 1, 1);
+      g.attach(proxy); return;
+    }
+    const s = store.active; if (!s) return;
+    if (s.kind === 'object') {
+      const o = Ops.objectOf(s.id), n = this.vp.objectNode(s.id); if (!o || !n || o.locked) return;
+      proxy.position.copy(n.position); proxy.quaternion.copy(n.quaternion); proxy.scale.copy(n.scale); g.attach(proxy);
+    } else if (s.kind === 'joint' || s.kind === 'part' || s.kind === 'agent') {
+      const a = Ops.agentOf(s.kind === 'agent' ? s.id : s.agentId); if (!a || a.locked) return;
+      if (s.kind === 'joint' && mode !== 'translate') { g.setMode('translate'); }
+      if (s.kind === 'agent' && mode === 'scale') return;
+      const fk = forwardKinematics(a);
+      const id = s.kind === 'joint' ? s.id : s.kind === 'part' ? a.parts.find(x => x.id === s.id)?.jointId : a.joints.find(j => !j.parentId)?.id;
+      const f = id ? fk.get(id) : null; if (!f) return;
+      if (s.kind === 'part') { const pt = a.parts.find(x => x.id === s.id)!; proxy.position.set(...f.p).add(new THREE.Vector3(...quat.rotate(f.q, pt.offset))); }
+      else proxy.position.set(...f.p);
+      proxy.quaternion.set(...f.q); proxy.scale.set(1, 1, 1);
+      g.attach(proxy);
+    }
+  }
+
+  /** The parent body's frame as drawn (timeline pose included): a pivot is fixed to the parent body. */
+  private pivotFrame(s: Sel) {
+    const a = Ops.agentOf(s.agentId), j = a && jointById(a, s.id), pj = a && j?.parentId ? jointById(a, j.parentId) : undefined;
+    if (!a || a.locked || !j || !pj || j.kind === 'slider') return null;
+    const pose = Object.fromEntries(a.joints.map(x => [x.id, jointPose(store.project, a, x, store.frame)]));
+    return { j, pj, par: forwardKinematics(a, pose).get(pj.id)! };
+  }
+
+  private gizmoBegin() {
+    const proxy = this.vp.gizmoProxy;
+    // the pivot handle snaps the dragged axes to the visible world grid; read at drag start so the Snap toggle applies at once
+    this.vp.gizmo.setTranslationSnap(store.active?.pivot && !store.meshSel && store.prefs.snap ? store.prefs.gridSize || 0.25 : null);
+    const start = { p: proxy.position.clone(), q: proxy.quaternion.clone(), s: proxy.scale.clone() };
+    const ms = store.meshSel;
+    if (ms) { const o = Ops.objectOf(ms.objectId)!; this.gizmoStart = { kind: 'mesh', data: { start, V: o.mesh!.V.map(v => [...v]) } }; return; }
+    const s = store.active, t = s?.pivot ? this.pivotFrame(s) : null;
+    if (t) { this.gizmoStart = { kind: 'pivot', data: { start, pivot: t.j.pivot } }; return; }
+    this.gizmoStart = { kind: store.active?.kind ?? '', data: { start } };
+  }
+
+  private gizmoLive() {
+    const gs = this.gizmoStart; if (!gs) return;
+    const proxy = this.vp.gizmoProxy, s = store.active;
+    if (gs.kind === 'mesh') { this.applyMeshDelta(false); return; }
+    if (gs.kind === 'pivot') { const t = s && this.pivotFrame(s); if (t) { t.j.pivot = toBodySpace(t.pj, t.par, proxy.position.toArray() as Vec3); this.vp.sync(); } return; }
+    if (s?.kind === 'object') { const n = this.vp.objectNode(s.id); if (n) { n.position.copy(proxy.position); n.quaternion.copy(proxy.quaternion); n.scale.copy(proxy.scale); } }
+  }
+
+  private applyMeshDelta(commit: boolean) {
+    const ms = store.meshSel!, o = Ops.objectOf(ms.objectId)!, node = this.vp.objectNode(o.id)!;
+    const { start, V } = this.gizmoStart!.data as { start: { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }; V: Vec3[] };
+    const proxy = this.vp.gizmoProxy, inv = node.matrixWorld.clone().invert();
+    const dq = proxy.quaternion.clone().multiply(start.q.clone().invert()), ds = new THREE.Vector3(proxy.scale.x / start.s.x, proxy.scale.y / start.s.y, proxy.scale.z / start.s.z);
+    const next = V.map((v, i) => {
+      if (!ms.verts.has(i)) return v;
+      const w = new THREE.Vector3(...v).applyMatrix4(node.matrixWorld).sub(start.p);
+      w.applyQuaternion(start.q.clone().invert()).multiply(ds).applyQuaternion(start.q).applyQuaternion(dq).add(proxy.position);
+      return w.applyMatrix4(inv).toArray() as Vec3;
+    });
+    if (commit) { o.mesh!.V = V; guard(() => store.commit('Transform geometry', () => { o.primitive = undefined; o.mesh!.V = next; })); }
+    else { o.mesh!.V = next; this.vp.sync(); }
+  }
+
+  private gizmoEnd() {
+    const gs = this.gizmoStart; this.gizmoStart = null; if (!gs) return;
+    const proxy = this.vp.gizmoProxy, s = store.active;
+    if (gs.kind === 'mesh') { this.gizmoStart = gs; this.applyMeshDelta(true); this.gizmoStart = null; this.attachGizmo(); return; }
+    if (!s) return;
+    if (gs.kind === 'pivot') {
+      const t = this.pivotFrame(s); if (!t) return;
+      const next = toBodySpace(t.pj, t.par, proxy.position.toArray() as Vec3).map(r6) as Vec3;
+      t.j.pivot = (gs.data as { pivot: Vec3 | null }).pivot; // restore so undo returns to the pre-drag pivot
+      guard(() => store.commit('Move pivot', () => { t.j.pivot = next; }));
+      this.attachGizmo(); return;
+    }
+    guard(() => {
+      if (s.kind === 'object') {
+        const o = Ops.objectOf(s.id)!;
+        const parent = o.parentId ? this.vp.objectNode(o.parentId) : null;
+        const m = proxy.matrixWorld.clone(); proxy.updateMatrixWorld();
+        const local = parent ? parent.matrixWorld.clone().invert().multiply(proxy.matrixWorld) : proxy.matrixWorld.clone();
+        const pp = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(); local.decompose(pp, q, sc); void m;
+        const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
+        store.commit(`Transform ${o.name}`, () => { o.transform.p = pp.toArray().map(r6) as Vec3; o.transform.r = [e.x, e.y, e.z].map(x => r6((x * 180) / Math.PI)) as Vec3; o.transform.s = sc.toArray().map(r6) as Vec3; });
+        store.check('changeObject');
+      } else if (s.kind === 'agent') {
+        const a = Ops.agentOf(s.id)!, e = new THREE.Euler().setFromQuaternion(proxy.quaternion, 'XYZ');
+        store.commit('Move spawn', () => { a.spawn.p = proxy.position.toArray().map(r6) as Vec3; a.spawn.r = [e.x, e.y, e.z].map(x => r6((x * 180) / Math.PI)) as Vec3; });
+      } else if (s.kind === 'joint') {
+        const a = Ops.agentOf(s.agentId)!, j = jointById(a, s.id)!, fk = forwardKinematics(a), w = proxy.position.toArray() as Vec3;
+        store.commit('Move joint', () => {
+          if (!j.parentId) { a.spawn.p = w.map(r6) as Vec3; return; }
+          const par = fk.get(j.parentId)!, pj = jointById(a, j.parentId)!;
+          j.position = toBodySpace(pj, par, w).map(r6) as Vec3;
+        });
+      } else if (s.kind === 'part') {
+        const a = Ops.agentOf(s.agentId)!, pt = a.parts.find(x => x.id === s.id)!, f = forwardKinematics(a).get(pt.jointId)!, w = proxy.position.toArray() as Vec3;
+        const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...f.q).invert().multiply(proxy.quaternion), 'XYZ');
+        store.commit('Move body part', () => { pt.offset = quat.rotate(quat.inv(f.q), [w[0] - f.p[0], w[1] - f.p[1], w[2] - f.p[2]]).map(r6) as Vec3; pt.rotation = [e.x, e.y, e.z].map(x => r6((x * 180) / Math.PI)) as Vec3; });
+      }
+    });
+    this.attachGizmo();
+  }
+}
+
+const r6 = (x: number) => Math.round(x * 1e5) / 1e5;
+export { worldTransform };

@@ -1,0 +1,54 @@
+// Tiny safe expression language for custom reward formulas. No eval / new Function: imported
+// projects come from other people, so formulas are parsed into a closure over a whitelist.
+//   numbers, variables, + - * / ^ %, unary -, comparisons (< > <= >= == !=), parentheses,
+//   functions: abs min max sqrt exp log sin cos clamp(x,a,b) step(x) sign(x)
+
+type Node = (vars: Record<string, number>) => number;
+const FN: Record<string, (...a: number[]) => number> = {
+  abs: Math.abs, min: Math.min, max: Math.max, sqrt: Math.sqrt, exp: Math.exp, log: Math.log, sin: Math.sin, cos: Math.cos,
+  clamp: (x, a, b) => Math.min(b, Math.max(a, x)), step: x => (x > 0 ? 1 : 0), sign: Math.sign,
+};
+
+export class ExprError extends Error {}
+
+export function compileExpr(src: string, allowed?: Set<string>): Node {
+  const toks = src.match(/\d+\.?\d*(?:e[+-]?\d+)?|\.\d+|[A-Za-z_]\w*|<=|>=|==|!=|[-+*/^%(),<>]|\S/g) ?? [];
+  let i = 0;
+  const peek = () => toks[i], eat = (t?: string) => { const x = toks[i++]; if (t && x !== t) throw new ExprError(`Expected "${t}" but found "${x ?? 'end'}".`); return x; };
+  const cmp = (): Node => {
+    let l = add();
+    while (['<', '>', '<=', '>=', '==', '!='].includes(peek())) {
+      const op = eat(), a = l, b = add();
+      l = op === '<' ? v => +(a(v) < b(v)) : op === '>' ? v => +(a(v) > b(v)) : op === '<=' ? v => +(a(v) <= b(v)) : op === '>=' ? v => +(a(v) >= b(v)) : op === '==' ? v => +(a(v) === b(v)) : v => +(a(v) !== b(v));
+    }
+    return l;
+  };
+  const add = (): Node => { let l = mul(); while (peek() === '+' || peek() === '-') { const op = eat(), a = l, b = mul(); l = op === '+' ? v => a(v) + b(v) : v => a(v) - b(v); } return l; };
+  const mul = (): Node => { let l = unary(); while (['*', '/', '%'].includes(peek())) { const op = eat(), a = l, b = unary(); l = op === '*' ? v => a(v) * b(v) : op === '/' ? v => { const d = b(v); return d === 0 ? 0 : a(v) / d; } : v => a(v) % b(v); } return l; };
+  const unary = (): Node => { if (peek() === '-') { eat(); const a = unary(); return v => -a(v); } if (peek() === '+') { eat(); return unary(); } return pow(); };
+  const pow = (): Node => { const a = atom(); if (peek() === '^') { eat(); const b = unary(); return v => Math.pow(a(v), b(v)); } return a; }; // -x^2 = -(x^2)
+  const atom = (): Node => {
+    const t = eat();
+    if (t === undefined) throw new ExprError('The formula ended unexpectedly.');
+    if (t === '(') { const e = cmp(); eat(')'); return e; }
+    if (/^[\d.]/.test(t)) { const n = parseFloat(t); return () => n; }
+    if (/^[A-Za-z_]/.test(t)) {
+      if (peek() === '(') {
+        const f = FN[t]; if (!f) throw new ExprError(`Unknown function "${t}".`);
+        eat('('); const args: Node[] = [];
+        if (peek() !== ')') { args.push(cmp()); while (peek() === ',') { eat(); args.push(cmp()); } }
+        eat(')');
+        return v => f(...args.map(a => a(v)));
+      }
+      if (allowed && !allowed.has(t)) throw new ExprError(`Unknown variable "${t}". Available: ${[...allowed].join(', ')}.`);
+      return v => v[t] ?? 0;
+    }
+    throw new ExprError(`Unexpected "${t}".`);
+  };
+  if (!toks.length) throw new ExprError('The formula is empty.');
+  const root = cmp();
+  if (i < toks.length) throw new ExprError(`Unexpected "${toks[i]}".`);
+  return v => { const r = root(v); return Number.isFinite(r) ? r : 0; };
+}
+
+export const FORMULA_VARS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'speed', 'height', 'upright', 'energy', 't', 'dt', 'dist', 'progress', 'contacts', 'collisions'];

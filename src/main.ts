@@ -1,0 +1,35 @@
+import './styles/tokens.css';
+import './styles/app.css';
+import './styles/training.css';
+import { initPhysics } from './physics/Sim';
+import { App } from './app/App';
+import { store } from './app/Store';
+import { templateById } from './templates/templates';
+import { CHECKLIST } from './app/ProjectManager';
+import { h, toast } from './ui/dom';
+
+window.addEventListener('error', e => toast(`Unexpected error: ${e.message}. Your work is kept in a recovery copy; consider saving.`, 'error', 8000));
+window.addEventListener('unhandledrejection', e => toast(`Unexpected error: ${(e.reason as Error)?.message ?? e.reason}`, 'error', 8000));
+
+async function boot() {
+  const root = document.getElementById('root')!;
+  const loading = h('div', { class: 'empty', style: 'padding-top:30vh' }, 'Loading physics engine…');
+  root.append(loading);
+  try { await initPhysics(); }
+  catch (e) { loading.textContent = `The physics engine could not start (${(e as Error).message}). Nthgen needs WebAssembly support in a recent browser.`; return; }
+  try { document.createElement('canvas').getContext('webgl2') ?? (() => { throw new Error('WebGL2 is unavailable'); })(); }
+  catch (e) { loading.textContent = `3D graphics are not available (${(e as Error).message}). Enable hardware acceleration or try another browser.`; return; }
+  loading.remove();
+
+  const app = new App();
+  app.mount(root);
+  const recovered = await app.pm.offerRecovery();
+  if (!recovered && !(await app.pm.openLast())) {
+    // first run: a sample experiment, the guided checklist and the tour
+    const p = templateById('quadruped').build('My first walker');
+    p.editor.checklist = Object.fromEntries(CHECKLIST.map(([k]) => [k, false]));
+    app.pm.load(p, true);
+    if (!store.prefs.tutorialDone) app.tour();
+  }
+}
+boot();

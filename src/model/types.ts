@@ -1,0 +1,284 @@
+// Nthgen project data model. Every persisted entity is plain JSON (no classes) so it
+// serializes, diffs and migrates trivially. See docs/DATA_MODEL.md.
+
+export const SCHEMA_VERSION = 2;
+
+export type Vec3 = [number, number, number];
+export type ID = string;
+
+export interface Transform { p: Vec3; r: Vec3; s: Vec3 } // r = euler XYZ in degrees
+
+/** Polygon mesh: V points, E loose edges (not part of a face), F faces (loops of point indices). */
+export interface MeshData { V: Vec3[]; E: [number, number][]; F: number[][] }
+
+export type PrimitiveKind = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'plane' | 'roundedBox';
+export interface PrimitiveParams {
+  kind: PrimitiveKind;
+  size: Vec3;        // width (x), height (y), depth (z); radius = size.x/2 for round shapes
+  segments: number;
+}
+
+export type BodyType = 'static' | 'dynamic' | 'kinematic' | 'none';
+export type ColliderType = 'auto' | 'box' | 'sphere' | 'convex' | 'mesh' | 'none';
+
+export interface PhysicsProps {
+  body: BodyType;
+  collider: ColliderType;
+  mass: number;
+  friction: number;
+  restitution: number;
+  damping: number;
+  layer: number;   // 0..15 collision layer this object is on
+  mask: number;    // bitmask of layers it collides with
+}
+
+export interface MaterialProps { color: string; opacity: number; emissive: number; wireframe: boolean }
+
+export type ZoneRole = 'goal' | 'hazard' | 'reward' | 'penalty' | 'spawn' | 'boundary' | 'path' | 'finish';
+export type ZoneShape = 'box' | 'sphere' | 'polygon' | 'polyline';
+
+export interface ZoneProps {
+  role: ZoneRole;
+  shape: ZoneShape;
+  /** polygon/polyline points in the object's local XZ plane (y ignored) */
+  points: Vec3[];
+  height: number;
+  value: number;             // reward (+) or penalty (-) applied by the zone's default rule
+  endEpisode: boolean;       // goal: success ends episode; hazard: failure ends episode
+  pathWidth: number;         // path: tolerance from centerline
+  checkpoints: number;       // path: number of checkpoints along the line
+  timeLimit: number;         // path/finish: seconds; 0 = none
+}
+
+export type EmitterTrigger = 'always' | 'timeline' | 'spawn' | 'collision' | 'goal' | 'failure' | 'rewardThreshold' | 'jointActive' | 'generation';
+export type ParticlePreset = 'sparks' | 'smoke' | 'fire' | 'dust' | 'bubbles' | 'confetti' | 'energy' | 'trail' | 'debris';
+
+export interface EmitterProps {
+  preset: ParticlePreset;
+  trigger: EmitterTrigger;
+  threshold: number;         // for rewardThreshold
+  attach: { kind: 'none' | 'object' | 'joint' | 'vertex' | 'face' | 'zone'; id: ID; agentId?: ID; index?: number };
+  rate: number; burst: number; maxParticles: number;
+  speed: number; spread: number; direction: Vec3;
+  gravity: number; drag: number; lifespan: number;
+  size: number; sizeVar: number; sizeEnd: number;
+  color: string; colorEnd: string; colorVar: number; opacity: number;
+  blend: 'normal' | 'additive';
+  collide: boolean;
+}
+
+export type ObjectType = 'mesh' | 'zone' | 'emitter' | 'light' | 'camera' | 'group';
+
+export interface SceneObject {
+  id: ID;
+  name: string;
+  type: ObjectType;
+  parentId: ID | null;
+  collection: string;
+  visible: boolean;
+  locked: boolean;
+  transform: Transform;
+  primitive?: PrimitiveParams;   // present while the mesh is still parametric
+  mesh?: MeshData;
+  material: MaterialProps;
+  physics: PhysicsProps;
+  zone?: ZoneProps;
+  emitter?: EmitterProps;
+  light?: { kind: 'directional' | 'point' | 'ambient'; intensity: number; color: string };
+  rangeId: ID | null;            // active only during this time range (null = always)
+  meta: Record<string, unknown>;
+}
+
+// ---------- Agents ----------
+
+export type ControlMode = 'stiff' | 'free' | 'ai' | 'timeline' | 'hybrid';
+/** hinge: 1 rotation about axis · ball: 3 rotations about the parent's X/Y/Z · slider: 1 translation along axis. */
+export type JointKind = 'hinge' | 'ball' | 'slider';
+
+export interface JointDef {
+  id: ID;
+  name: string;
+  parentId: ID | null;
+  kind: JointKind;
+  position: Vec3;     // body node in agent space (an object's centre of mass when built from one)
+  pivot: Vec3 | null; // where the joint rotates, agent space; null = at the node
+  rotation: Vec3;     // display/bind rotation (deg), informational
+  axis: Vec3;         // hinge axis in agent space
+  minAngle: number;   // degrees (slider: metres; ball: applies to each of its three axes)
+  maxAngle: number;
+  motorStrength: number;
+  damping: number;
+  mass: number;       // mass of the body this joint carries when it has no geometry
+  friction: number;
+  controlMode: ControlMode;
+  rangeId: ID | null; // timeline/hybrid control only during this range
+  restAngle: number;  // degrees (slider: metres); the pose the stiff/timeline fallback holds. Ball joints rest at their built pose.
+  meta: Record<string, unknown>;
+}
+
+export type PartShape = 'box' | 'sphere' | 'capsule' | 'cylinder' | 'mesh';
+export interface BodyPart {
+  id: ID;
+  name: string;
+  jointId: ID;        // rigidly attached to this joint's body
+  shape: PartShape;
+  size: Vec3;         // box: full extents; sphere: x=diameter; capsule/cylinder: x=diameter, y=length
+  offset: Vec3;       // relative to joint position (agent space, rest pose)
+  rotation: Vec3;     // degrees
+  mesh?: MeshData;    // shape 'mesh' → convex hull collider
+  color: string;
+  density: number;
+  friction: number;
+  aero: number;       // flat-plate lift/drag coefficient (0 = none), lets flapping produce thrust
+}
+
+export type SensorType = 'position' | 'velocity' | 'rotation' | 'jointAngle' | 'jointVelocity' | 'raycast' |
+  'targetDistance' | 'groundContact' | 'collision' | 'boundaryProximity' | 'timeRemaining' | 'objectProximity' | 'clock';
+
+export interface SensorDef {
+  id: ID; name: string; type: SensorType;
+  jointId: ID | null;       // origin body (null = root)
+  targetId: ID | null;      // object/zone for distance/proximity
+  direction: Vec3;          // raycast direction, agent space
+  range: number;
+  angle: number;            // raycast fan angle (deg)
+  resolution: number;       // number of rays / samples
+  frequency: number;        // updates per second (0 = every step)
+  noise: number;            // std dev added after normalization
+  normalize: boolean;
+  enabled: boolean;
+  debug: boolean;
+}
+
+export type ActionType = 'jointTarget' | 'jointTorque' | 'jointSpeed' | 'moveForward' | 'turn' | 'jump' |
+  'flap' | 'extend' | 'retract' | 'particleEvent' | 'custom';
+
+export interface ActionDef {
+  id: ID; name: string; type: ActionType;
+  jointIds: ID[];           // target joints (flap uses several)
+  dof: number;              // which axis of a ball joint (0 x, 1 y, 2 z); 0 for hinges and sliders
+  targetId: ID | null;      // emitter for particleEvent
+  min: number; max: number; defaultValue: number;
+  scale: number;
+  smoothing: number;        // 0..0.95 exponential smoothing
+  invert: boolean;
+  enabled: boolean;
+}
+
+export interface FailureRules {
+  fallHeight: number;       // root below this height (m) → fell over. 0 = off
+  maxTilt: number;          // root tilt beyond this (deg) → fell over. 0 = off
+  tiltJointId: ID | null;   // body whose tilt is checked (null = root)
+  hazardEnds: boolean;
+  boundaryEnds: boolean;
+  goalEnds: boolean;
+}
+
+export interface AgentDef {
+  id: ID; name: string;
+  visible: boolean; locked: boolean;
+  spawn: { p: Vec3; r: Vec3; jitter: number };
+  rootFixed: boolean;       // anchor root to the world (reaching arms)
+  joints: JointDef[];
+  parts: BodyPart[];
+  sensors: SensorDef[];
+  actions: ActionDef[];
+  brain: { hidden: number[]; activation: 'tanh' | 'relu' | 'sigmoid' };
+  savedBrain: SerializedGenome | null;  // user-edited or champion brain used by preview
+  failure: FailureRules;
+  meta: Record<string, unknown>;
+}
+
+// ---------- Rewards ----------
+
+export type RewardType = 'goalEnter' | 'boundaryLeave' | 'hazardTouch' | 'targetDistance' | 'velocity' | 'stability' |
+  'upright' | 'groundContact' | 'energy' | 'survival' | 'pathProgress' | 'collisionCount' | 'completionTime' | 'formula';
+
+export interface RewardRule {
+  id: ID; name: string; type: RewardType;
+  value: number;            // weight
+  axis: 'x' | 'y' | 'z' | 'forward';
+  targetId: ID | null;      // zone/object
+  jointId: ID | null;       // body measured (null = root)
+  formula: string;          // for 'formula'
+  rangeId: ID | null;
+  enabled: boolean;
+}
+
+// ---------- Animation ----------
+
+export interface Keyframe { frame: number; value: number[]; interp: 'linear' | 'step' }
+export interface Track {
+  id: ID;
+  target: string;   // 'obj:<id>:position|rotation|scale|active', 'joint:<agentId>:<jointId>:angle', 'emitter:<id>:active', 'reward:<id>:active', 'sensor:<agentId>:<id>:active', 'event:<name>'
+  locked: boolean;
+  keys: Keyframe[];
+}
+export interface TimeRange { id: ID; name: string; start: number; end: number; color: string; active: boolean }
+export interface Marker { id: ID; name: string; frame: number }
+export interface AnimationData { fps: number; start: number; end: number; loop: boolean; tracks: Track[]; ranges: TimeRange[]; markers: Marker[] }
+
+// ---------- Training ----------
+
+export type Algorithm = 'ga' | 'es' | 'neat' | 'rl';
+export interface TrainingConfig {
+  agentId: ID | null;
+  algorithm: Algorithm;
+  populationSize: number;
+  generations: number;      // 0 = until stopped
+  episodeSeconds: number;
+  mutationRate: number;
+  mutationAmount: number;
+  crossover: number;
+  elitism: number;
+  selection: 'tournament' | 'roulette' | 'rank';
+  seed: number;
+  workers: number;          // 0 = auto
+  preserveChampion: boolean;
+  randomizeSpawn: boolean;  // reset environment with jitter each generation
+}
+
+export interface SerializedGenome {
+  nodes: { id: number; kind: 'in' | 'hidden' | 'out' | 'bias'; label: string; layer: number }[];
+  conns: { from: number; to: number; w: number; on: boolean; innov: number }[];
+  activation: 'tanh' | 'relu' | 'sigmoid';
+}
+
+export interface GenerationStats {
+  gen: number; best: number; avg: number; worst: number; median: number;
+  survival: number; completion: number; avgDuration: number; diversity: number; species: number;
+  mutationRate: number;
+  breakdown: Record<string, number>;     // mean reward per rule name
+  bestBreakdown: Record<string, number>;
+  failures: Record<string, number>;
+  histogram: number[];                   // fitness distribution (10 bins best..worst)
+  actionActivity: number[];
+  sensorActivity: number[];
+  ms: number;
+}
+
+export interface SavedRun {
+  id: ID; name: string; created: number; algorithm: Algorithm;
+  config: TrainingConfig;
+  stats: GenerationStats[];
+  champion: SerializedGenome | null;
+  championFitness: number;
+}
+
+// ---------- Project ----------
+
+export interface Project {
+  schemaVersion: number;
+  id: ID;
+  meta: { name: string; description: string; created: number; modified: number; template: string };
+  settings: { seed: number; units: 'm' | 'cm'; gravity: number; physicsHz: number; solverIterations: number; groundFriction: number; ground: boolean };
+  objects: SceneObject[];
+  agents: AgentDef[];
+  rewards: RewardRule[];
+  animation: AnimationData;
+  training: TrainingConfig;
+  runs: SavedRun[];
+  editor: { camera: { p: Vec3; target: Vec3 }; mode: AppMode; checklist: Record<string, boolean> };
+}
+
+export type AppMode = 'project' | 'build' | 'rig' | 'animate' | 'experiment' | 'train' | 'analyze';

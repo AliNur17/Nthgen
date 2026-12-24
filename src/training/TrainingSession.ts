@@ -1,0 +1,151 @@
+// Runs evolution: the optimiser lives here (cheap), episodes run in a pool of Web Workers
+// (expensive). Falls back to chunked main-thread evaluation when workers are unavailable.
+import type { GenerationStats, Project, TrainingConfig } from '../model/types';
+import { createEvolver, type Evolver } from './Evolution';
+import { cloneGenome, compatible, type Genome } from './NeuralNetwork';
+import { brainShape } from '../agents/AgentIO';
+import { evaluate, type EpisodeResult } from './Episode';
+import { initPhysics } from '../physics/Sim';
+
+export type TrainState = 'idle' | 'running' | 'paused' | 'stopped' | 'error';
+export interface Individual { genome: Genome; result: EpisodeResult; seed: number }
+
+export class TrainingSession {
+  state: TrainState = 'idle';
+  gen = 0;
+  stats: GenerationStats[] = [];
+  champion: Individual | null = null;
+  lastGeneration: Individual[] = [];
+  error = '';
+  onUpdate: () => void = () => {};
+  private evolver!: Evolver;
+  private workers: Worker[] = [];
+  private useWorkers = true;
+  private job = 0;
+  private pending: { results: (EpisodeResult | null)[]; left: number; seedBase: number; t0: number } | null = null;
+  private project!: Project;
+  private cfg!: TrainingConfig;
+  private skipRequested = false;
+
+  get running() { return this.state === 'running'; }
+
+  start(project: Project, seed?: Genome | null) {
+    this.stopWorkers();
+    this.project = structuredClone(project);
+    this.cfg = { ...project.training };
+    const agent = project.agents.find(a => a.id === this.cfg.agentId) ?? project.agents[0];
+    if (!agent) throw new Error('Training needs an agent. Create one in Rig mode or start from a template.');
+    if (!this.cfg.populationSize || this.cfg.populationSize < 2) throw new Error('Training cannot begin until a population size of at least 2 is set.');
+    this.cfg.agentId = agent.id;
+    const shape = brainShape(agent);
+    if (!shape.outputs.length) throw new Error('This agent has no enabled actions, so there is nothing to learn.');
+    const s = seed && compatible(seed, shape.inputs.length, shape.outputs.length) ? seed : null;
+    this.evolver = createEvolver(this.cfg, shape, s ?? undefined);
+    this.gen = 0; this.stats = []; this.champion = null; this.lastGeneration = []; this.error = '';
+    const n = this.cfg.workers || Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    this.useWorkers = typeof Worker !== 'undefined';
+    if (this.useWorkers) {
+      try {
+        for (let i = 0; i < n; i++) {
+          const w = new Worker(new URL('./evalWorker.ts', import.meta.url), { type: 'module' });
+          w.onmessage = e => this.onWorker(e.data);
+          w.onerror = ev => { ev.preventDefault(); this.workerFailed(); };
+          w.postMessage({ type: 'project', project: this.project });
+          this.workers.push(w);
+        }
+      } catch { this.useWorkers = false; this.stopWorkers(); }
+    }
+    this.state = 'running';
+    this.runGeneration();
+    this.onUpdate();
+  }
+
+  pause() { if (this.state === 'running') { this.state = 'paused'; this.onUpdate(); } }
+  resume() { if (this.state === 'paused') { this.state = 'running'; if (!this.pending) this.runGeneration(); this.onUpdate(); } }
+  stop() { this.state = 'stopped'; this.pending = null; this.job++; this.stopWorkers(); this.onUpdate(); }
+  /** Finish the current generation now; unevaluated individuals score as the worst so far. */
+  skip() { if (this.pending) { this.skipRequested = true; this.completeIfDone(); } }
+
+  /** A worker failed to load (e.g. file:// pages block module workers): redo this generation on the main thread. */
+  private workerFailed() {
+    if (!this.useWorkers) return;
+    this.useWorkers = false; this.stopWorkers();
+    if (this.pending) { const job = ++this.job; this.pending.results.fill(null); this.pending.left = this.pending.results.length; this.evalOnMainThread(job, 0, this.pending.seedBase, this.jitter()); }
+  }
+
+  private stopWorkers() { for (const w of this.workers) w.terminate(); this.workers = []; }
+
+  private seedBase() { return this.cfg.randomizeSpawn ? this.cfg.seed * 100003 + this.gen * 7919 : this.cfg.seed * 100003; }
+  private jitter() { const a = this.project.agents.find(x => x.id === this.cfg.agentId)!; return a.spawn.jitter || (this.cfg.randomizeSpawn ? 0.25 : 0); }
+
+  private runGeneration() {
+    if (this.state !== 'running') return;
+    if (this.cfg.generations > 0 && this.gen >= this.cfg.generations) { this.state = 'stopped'; this.stopWorkers(); this.onUpdate(); return; }
+    const pop = this.evolver.population, job = ++this.job, seedBase = this.seedBase(), jitter = this.jitter();
+    this.pending = { results: new Array(pop.length).fill(null), left: pop.length, seedBase, t0: performance.now() };
+    if (this.useWorkers && this.workers.length) {
+      const chunk = Math.ceil(pop.length / this.workers.length);
+      this.workers.forEach((w, i) => {
+        const part = pop.slice(i * chunk, (i + 1) * chunk);
+        if (part.length) w.postMessage({ type: 'eval', job, offset: i * chunk, genomes: part, agentId: this.cfg.agentId, seed: seedBase, jitter });
+      });
+    } else this.evalOnMainThread(job, 0, seedBase, jitter);
+  }
+
+  private async evalOnMainThread(job: number, i: number, seedBase: number, jitter: number) {
+    await initPhysics();
+    const pop = this.evolver.population, t0 = performance.now();
+    while (i < pop.length && performance.now() - t0 < 30) { // ~30 ms slices keep the UI responsive
+      if (job !== this.job || !this.pending) return;
+      this.pending.results[i] = evaluate(this.project, this.cfg.agentId, pop[i], seedBase + i, jitter); this.pending.left--; i++;
+    }
+    if (this.completeIfDone()) return;
+    setTimeout(() => this.evalOnMainThread(job, i, seedBase, jitter), 0);
+  }
+
+  private onWorker(m: { type: string; job: number; offset: number; results: EpisodeResult[]; message: string }) {
+    if (m.job !== this.job || !this.pending) return;
+    if (m.type === 'error') { this.state = 'error'; this.error = m.message; this.stopWorkers(); this.onUpdate(); return; }
+    m.results.forEach((r, k) => { this.pending!.results[m.offset + k] = r; this.pending!.left--; });
+    this.completeIfDone();
+  }
+
+  private completeIfDone(): boolean {
+    const p = this.pending;
+    if (!p || (p.left > 0 && !this.skipRequested)) return false;
+    this.skipRequested = false;
+    this.pending = null; this.job++;
+    const worst = Math.min(...p.results.filter(Boolean).map(r => r!.fitness), 0);
+    const results = p.results.map(r => r ?? { fitness: worst, outcome: 'Skipped', success: false, survived: false, duration: 0, breakdown: {}, actionActivity: [], sensorActivity: [] });
+    const pop = this.evolver.population;
+    this.lastGeneration = pop.map((g, i) => ({ genome: cloneGenome(g), result: results[i], seed: p.seedBase + i }));
+    const bestIdx = results.reduce((b, r, i) => (r.fitness > results[b].fitness ? i : b), 0);
+    if (!this.champion || results[bestIdx].fitness > this.champion.result.fitness || !this.cfg.preserveChampion) this.champion = this.lastGeneration[bestIdx];
+    this.stats.push(this.summarize(results, bestIdx, performance.now() - p.t0));
+    this.gen++;
+    this.evolver.tell(results.map(r => r.fitness));
+    this.onUpdate();
+    if (this.state === 'running') setTimeout(() => this.runGeneration(), 0);
+    return true;
+  }
+
+  private summarize(results: EpisodeResult[], bestIdx: number, ms: number): GenerationStats {
+    const f = results.map(r => r.fitness).sort((a, b) => a - b), n = f.length;
+    const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+    const breakdown: Record<string, number> = {}, failures: Record<string, number> = {};
+    for (const r of results) { for (const [k, v] of Object.entries(r.breakdown)) breakdown[k] = (breakdown[k] ?? 0) + v / n; failures[r.outcome] = (failures[r.outcome] ?? 0) + 1; }
+    const hist = new Array(10).fill(0), lo = f[0], hi = f[n - 1];
+    for (const x of f) hist[Math.min(9, Math.floor(((x - lo) / (hi - lo || 1)) * 10))]++;
+    const colMean = (key: 'actionActivity' | 'sensorActivity') => { const len = Math.max(0, ...results.map(r => r[key].length)); return Array.from({ length: len }, (_, i) => mean(results.map(r => r[key][i] ?? 0))); };
+    return {
+      gen: this.gen, best: f[n - 1], avg: mean(f), worst: f[0], median: n % 2 ? f[(n - 1) / 2] : (f[n / 2 - 1] + f[n / 2]) / 2,
+      survival: results.filter(r => r.survived).length / n, completion: results.filter(r => r.success).length / n,
+      avgDuration: mean(results.map(r => r.duration)), diversity: this.evolver.diversity, species: this.evolver.species,
+      mutationRate: this.cfg.mutationRate, breakdown, bestBreakdown: { ...results[bestIdx].breakdown }, failures, histogram: hist,
+      actionActivity: colMean('actionActivity'), sensorActivity: colMean('sensorActivity'), ms,
+    };
+  }
+
+  get workerCount() { return this.useWorkers ? this.workers.length : 0; }
+  get algorithmLabel() { return this.evolver?.label ?? ''; }
+}

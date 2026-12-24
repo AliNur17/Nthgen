@@ -1,0 +1,119 @@
+# Nthgen
+
+A browser-based visual laboratory for building agents in 3D environments, simulating them with real rigid-body physics, and evolving their neural-network brains.
+
+Build a world → rig a body → (optionally) animate → choose sensors, actions and rewards → train → analyze. All of it happens in one project, in one tab, saved locally in your browser.
+
+## Run it
+
+Requires Node 20+ and a recent Chromium, Firefox or Safari with WebGL2 and WebAssembly.
+
+```bash
+npm install
+npm run dev          # http://localhost:5173
+npm run build        # type-check + production build into dist/ (serve it with any static server)
+npm run preview      # serve dist/ locally
+npm run build:single # dist-single/index.html: one self-contained file you can open from disk
+npm test             # unit + simulation tests (vitest)
+```
+
+`dist-single/index.html` opens straight from the file system. Browsers block module workers on `file://`, so training there runs on the main thread in small time slices: it works, but more slowly than the served build, which evaluates in parallel workers. (The build also writes an unused `evalWorker-*.js` next to it; you can ignore it.)
+
+### Publish it on GitHub Pages
+
+The workflow in `.github/workflows/pages.yml` tests, builds and publishes `dist/` on every push to `main`. The build uses relative paths, so it works at `https://<user>.github.io/<repo>/` with no config change.
+
+1. On GitHub, open the repository → **Settings → Pages**. Under **Build and deployment**, set **Source** to **GitHub Actions**. Pages on a free plan needs a public repository.
+2. Commit and push to `main`:
+   ```bash
+   git add -A
+   git commit -m "Publish Nthgen"
+   git push -u origin main
+   ```
+   `inspire_only/`, `node_modules/` and the build folders are git-ignored, so they are not pushed.
+3. Watch **Actions → Deploy to GitHub Pages**. When it finishes, the site is at `https://<user>.github.io/<repo>/` (the link also shows on the run and under Settings → Pages). If the first run failed because Pages was not enabled yet, enable it (step 1) and press **Re-run all jobs**.
+4. Each later push to `main` republishes. A failing test stops the publish, and the last good build stays live. You can also publish by hand from **Actions → Deploy to GitHub Pages → Run workflow**.
+
+Visitors' projects stay in their own browser (localStorage); nothing is sent to GitHub.
+
+## Using it
+
+1. **Project mode**: pick a template (Blank, Quadruped, Biped, Flapper, Car, Reacher, Balancer, Obstacle avoidance, Custom goal) or open a saved project. Each template card shows a side view of its real geometry, its difficulty, what it learns, what it controls and what to try changing first.
+2. **Build**: add primitives or import a model (.obj, .glb, .gltf; each part becomes its own object), draw points/lines/polygons on a chosen drawing plane (with exact coordinate entry), sketch walls, paths and regions freehand, and drag out objectives (goal, hazard, reward, penalty, boundary, finish, spawn, path). Select a mesh and press **Tab** to edit points, edges and faces (extrude, inset, fill, connect, subdivide, merge, dissolve, mirror, spin, flip/recalculate normals).
+3. **Rig**: build any body you like from your own objects. In Rig mode every object shows its **centre-of-mass node**. With the Joint tool, click an object to make it the first body. With a body selected, click another object to connect them **centre to centre**: it becomes a new body with its node at its centre of mass and its pivot where the two meet. The inspector offers the same actions as **Make body** and **Connect to body…**. Each joint is a **hinge** (1 axis), **ball** (3 axes) or **slider** (linear), with its own pivot, limits, motor and control mode (gray stiff, blue AI, yellow timeline, green hybrid, white passive; orange = selected). Marker shapes tell the types apart: sphere hinge, octahedron ball, cube slider. A pivot away from the node shows as a small white dot: click it (Select or Joint tool) to get a move handle and drag it, or use **Drag in viewport** in the inspector. With **Snap** on, the dragged axis lands on the grid lines you see (world grid, the grid size in the viewport bar). You can also place bare joints, weld objects onto a body, mirror limbs, or convert a line structure into a skeleton.
+4. **Animate**: keyframe objects (position/rotation) and joint angles, define **time ranges** (drag to move, drag the edges to resize, double-click to rename) and markers. Ranges switch objects, joints, emitters and reward rules on and off during an episode.
+5. **Experiment**: sensors (13 types), actions (11 types), reward rules (14 types including a safe formula), failure conditions, spawn randomisation, physics settings. **Run preview** simulates the agent live, with sensor, action, joint-angle and per-rule reward readouts. **Manual test** is the motion test: drive every action with sliders, and pose **any joint axis directly**, even ones no action controls (double-click a slider to release it). It needs no sensors, actions or rewards, so you can check what a body can physically do before setting up training.
+6. **Train**: genetic algorithm, evolution strategy or NEAT-style evolution. Start, pause, resume, stop, restart, skip a generation, continue from the champion. Watch the best individual, a random one, up to 24 at once, or the champion, each replayed with the exact seed it was scored with. Save runs and push the champion brain into the agent.
+7. **Analyze**: fitness, success rates, fitness distribution, reward breakdown, outcomes, action and sensor usage, diversity, timing. Pick any generation, compare saved runs, export CSV/JSON. The **brain viewer** shows the real network: click a connection to re-weight or disable it, watch live activations during a simulation, and save the edited brain into the agent.
+
+A first-run tour (reopen from Help) and a getting-started checklist walk you through this loop on a sample walker.
+
+### Mouse
+
+Left click selects (Shift adds). Middle-drag or Alt+left-drag orbits, right-drag pans, wheel zooms. In the timeline, Ctrl+wheel zooms time and Shift+wheel scrolls it.
+
+### Keyboard shortcuts
+
+| | |
+|---|---|
+| Q / B / G / R / S | Select, Box select, Move, Rotate, Scale |
+| Shift+M | Measure |
+| P / Shift+L / Shift+P / D | Points, Lines, Polygon, Freehand |
+| O / J | Objective tool, Joint tool (click objects to make and connect bodies) |
+| Enter / Shift+Enter / Esc | Finish drawing, close shape, cancel (Esc also stops a simulation, then deselects) |
+| Tab | Toggle mesh edit mode |
+| 1 / 2 / 3 | Point / edge / face selection (edit mode) |
+| A, L, Ctrl+I | Select all, select linked (edit mode), invert |
+| E, I, F, J, M | Extrude, inset, fill, connect, merge (edit mode) |
+| X / Delete | Delete |
+| Shift+D | Duplicate |
+| H / Alt+H | Hide selected / show everything |
+| Ctrl+G | Group selected objects |
+| F / Home | Frame selected / fit all |
+| Numpad 1 / 3 / 7 (Ctrl = opposite), 0, 5 | Front / right / top views, perspective, orthographic toggle |
+| K or I | Insert keyframe for the selection |
+| ← / → (Shift = start/end) | Step frame |
+| Space | Play/pause (simulation, or timeline playback) |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+| Ctrl+S / Ctrl+Shift+S / Ctrl+O | Save / save as / open |
+| Ctrl+K or F3 | Command palette (every command is searchable) |
+| F1 | Help |
+| Alt+1 … Alt+7 | Switch mode |
+| Timeline (focused) | Delete deletes keys, Ctrl+C / Ctrl+V / Ctrl+D copy, paste, duplicate at playhead, Ctrl+A selects all keys, Alt+←/→ nudges keys |
+
+## Architecture
+
+```
+src/
+  model/        types.ts (schema), defaults.ts
+  geometry/     MeshData.ts: polygon mesh ops (extrude, inset, fill, subdivide, ...), centre of mass, validation
+  skeleton/     Skeleton.ts: hierarchy ops, forward kinematics (shared with physics), bodies from objects, mesh→skeleton
+  animation/    Timeline.ts: tracks, interpolation, key editing, ranges
+  physics/      Sim.ts: Rapier world per episode: agent bodies, hinge motors, sensors, actions, zones, rewards, failure
+  agents/       AgentIO.ts: sensor/action channel layout, brain shape, validation
+  rewards/      Expr.ts: safe formula parser
+  training/     NeuralNetwork.ts (graph genome), Evolution.ts (GA / ES / NEAT), Episode.ts,
+                TrainingSession.ts (optimiser on main thread, evaluation in a Web Worker pool), evalWorker.ts
+  particles/    ParticleSystem.ts: GPU point particles with presets and event triggers
+  persistence/  Serializer.ts (migrations), ProjectStorage.ts (IndexedDB + recovery), ModelImport.ts (OBJ/glTF), csv.ts
+  templates/    the nine starter projects
+  editor/       Viewport.ts (three.js), Tools.ts (pointer tools, gizmos), MeshEditOps.ts, AgentVisual.ts
+  app/          Store (state, undo/redo, events), Commands (registry, shortcuts, palette), Ops, SimController,
+                ProjectManager, App (shell)
+  ui/           Hierarchy, Inspector, Cards, TimelinePanel, ExperimentPanel, TrainPanel, AnalyzePanel, Charts, Home, Onboarding
+```
+
+- **Stack**: TypeScript, Vite, three.js for rendering, Rapier (WASM) for physics, vanilla DOM for UI (no framework).
+- **One source of truth**: the `Project` JSON in `Store`. Every edit goes through `store.commit(label, fn)`, which takes a snapshot for undo, rolls back if `fn` throws, and notifies listeners.
+- **Physics is real**: every preview, replay and training episode builds a Rapier world from the project and steps it at `physicsHz`. Training workers run the very same `Sim` code headlessly, so what you watch is what was scored.
+- **Data model**: see [docs/DATA_MODEL.md](docs/DATA_MODEL.md).
+
+## Known limitations
+
+- Reinforcement learning is **not implemented**: it is listed but refused at start.
+- Particle collision is against the ground plane only.
+- Ball-joint limits are enforced through motor targets (Rapier's JS API has no per-axis spherical limits), so a hard push can briefly exceed them.
+- Motor gains use the inertia of the built pose, so poses that swing a lot of mass outward respond more slowly.
+- The pivot handle sits on the pose shown at the current frame; it moves the pivot only (no rotate or scale). Imported models keep their units: rescale them if a model arrives the wrong size. glTF materials, skins and animations are not imported.
+- Episode cost is roughly 0.4–1 s of CPU for an 8 s quadruped episode. Very large populations or many rays slow training on laptops, and the UI warns when generations get slow.
+- Projects live in this browser's storage. Use Export to back them up or move them to another machine.

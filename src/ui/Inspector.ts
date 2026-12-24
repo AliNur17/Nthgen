@@ -1,0 +1,459 @@
+// Context inspector: sections change with the selection. Advanced fields carry help text.
+import { h, clear, section, numField, vecField, textField, selectField, checkField, colorField, rangeField, btn, note, guard, icon, toast, modal } from './dom';
+import { store } from '../app/Store';
+import * as Ops from '../app/Ops';
+import type { AgentDef, BodyPart, JointDef, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
+import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
+import { forwardKinematics, jointById, meshToSkeleton, validateSkeleton } from '../skeleton/Skeleton';
+import { newPart, uid } from '../model/defaults';
+import { setKey, rangeMembers } from '../animation/Timeline';
+import { ops as meshOps, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
+import { sensorCard, actionCard, rewardCard } from './Cards';
+import { agentIssues, brainShape, dofCount, dofUnit, jointPose, undrivenDofs } from '../agents/AgentIO';
+import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
+import { quat } from '../util/math';
+import { ctlColor } from '../editor/threeUtil';
+import type { SimController } from '../app/SimController';
+import type { Viewport } from '../editor/Viewport';
+
+const upd = (label: string, fn: () => void) => guard(() => store.commit(label, fn));
+const rangeOptions = (): [string, string][] => [['', 'Always'], ...store.project.animation.ranges.map(r => [r.id, `${r.name} (${r.start}–${r.end})`] as [string, string])];
+
+export const CONTROL_HELP: Record<ControlMode, string> = {
+  stiff: 'Stiff joints are welded at their rest angle and never move.',
+  free: 'Passive joints swing freely within their limits (e.g. a pendulum). Nothing drives them.',
+  ai: 'AI-controlled joints receive output from the neural network.',
+  timeline: 'Timeline-controlled joints follow keyframes and do not respond to the neural network (outside their time range the AI drives them).',
+  hybrid: 'Hybrid joints combine animation and AI input: the AI adds an offset to the keyframed angle.',
+};
+
+export class Inspector {
+  readonly el = h('div', { class: 'inspector' });
+  private pending = false;
+  constructor(private sim: SimController, private vp: Viewport) {
+    for (const t of ['selection', 'project', 'meshsel', 'frame'] as const) store.on(t, () => this.queue(t));
+  }
+  private lastFrameRender = 0;
+  private queue(t: string) {
+    if (t === 'frame' && (store.mode !== 'animate' || performance.now() - this.lastFrameRender < 120)) return;
+    if (this.pending) return;
+    this.pending = true;
+    requestAnimationFrame(() => { this.pending = false; this.lastFrameRender = performance.now(); this.render(); });
+  }
+
+  render() {
+    // keep focus/scroll when re-rendering after an edit
+    const scroll = this.el.parentElement?.scrollTop ?? 0;
+    clear(this.el);
+    const sel = store.selection;
+    if (store.meshSel) this.el.append(this.meshEdit());
+    if (sel.length > 1) { this.el.append(h('div', { class: 'panel-head' }, `${sel.length} items selected`), section('Selection', [h('div', { class: 'btn-row' }, btn('Duplicate', () => guard(Ops.duplicateSelection), { icon: 'copy', shortcut: 'Shift+D' }), btn('Delete', () => guard(Ops.deleteSelection), { icon: 'trash', cls: 'danger', shortcut: 'X' }))])); }
+    else {
+      const s = sel[0];
+      if (!s) this.el.append(this.nothing());
+      else if (s.kind === 'object') { const o = Ops.objectOf(s.id); if (o) this.el.append(...this.object(o)); }
+      else if (s.kind === 'agent') { const a = Ops.agentOf(s.id); if (a) this.el.append(...this.agent(a)); }
+      else if (s.kind === 'joint') { const a = Ops.agentOf(s.agentId); const j = a && jointById(a, s.id); if (a && j) this.el.append(...this.joint(a, j)); }
+      else if (s.kind === 'part') { const a = Ops.agentOf(s.agentId); const pt = a?.parts.find(x => x.id === s.id); if (a && pt) this.el.append(...this.part(a, pt)); }
+      else if (s.kind === 'sensor') { const a = Ops.agentOf(s.agentId)!; const x = a.sensors.find(y => y.id === s.id); if (x) this.el.append(h('div', { class: 'panel-head' }, 'Sensor'), h('div', { style: 'padding:8px' }, sensorCard(a, x, true, () => {}))); }
+      else if (s.kind === 'action') { const a = Ops.agentOf(s.agentId)!; const x = a.actions.find(y => y.id === s.id); if (x) this.el.append(h('div', { class: 'panel-head' }, 'Action'), h('div', { style: 'padding:8px' }, actionCard(a, x, true, () => {}))); }
+      else if (s.kind === 'reward') { const r = store.project.rewards.find(y => y.id === s.id); if (r) this.el.append(h('div', { class: 'panel-head' }, 'Reward rule'), h('div', { style: 'padding:8px' }, rewardCard(r, true, () => {}))); }
+      else if (s.kind === 'range') { const r = store.project.animation.ranges.find(y => y.id === s.id); if (r) this.el.append(...this.range(r)); }
+      else if (s.kind === 'marker') { const m = store.project.animation.markers.find(y => y.id === s.id); if (m) this.el.append(h('div', { class: 'panel-head' }, 'Marker'), section('Marker', [textField('Name', m.name, v => upd('Rename marker', () => { m.name = v; })), numField('Frame', m.frame, v => upd('Move marker', () => { m.frame = Math.round(v); }), { step: 1 })])); }
+    }
+    requestAnimationFrame(() => { if (this.el.parentElement) this.el.parentElement.scrollTop = scroll; });
+  }
+
+  private nothing() {
+    const p = store.project;
+    return h('div', {}, h('div', { class: 'panel-head' }, 'Project'),
+      section('Project', [
+        textField('Name', p.meta.name, v => upd('Rename project', () => { p.meta.name = v; })),
+        textField('Description', p.meta.description, v => upd('Project description', () => { p.meta.description = v; })),
+        h('div', { class: 'empty', style: 'padding:8px 0;text-align:left' }, 'Nothing is selected. Click an object in the viewport or the hierarchy to inspect it.'),
+      ]),
+      section('World physics', this.physicsFields(), { help: 'These settings affect every simulation and training run.' }));
+  }
+
+  physicsFields() {
+    const s = store.project.settings;
+    return [
+      numField('Gravity', s.gravity, v => upd('Gravity', () => { s.gravity = v; }), { step: 0.1, unit: 'm/s²', help: 'Downward acceleration. Earth is 9.81. Set 0 for space.' }),
+      numField('Physics rate', s.physicsHz, v => upd('Physics rate', () => { s.physicsHz = Math.max(20, Math.min(240, Math.round(v))); }), { step: 10, unit: 'Hz', help: 'Simulation steps per second. Higher is more accurate but slower to train.' }),
+      numField('Solver iterations', s.solverIterations, v => upd('Solver iterations', () => { s.solverIterations = Math.max(1, Math.min(20, Math.round(v))); }), { step: 1, help: 'More iterations make joints stiffer and contacts more stable, at a cost.' }),
+      checkField('Ground plane', s.ground, v => upd('Ground', () => { s.ground = v; })),
+      numField('Ground friction', s.groundFriction, v => upd('Ground friction', () => { s.groundFriction = v; }), { min: 0, step: 0.05 }),
+    ];
+  }
+
+  // ---------------- objects ----------------
+
+  private identity(o: SceneObject) {
+    return section('Identity', [
+      textField('Name', o.name, v => upd('Rename', () => { o.name = v; })),
+      textField('Collection', o.collection, v => upd('Collection', () => { o.collection = v || 'Scene'; }), { help: 'Objects are grouped by collection in the hierarchy.' }),
+      checkField('Visible', o.visible, v => upd(v ? 'Show' : 'Hide', () => { o.visible = v; }), { help: 'Hidden objects are excluded from simulation.' }),
+      checkField('Locked', o.locked, v => upd(v ? 'Lock' : 'Unlock', () => { o.locked = v; }), { help: 'Locked objects cannot be picked in the viewport or edited.' }),
+    ]);
+  }
+  private transform(o: SceneObject) {
+    const t = o.transform, dis = o.locked;
+    return section('Transform', [
+      vecField('Position', t.p, v => { upd('Move', () => { t.p = v; }); store.check('changeObject'); }, { disabled: dis }),
+      vecField('Rotation', t.r, v => { upd('Rotate', () => { t.r = v; }); store.check('changeObject'); }, { step: 5, disabled: dis, help: 'Euler angles in degrees (X, Y, Z order).' }),
+      vecField('Scale', t.s, v => { upd('Scale', () => { t.s = v; }); store.check('changeObject'); }, { disabled: dis }),
+      selectField('Parent', o.parentId ?? '', [['', '— none —'], ...store.project.objects.filter(x => x.id !== o.id).map(x => [x.id, x.name] as [string, string])], v => guard(() => Ops.setParent({ kind: 'object', id: o.id }, v ? { kind: 'object', id: v } : null))),
+    ]);
+  }
+  private appearance(o: SceneObject) {
+    const m = o.material;
+    return section('Appearance', [
+      colorField('Color', m.color, v => upd('Color', () => { m.color = v; })),
+      numField('Opacity', m.opacity, v => upd('Opacity', () => { m.opacity = v; }), { min: 0, max: 1, step: 0.05 }),
+      numField('Glow', m.emissive, v => upd('Glow', () => { m.emissive = v; }), { min: 0, max: 2, step: 0.1 }),
+      checkField('Wireframe', m.wireframe, v => upd('Wireframe', () => { m.wireframe = v; })),
+    ]);
+  }
+  private physics(o: SceneObject) {
+    const ph = o.physics;
+    return section('Physics', [
+      selectField('Body', ph.body, [['static', 'Static (never moves)'], ['dynamic', 'Dynamic (falls, can be pushed)'], ['kinematic', 'Kinematic (follows keyframes)'], ['none', 'None (visual only)']], v => upd('Body type', () => { ph.body = v; })),
+      selectField('Collider', ph.collider, [['auto', 'Automatic'], ['box', 'Bounding box'], ['sphere', 'Bounding sphere'], ['convex', 'Convex hull'], ['mesh', 'Exact mesh'], ['none', 'None']], v => upd('Collider', () => { ph.collider = v; }), { help: 'Automatic uses the exact primitive shape, or the mesh for static objects and a convex hull for moving ones.' }),
+      numField('Mass', ph.mass, v => upd('Mass', () => { ph.mass = v; }), { min: 0.01, step: 0.1, unit: 'kg', disabled: ph.body !== 'dynamic' }),
+      numField('Friction', ph.friction, v => upd('Friction', () => { ph.friction = v; }), { min: 0, step: 0.05 }),
+      numField('Bounciness', ph.restitution, v => upd('Bounciness', () => { ph.restitution = v; }), { min: 0, max: 1, step: 0.05 }),
+      numField('Damping', ph.damping, v => upd('Damping', () => { ph.damping = v; }), { min: 0, step: 0.05, help: 'Slows moving bodies over time (air resistance).' }),
+      numField('Layer', ph.layer, v => upd('Collision layer', () => { ph.layer = Math.max(0, Math.min(14, Math.round(v))); }), { step: 1, help: 'Collision layer 0–14 (layer 15 is reserved for agents).' }),
+      textField('Collides with', maskToText(ph.mask), v => upd('Collision mask', () => { ph.mask = textToMask(v); }), { help: 'Comma-separated layers this object collides with, e.g. "0,1,15". 15 = agents. "all" = everything.' }),
+    ], { open: false });
+  }
+  private animation(o: SceneObject) {
+    const keyed = (k: string) => store.project.animation.tracks.some(t => t.target === `obj:${o.id}:${k}`);
+    const key = (k: 'position' | 'rotation' | 'scale') => upd(`Key ${k}`, () => { setKey(store.project.animation, `obj:${o.id}:${k}`, store.frame, k === 'position' ? o.transform.p : k === 'rotation' ? o.transform.r : o.transform.s); });
+    return section('Animation', [
+      h('div', { class: 'btn-row' }, (['position', 'rotation', 'scale'] as const).map(k => btn(`Key ${k}`, () => key(k), { icon: 'key', cls: keyed(k) ? 'on small' : 'small', title: `Insert a ${k} keyframe at frame ${store.frame}` }))),
+      o.physics.body !== 'kinematic' && (keyed('position') || keyed('rotation')) && o.type === 'mesh' ? note('Set Body to Kinematic so the physics follows these keyframes during simulation.', 'warn') : null,
+      selectField('Active during', o.rangeId ?? '', rangeOptions(), v => upd('Activation range', () => { o.rangeId = v || null; }), { help: 'Outside this time range the object is disabled (no collision, zone or emitter).' }),
+    ], { open: false });
+  }
+
+  private object(o: SceneObject): Node[] {
+    const out: Node[] = [h('div', { class: 'panel-head' }, icon(o.type === 'zone' ? 'flag' : o.type === 'emitter' ? 'particles' : o.type === 'light' ? 'light' : o.type === 'camera' ? 'camera' : 'cube', 14), o.type === 'zone' ? `${o.zone!.role} zone` : o.type)];
+    out.push(this.identity(o), this.transform(o));
+    if (o.type === 'mesh') out.push(this.geometry(o), this.appearance(o), this.physics(o));
+    if (o.type === 'zone') out.push(this.zone(o), this.appearance(o));
+    if (o.type === 'emitter') out.push(this.emitter(o));
+    if (o.type === 'light' && o.light) { const L = o.light; out.push(section('Light', [selectField('Kind', L.kind, ['directional', 'point', 'ambient'], v => upd('Light kind', () => { L.kind = v; })), colorField('Color', L.color, v => upd('Light color', () => { L.color = v; })), numField('Intensity', L.intensity, v => upd('Light intensity', () => { L.intensity = v; }), { min: 0, step: 0.1 })])); }
+    if (o.type === 'camera') out.push(section('Camera', [btn('Look through this camera', () => { const n = this.vp.objectNode(o.id); if (n) { this.vp.setOrtho(false); this.vp.camera.position.copy(n.position); const d = new (n.quaternion.constructor as any)(); void d; const fwd = n.getWorldDirection(n.position.clone()).negate(); this.vp.controls.target.copy(n.position.clone().add(fwd.multiplyScalar(5))); this.vp.controls.update(); } }, { icon: 'camera' })]));
+    out.push(this.animation(o));
+    return out;
+  }
+
+  private geometry(o: SceneObject) {
+    const pr = o.primitive, m = o.mesh!;
+    const issues = validate(m);
+    const regen = (fn: () => void) => upd('Edit primitive', () => { fn(); o.mesh = primitiveMesh(o.primitive!); });
+    return section('Geometry', [
+      pr ? selectField('Shape', pr.kind, ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as PrimitiveKind[], v => regen(() => { pr.kind = v; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
+      pr ? vecField('Dimensions', pr.size, v => regen(() => { pr.size = v.map(x => Math.max(0, x)) as Vec3; }), { help: 'Width, height, depth (radius = width / 2 for round shapes).' }) : null,
+      pr && pr.kind !== 'cube' && pr.kind !== 'plane' ? numField('Segments', pr.segments, v => regen(() => { pr.segments = Math.max(3, Math.min(64, Math.round(v))); }), { step: 1 }) : null,
+      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Topology'), h('span', { style: 'color:var(--text-2)' }, `${m.V.length} points · ${m.F.length} faces · ${m.E.length} loose edges`)),
+      ...issues.map(i => note(i, 'warn')),
+      h('div', { class: 'btn-row' },
+        btn(store.meshSel ? 'Exit edit mode' : 'Edit mesh', () => guard(toggleEditMode), { icon: 'edit', shortcut: 'Tab', cls: store.meshSel ? 'on' : '' }),
+        !m.F.length && m.E.length ? btn('Convert to skeleton', () => guard(() => this.convertToSkeleton(o)), { icon: 'skeleton', title: 'Turn this line structure into an agent skeleton (each point becomes a joint).' }) : null,
+        m.F.length ? btn('Make body', () => guard(() => { Ops.bodyFromObject(o.id); store.check('agent'); }), { icon: 'joint', title: 'Start a new agent with this object as its first body. Its node sits at the object’s centre of mass.' }) : null,
+        m.F.length && store.project.agents.length ? btn('Connect to body…', () => guard(() => this.connectToBody(o)), { icon: 'joint', title: 'Joint this object to an existing body, centre to centre. It becomes a new body you can move with a hinge, ball or slider joint.' }) : null,
+        btn('Attach to joint…', () => guard(() => this.attachToJoint(o)), { icon: 'joint', title: 'Weld this object rigidly onto an existing body (no new joint).' }),
+      ),
+      pr ? h('div', { class: 'sec-help', style: 'padding:0' }, 'Editing points converts this primitive into a custom mesh.') : null,
+    ]);
+  }
+
+  private convertToSkeleton(o: SceneObject) {
+    const m = o.mesh!;
+    if (!isConnected(m)) throw new Error('This object cannot be converted into a skeleton because it contains disconnected geometry.');
+    const a = Ops.addAgent(o.transform.p);
+    store.commit('Convert to skeleton', p => { meshToSkeleton(a, m); for (const j of a.joints) j.position = [j.position[0] * o.transform.s[0], j.position[1] * o.transform.s[1], j.position[2] * o.transform.s[2]]; a.spawn.p = [...o.transform.p]; o.visible = false; void p; });
+    toast(`Created skeleton with ${a.joints.length} joints. The original lines are hidden.`, 'success');
+    store.select({ kind: 'agent', id: a.id });
+  }
+
+  private connectToBody(o: SceneObject) {
+    const opts = store.project.agents.flatMap(a => a.joints.map(j => ({ a, j })));
+    if (!opts.length) throw new Error('There is no body to connect to. Use “Make body” on another object first.');
+    const sel = h('select', { 'aria-label': 'Body to connect to' }, opts.map((x, i) => h('option', { value: String(i), selected: store.active?.kind === 'joint' && store.active.id === x.j.id }, `${x.a.name} / ${x.j.name}`)));
+    modal('Connect to body', [h('p', {}, `“${o.name}” becomes a new body. Its node sits at its centre of mass, jointed to the chosen body; the pivot starts where the two meet. Pick the joint type (hinge, ball or slider) afterwards.`), sel], [{ label: 'Cancel' }, { label: 'Connect', cls: 'primary', onClick: () => {
+      const { a, j } = opts[+sel.value];
+      guard(() => { Ops.connectObject(o.id, a.id, j.id); store.check('agent'); });
+    } }]);
+  }
+
+  private attachToJoint(o: SceneObject) {
+    const p = store.project;
+    if (!p.agents.length) throw new Error('There is no agent to attach to. Add a skeleton first.');
+    const opts = p.agents.flatMap(a => a.joints.map(j => ({ a, j })));
+    const sel = h('select', { 'aria-label': 'Joint' }, opts.map((x, i) => h('option', { value: String(i) }, `${x.a.name} / ${x.j.name}`)));
+    modal('Attach to joint', [h('p', {}, `“${o.name}” will become a rigid body part of the chosen joint and move with it. Its shape becomes a convex collision hull.`), sel], [{ label: 'Cancel' }, { label: 'Attach', cls: 'primary', onClick: () => {
+      const { a, j } = opts[+sel.value];
+      const f = forwardKinematics(a).get(j.id)!, node = this.vp.objectNode(o.id)!;
+      const inv = quat.inv(f.q);
+      const V = o.mesh!.V.map(v => { const w = node.localToWorld(node.position.clone().set(...v)); return quat.rotate(inv, [w.x - f.p[0], w.y - f.p[1], w.z - f.p[2]]); });
+      const part: BodyPart = { ...newPart(j.id, 'mesh', [1, 1, 1], [0, 0, 0], o.material.color), name: o.name, mesh: { V, E: [], F: o.mesh!.F.map(x => [...x]) } };
+      guard(() => store.commit('Attach body part', pr => { a.parts.push(part); pr.objects = pr.objects.filter(x => x.id !== o.id); }));
+      store.select({ kind: 'part', id: part.id, agentId: a.id });
+    } }]);
+  }
+
+  private zone(o: SceneObject) {
+    const z = o.zone!;
+    const roleHelp: Record<string, string> = { goal: 'Agents earn the value once on entering. Can end the episode with success.', hazard: 'Touching it with any body applies the (negative) value. Can end the episode with failure.', reward: 'Applies the value every second an agent is inside.', penalty: 'Applies the (negative) value every second an agent is inside.', spawn: 'Marks a spawn area (informational).', boundary: 'Leaving it applies the value once and can end the episode.', path: 'Rewards progress along the line while within its width.', finish: 'Like a goal: crossing it completes the task.' };
+    const emitters = store.project.objects.filter(e => e.emitter?.attach.kind === 'zone' && e.emitter.attach.id === o.id);
+    return section('Objective', [
+      h('div', { class: 'sec-help', style: 'padding:0 0 6px' }, roleHelp[z.role]),
+      selectField('Role', z.role, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish'], v => upd('Zone role', () => { z.role = v; })),
+      selectField('Shape', z.shape, [['box', 'Box'], ['sphere', 'Sphere'], ['polygon', 'Drawn polygon'], ['polyline', 'Drawn path']], v => upd('Zone shape', () => { z.shape = v; }), { disabled: (z.shape === 'polygon' || z.shape === 'polyline') && !z.points.length }),
+      numField('Value', z.value, v => upd('Zone value', () => { z.value = v; }), { step: 0.5, help: 'Reward (+) or penalty (−) applied automatically when an agent triggers this zone.' }),
+      ['goal', 'hazard', 'finish', 'path'].includes(z.role) ? checkField('Ends episode', z.endEpisode, v => upd('Ends episode', () => { z.endEpisode = v; })) : null,
+      z.shape === 'polygon' ? numField('Height', z.height, v => upd('Zone height', () => { z.height = v; }), { min: 0, step: 0.1, unit: 'm' }) : null,
+      z.role === 'path' ? numField('Path width', z.pathWidth, v => upd('Path width', () => { z.pathWidth = v; }), { min: 0.05, step: 0.1, unit: 'm' }) : null,
+      ['path', 'finish'].includes(z.role) ? numField('Time limit', z.timeLimit, v => upd('Time limit', () => { z.timeLimit = v; }), { min: 0, step: 0.5, unit: 's', help: 'Completion bonuses only count within this time (0 = no limit).' }) : null,
+      outsidePlayable(o) ? note('This objective is outside the playable area (beyond any boundary zone).', 'warn') : null,
+      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Particles'), h('span', {}, emitters.length ? emitters.map(e => e.name).join(', ') : 'none')),
+      btn('Add particle response', () => { const e = Ops.addEmitter(o.transform.p); store.commit('Particle response', () => { e.name = `${o.name} particles`; e.emitter!.attach = { kind: 'zone', id: o.id }; e.emitter!.trigger = z.role === 'hazard' ? 'failure' : 'goal'; e.emitter!.preset = z.role === 'hazard' ? 'sparks' : 'confetti'; Object.assign(e.emitter!, PARTICLE_PRESETS[e.emitter!.preset]); }); }, { icon: 'particles', cls: 'small' }),
+    ]);
+  }
+
+  private emitter(o: SceneObject) {
+    const e = o.emitter!, p = store.project;
+    const attachTargets: [string, string][] = e.attach.kind === 'joint' ? p.agents.flatMap(a => a.joints.map(j => [`${a.id}|${j.id}`, `${a.name} / ${j.name}`] as [string, string]))
+      : e.attach.kind === 'none' ? [] : p.objects.filter(x => x.id !== o.id && (e.attach.kind === 'zone' ? x.type === 'zone' : x.type === 'mesh' || e.attach.kind === 'object')).map(x => [x.id, x.name] as [string, string]);
+    const curTarget = e.attach.kind === 'joint' ? `${e.attach.agentId}|${e.attach.id}` : e.attach.id;
+    const heavy = e.maxParticles > 5000 || e.rate > 1000;
+    return section('Particles', [
+      h('div', { class: 'btn-row' }, btn('Preview burst', () => this.sim.previewBurst(o), { icon: 'play', cls: 'small' }), btn(this.sim.particlePreview ? 'Stop live preview' : 'Live preview', () => { this.sim.particlePreview = !this.sim.particlePreview; this.render(); }, { icon: 'eye', cls: 'small' + (this.sim.particlePreview ? ' on' : '') })),
+      heavy ? note('Performance warning: very high emission or particle counts can slow down ordinary laptops.', 'warn') : null,
+      selectField('Preset', e.preset, Object.keys(PARTICLE_PRESETS) as (keyof typeof PARTICLE_PRESETS)[], v => Ops.applyPreset(o, v), { help: 'Applies a look; you can then tweak each value.' }),
+      selectField('Trigger', e.trigger, [['always', 'Always'], ['timeline', 'Timeline range'], ['spawn', 'On spawn'], ['collision', 'On collision'], ['goal', 'On goal reached'], ['failure', 'On failure'], ['rewardThreshold', 'On reward threshold'], ['jointActive', 'On joint activation'], ['generation', 'On generation completed']], v => upd('Emitter trigger', () => { e.trigger = v; })),
+      e.trigger === 'timeline' ? selectField('Time range', o.rangeId ?? '', rangeOptions(), v => upd('Emitter range', () => { o.rangeId = v || null; })) : null,
+      e.trigger === 'rewardThreshold' ? numField('Threshold', e.threshold, v => upd('Reward threshold', () => { e.threshold = v; }), { step: 1, help: 'Burst once when the episode score first reaches this value.' }) : null,
+      selectField('Attach to', e.attach.kind, [['none', 'Nothing (own position / event point)'], ['object', 'Object'], ['vertex', 'Mesh point'], ['face', 'Mesh face'], ['joint', 'Agent joint'], ['zone', 'Boundary / objective']], v => upd('Emitter attach', () => { e.attach = { kind: v, id: '' }; })),
+      e.attach.kind !== 'none' ? selectField('Target', curTarget, [['', '— choose —'], ...attachTargets], v => upd('Emitter target', () => { if (e.attach.kind === 'joint') { const [aid, jid] = v.split('|'); e.attach = { kind: 'joint', id: jid, agentId: aid }; } else e.attach = { ...e.attach, id: v }; })) : null,
+      e.attach.kind === 'vertex' || e.attach.kind === 'face' ? numField(e.attach.kind === 'vertex' ? 'Point index' : 'Face index', e.attach.index ?? 0, v => upd('Emitter index', () => { e.attach.index = Math.max(0, Math.round(v)); }), { step: 1 }) : null,
+      numField('Emission rate', e.rate, v => upd('Emission rate', () => { e.rate = v; }), { min: 0, step: 5, unit: '/s' }),
+      numField('Burst count', e.burst, v => upd('Burst count', () => { e.burst = Math.round(v); }), { min: 0, step: 5 }),
+      numField('Max particles', e.maxParticles, v => upd('Max particles', () => { e.maxParticles = Math.max(1, Math.min(20000, Math.round(v))); }), { step: 50 }),
+      numField('Speed', e.speed, v => upd('Speed', () => { e.speed = v; }), { step: 0.1, unit: 'm/s' }),
+      numField('Spread', e.spread, v => upd('Spread', () => { e.spread = v; }), { min: 0, max: 180, step: 5, unit: '°' }),
+      vecField('Direction', e.direction, v => upd('Direction', () => { e.direction = v; })),
+      numField('Gravity', e.gravity, v => upd('Particle gravity', () => { e.gravity = v; }), { step: 0.5 }),
+      numField('Drag', e.drag, v => upd('Drag', () => { e.drag = v; }), { min: 0, step: 0.1 }),
+      numField('Lifespan', e.lifespan, v => upd('Lifespan', () => { e.lifespan = v; }), { min: 0.05, step: 0.1, unit: 's' }),
+      numField('Size', e.size, v => upd('Size', () => { e.size = v; }), { min: 0.001, step: 0.01, unit: 'm' }),
+      numField('Size variation', e.sizeVar, v => upd('Size variation', () => { e.sizeVar = v; }), { min: 0, max: 1, step: 0.05 }),
+      numField('End size', e.sizeEnd, v => upd('End size', () => { e.sizeEnd = v; }), { min: 0, step: 0.01, unit: 'm', help: 'Size at the end of each particle’s life.' }),
+      colorField('Start color', e.color, v => upd('Start color', () => { e.color = v; })),
+      colorField('End color', e.colorEnd, v => upd('End color', () => { e.colorEnd = v; })),
+      numField('Color variation', e.colorVar, v => upd('Color variation', () => { e.colorVar = v; }), { min: 0, max: 1, step: 0.05 }),
+      numField('Opacity', e.opacity, v => upd('Opacity', () => { e.opacity = v; }), { min: 0, max: 1, step: 0.05 }),
+      selectField('Blend', e.blend, [['normal', 'Normal'], ['additive', 'Additive (glow)']], v => upd('Blend', () => { e.blend = v; })),
+      checkField('Bounce on ground', e.collide, v => upd('Particle collision', () => { e.collide = v; }), { help: 'Particles bounce off the ground plane (not other objects).' }),
+    ]);
+  }
+
+  // ---------------- agents ----------------
+
+  private agent(a: AgentDef): Node[] {
+    const issues = [...agentIssues(a), ...validateSkeleton(a).map(t => ({ level: 'warn' as const, text: t }))];
+    const shape = brainShape(a);
+    const trained = store.project.training.agentId === a.id;
+    return [h('div', { class: 'panel-head' }, icon('skeleton', 14), 'Agent'),
+      section('Identity', [
+        textField('Name', a.name, v => upd('Rename agent', () => { a.name = v; })),
+        h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Summary'), h('span', { style: 'color:var(--text-2)' }, `${a.joints.length} joints · ${a.parts.length} parts · ${shape.inputs.length} inputs · ${shape.outputs.length} outputs`)),
+        ...issues.map(i => note(i.text, i.level)),
+        h('div', { class: 'btn-row' }, trained ? h('span', { class: 'tag' }, 'Used for training') : btn('Use for training', () => upd('Training agent', () => { store.project.training.agentId = a.id; }), { cls: 'small' }), btn('Sensors & actions', () => store.setMode('experiment'), { cls: 'small', icon: 'sensor' })),
+      ]),
+      section('Spawn', [
+        vecField('Position', a.spawn.p, v => upd('Spawn position', () => { a.spawn.p = v; })),
+        vecField('Rotation', a.spawn.r, v => upd('Spawn rotation', () => { a.spawn.r = v; }), { step: 5 }),
+        numField('Random offset', a.spawn.jitter, v => upd('Spawn jitter', () => { a.spawn.jitter = v; }), { min: 0, step: 0.05, unit: 'm', help: 'Randomises spawn position (and heading) per episode so the agent cannot memorise one start.' }),
+        checkField('Anchor root', a.rootFixed, v => upd('Anchor root', () => { a.rootFixed = v; }), { help: 'Fix the root body to the world (robot arms, reachers).' }),
+      ]),
+      section('Brain', [
+        textField('Hidden layers', a.brain.hidden.join(', '), v => upd('Hidden layers', () => { const n = v.split(/[,\s]+/).filter(Boolean).map(x => parseInt(x, 10)); if (n.some(x => !(x > 0 && x <= 256))) throw new Error('Hidden layers must be positive numbers up to 256, e.g. "16, 8". Use "" for none.'); a.brain.hidden = n; a.savedBrain = null; }), { help: 'Neurons per hidden layer for the genetic algorithm and evolution strategy. NEAT grows its own.' }),
+        selectField('Activation', a.brain.activation, ['tanh', 'relu', 'sigmoid'], v => upd('Activation', () => { a.brain.activation = v; a.savedBrain = null; })),
+        h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Saved brain'), h('span', {}, a.savedBrain ? `${a.savedBrain.nodes.length} nodes, ${a.savedBrain.conns.length} connections` : 'none')),
+        a.savedBrain ? btn('Discard saved brain', () => upd('Discard brain', () => { a.savedBrain = null; }), { cls: 'small danger' }) : null,
+      ], { open: false }),
+      section('Failure conditions', [
+        numField('Fall height', a.failure.fallHeight, v => upd('Fall height', () => { a.failure.fallHeight = v; }), { min: 0, step: 0.05, unit: 'm', help: 'The episode fails (“Fell over”) if the root body drops below this height. 0 = off.' }),
+        numField('Max tilt', a.failure.maxTilt, v => upd('Max tilt', () => { a.failure.maxTilt = v; }), { min: 0, max: 180, step: 5, unit: '°', help: 'Fails if the measured body tilts further than this from upright. 0 = off.' }),
+        selectField('Tilt measured on', a.failure.tiltJointId ?? '', [['', 'Root body'], ...a.joints.map(j => [j.id, j.name] as [string, string])], v => upd('Tilt body', () => { a.failure.tiltJointId = v || null; })),
+        checkField('Hazards end episode', a.failure.hazardEnds, v => upd('Hazard ends', () => { a.failure.hazardEnds = v; })),
+        checkField('Boundaries end episode', a.failure.boundaryEnds, v => upd('Boundary ends', () => { a.failure.boundaryEnds = v; })),
+        checkField('Goals end episode', a.failure.goalEnds, v => upd('Goal ends', () => { a.failure.goalEnds = v; })),
+      ], { open: false }),
+    ];
+  }
+
+  private joint(a: AgentDef, j: JointDef): Node[] {
+    return this.jointSections(a, j).filter((x): x is Node => !!x);
+  }
+  private jointSections(a: AgentDef, j: JointDef): (Node | null)[] {
+    const isRoot = !j.parentId;
+    const parts = a.parts.filter(p => p.jointId === j.id);
+    const pose = jointPose(store.project, a, j, store.frame), unit = dofUnit(j), lin = j.kind === 'slider';
+    // selecting the pivot (not the node) puts the move handle on it
+    const editPivot = () => store.select({ kind: 'joint', id: j.id, agentId: a.id, pivot: true });
+    const reset = () => { a.savedBrain = null; };
+    const modeBtn = (m: ControlMode, label: string) => h('button', { class: 'btn small' + (j.controlMode === m ? ' on' : ''), 'aria-pressed': String(j.controlMode === m), onclick: () => upd('Control mode', () => { j.controlMode = m; reset(); }), title: CONTROL_HELP[m] }, h('span', { class: 'ctl-dot', style: `background:#${ctlColor[m].toString(16).padStart(6, '0')}` }), label);
+    const hasAction = !undrivenDofs(a).some(d => d.j.id === j.id);
+    const KIND_HELP: Record<JointDef['kind'], string> = { hinge: 'Rotates about one axis, like a knee or a wheel.', ball: 'Rotates about all three axes (the parent’s X, Y and Z), like a hip or shoulder. The brain gets one action per axis.', slider: 'Moves along one axis without rotating, like a piston. Limits are in metres.' };
+    const setKind = (k: JointDef['kind']) => upd('Joint type', () => {
+      if ((k === 'slider') !== (j.kind === 'slider')) { [j.minAngle, j.maxAngle, j.restAngle] = k === 'slider' ? [-0.1, 0.1, 0] : [-60, 60, 0]; }
+      j.kind = k; reset();
+    });
+    return [h('div', { class: 'panel-head' }, icon('joint', 14), isRoot ? 'Root joint' : 'Joint', h('span', { class: 'spacer' }), h('span', { style: 'text-transform:none;font-weight:400' }, a.name)),
+      section('Identity', [
+        textField('Name', j.name, v => upd('Rename joint', () => { j.name = v; })),
+        isRoot ? h('div', { class: 'sec-help', style: 'padding:0' }, 'The root joint carries the main body. Moving it moves the spawn point.') :
+          selectField('Parent', j.parentId ?? '', a.joints.filter(x => x.id !== j.id).map(x => [x.id, x.name] as [string, string]), v => guard(() => Ops.setParent({ kind: 'joint', id: j.id, agentId: a.id }, { kind: 'joint', id: v, agentId: a.id }))),
+        !isRoot ? vecField('Position', j.position, v => upd('Joint position', () => { j.position = v; }), { help: 'The body’s node (agent space). For a body made from an object this is its centre of mass.' }) : null,
+        !isRoot ? selectField('Joint type', j.kind, [['hinge', 'Hinge (1 axis)'], ['ball', 'Ball (3 axes)'], ['slider', 'Slider (linear)']], v => setKind(v as JointDef['kind']), { help: KIND_HELP[j.kind] }) : null,
+        !isRoot && !lin ? (j.pivot
+          ? h('div', {}, vecField('Pivot', j.pivot, v => upd('Joint pivot', () => { j.pivot = v; }), { help: 'Where the joint rotates (agent space). Click the white dot in the viewport to drag it. Bodies connected from objects start with the pivot where the two objects meet.' }),
+              h('div', { class: 'btn-row' }, btn('Drag in viewport', editPivot, { cls: 'small', title: 'Show a move handle on the pivot.' }), btn('Pivot at node', () => upd('Joint pivot', () => { j.pivot = null; }), { cls: 'small', title: 'Rotate about the body’s own node (its centre), e.g. for wheels.' })))
+          : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Pivot'), h('div', { class: 'btn-row' }, h('span', { style: 'color:var(--text-2)' }, 'At the node'), btn('Move pivot…', () => { upd('Joint pivot', () => { j.pivot = [...j.position]; }); editPivot(); }, { cls: 'small', title: 'Rotate about another point, e.g. an elbow between two parts.' })))) : null,
+      ]),
+      !isRoot ? section('Control', [
+        h('div', { class: 'btn-row' }, modeBtn('ai', 'AI'), modeBtn('timeline', 'Timeline'), modeBtn('hybrid', 'Hybrid'), modeBtn('free', 'Passive'), modeBtn('stiff', 'Stiff')),
+        h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, CONTROL_HELP[j.controlMode]),
+        (j.controlMode === 'ai' || j.controlMode === 'hybrid') && !hasAction ? h('div', {}, note(j.kind === 'ball' ? 'Some axes of this joint have no action, so the brain cannot move them.' : 'No action drives this joint yet, so the brain cannot move it.', 'warn'), btn(j.kind === 'ball' ? 'Create actions' : 'Create action', () => guard(() => Ops.autoActions(j.id)), { cls: 'small', icon: 'plus' })) : null,
+        j.controlMode === 'timeline' || j.controlMode === 'hybrid' ? selectField('Time range', j.rangeId ?? '', rangeOptions(), v => upd('Joint range', () => { j.rangeId = v || null; }), { help: 'Keyframes drive the joint only inside this range.' }) : null,
+      ]) : null,
+      !isRoot && j.controlMode !== 'stiff' ? section('Axis & limits', [
+        j.kind !== 'ball' ? h('div', { class: 'btn-row' }, ([['X', [1, 0, 0]], ['Y', [0, 1, 0]], ['Z', [0, 0, 1]]] as [string, Vec3][]).map(([l, v]) => btn(l, () => upd('Joint axis', () => { j.axis = v; reset(); }), { cls: 'small' + (j.axis.join() === v.join() ? ' on' : ''), title: `${lin ? 'Slide along' : 'Rotate around'} the ${l} axis` }))) : null,
+        j.kind !== 'ball' ? vecField('Axis', j.axis, v => upd('Joint axis', () => { if (v.every(x => x === 0)) throw new Error('The joint axis cannot be zero.'); j.axis = v; }), { help: lin ? 'The body slides along this direction (agent space).' : 'The hinge rotates around this direction (agent space).' })
+          : h('p', { class: 'sec-help', style: 'padding:0' }, 'A ball joint rotates about the parent’s X, Y and Z axes. The limits below apply to each axis.'),
+        numField(lin ? 'Min travel' : 'Min angle', j.minAngle, v => upd('Joint limit', () => { j.minAngle = v; }), { step: lin ? 0.01 : 5, unit }),
+        numField(lin ? 'Max travel' : 'Max angle', j.maxAngle, v => upd('Joint limit', () => { j.maxAngle = v; }), { step: lin ? 0.01 : 5, unit, help: lin ? 'How far the body may slide from its node, in metres.' : j.kind === 'ball' ? 'Ball limits are enforced through the motor targets, so a strong push can briefly exceed them.' : 'Joint limits prevent unrealistic rotation. ±180° or wider spins freely (wheels).' }),
+        j.minAngle > j.maxAngle ? note('The minimum is above the maximum: this joint is invalid.', 'error') : null,
+        j.kind !== 'ball' ? numField(lin ? 'Rest position' : 'Rest angle', j.restAngle, v => upd('Rest angle', () => { j.restAngle = v; }), { step: lin ? 0.01 : 5, unit, help: 'Starting pose, and where stiff / un-driven joints hold.' }) : null,
+      ]) : null,
+      !isRoot && j.controlMode !== 'stiff' && j.controlMode !== 'free' ? section('Motor', [
+        numField('Strength', j.motorStrength, v => upd('Motor strength', () => { j.motorStrength = Math.max(0, v); }), { step: 10, help: 'How hard the motor pulls toward its target (acceleration per radian of error). Weight-bearing joints need more.' }),
+        numField('Damping', j.damping, v => upd('Motor damping', () => { j.damping = Math.max(0, v); }), { step: 1, help: 'Resists fast motion; prevents overshoot and jitter.' }),
+      ], { open: false }) : null,
+      store.mode === 'animate' && !isRoot ? section('Pose', [
+        ...Array.from({ length: dofCount(j) }, (_, d) => rangeField(j.kind === 'ball' ? `Angle ${'XYZ'[d]}` : lin ? 'Position' : 'Angle', lin ? pose[d] : Math.round(pose[d]), lin ? j.minAngle : Math.max(-180, j.minAngle), lin ? j.maxAngle : Math.min(180, j.maxAngle), () => {},
+          v => upd('Key joint pose', () => { const nv = [...pose]; nv[d] = v; setKey(store.project.animation, `joint:${a.id}:${j.id}:angle`, store.frame, nv); }), lin ? { step: 0.005 } : undefined)),
+        h('div', { class: 'btn-row' }, btn('Key current pose', () => upd('Key joint', () => { setKey(store.project.animation, `joint:${a.id}:${j.id}:angle`, store.frame, pose); }), { icon: 'key', cls: 'small', shortcut: 'K' })),
+        h('p', { class: 'sec-help', style: 'padding:0' }, `Dragging the slider inserts a keyframe at frame ${store.frame}. Set the control mode to Timeline or Hybrid for keyframes to drive it in simulation.`),
+      ]) : null,
+      section('Body', [
+        parts.length ? h('div', {}, parts.map(pt => h('div', { class: 'node', onclick: () => store.select({ kind: 'part', id: pt.id, agentId: a.id }) }, icon('cube', 14), h('span', { class: 'node-name' }, `${pt.name} (${pt.shape})`)))) : h('p', { class: 'sec-help', style: 'padding:0' }, 'No geometry attached: an automatic capsule is used.'),
+        !parts.length ? numField('Mass', j.mass, v => upd('Joint mass', () => { j.mass = v; }), { min: 0.01, step: 0.1, unit: 'kg' }) : null,
+        !parts.length ? numField('Friction', j.friction, v => upd('Joint friction', () => { j.friction = v; }), { min: 0, step: 0.05 }) : null,
+        h('div', { class: 'btn-row' }, (['box', 'capsule', 'sphere', 'cylinder'] as BodyPart['shape'][]).map(s => btn('+ ' + s, () => this.addPart(a, j, s), { cls: 'small' }))),
+      ]),
+      section('Skeleton', [h('div', { class: 'btn-row' },
+        btn('Add child joint', () => { const kid = a.joints.find(x => x.parentId === j.id); const f = forwardKinematics(a).get(j.id)!; guard(() => Ops.addJointAt([f.p[0] + (kid ? 0.2 : 0.3), f.p[1] - (kid ? 0 : 0.3), f.p[2]])); }, { icon: 'plus', cls: 'small' }),
+        !isRoot ? btn('Mirror limb', () => guard(Ops.mirrorJointBranch), { cls: 'small', title: 'Copy this joint and its children to the other side (Z → −Z), swapping Left/Right in names.' }) : null,
+        !isRoot ? btn('Duplicate branch', () => guard(Ops.duplicateSelection), { cls: 'small', icon: 'copy' }) : null,
+        btn('Delete', () => guard(Ops.deleteSelection), { cls: 'small danger', icon: 'trash' }),
+      )]),
+    ];
+  }
+
+  private addPart(a: AgentDef, j: JointDef, shape: BodyPart['shape']) {
+    const kid = a.joints.find(x => x.parentId === j.id);
+    const len = kid ? Math.hypot(...(kid.position.map((v, i) => v - j.position[i]) as Vec3)) : 0.3;
+    const dir = kid ? kid.position.map((v, i) => (v - j.position[i]) / (len || 1)) as Vec3 : [0, -1, 0] as Vec3;
+    const size: Vec3 = shape === 'box' ? [0.12, Math.max(0.1, len), 0.12] : shape === 'sphere' ? [0.15, 0.15, 0.15] : [0.09, Math.max(0.12, len), 0.09];
+    const pt = newPart(j.id, shape, size, shape === 'sphere' ? [0, 0, 0] : dir.map(d => d * len / 2) as Vec3, '#c9d1dc');
+    // orient along the bone
+    const ax: Vec3 = [dir[2], 0, -dir[0]], s = Math.hypot(...ax);
+    if (s > 1e-4 && shape !== 'sphere') { const ang = Math.acos(Math.max(-1, Math.min(1, dir[1]))) * 180 / Math.PI; pt.rotation = ax[0] && !ax[2] ? [ang * Math.sign(ax[0]), 0, 0] : !ax[0] ? [0, 0, -ang * Math.sign(ax[2] || 1) * -1] : [0, 0, 0]; }
+    pt.name = `${j.name} ${shape}`;
+    upd('Add body part', () => { a.parts.push(pt); });
+    store.select({ kind: 'part', id: pt.id, agentId: a.id });
+  }
+
+  private part(a: AgentDef, pt: BodyPart): Node[] {
+    return [h('div', { class: 'panel-head' }, icon('cube', 14), 'Body part'),
+      section('Body part', [
+        textField('Name', pt.name, v => upd('Rename part', () => { pt.name = v; })),
+        selectField('Joint', pt.jointId, a.joints.map(j => [j.id, j.name] as [string, string]), v => upd('Part joint', () => { pt.jointId = v; })),
+        selectField('Shape', pt.shape, pt.mesh ? ['box', 'sphere', 'capsule', 'cylinder', 'mesh'] : ['box', 'sphere', 'capsule', 'cylinder'], v => upd('Part shape', () => { pt.shape = v; })),
+        pt.shape !== 'mesh' ? vecField('Size', pt.size, v => upd('Part size', () => { pt.size = v.map(x => Math.max(0.005, x)) as Vec3; }), { help: 'Box: full width/height/depth. Sphere: X = diameter. Capsule/cylinder: X = diameter, Y = length.' }) : null,
+        vecField('Offset', pt.offset, v => upd('Part offset', () => { pt.offset = v; }), { help: 'Position relative to the joint.' }),
+        vecField('Rotation', pt.rotation, v => upd('Part rotation', () => { pt.rotation = v; }), { step: 5 }),
+        colorField('Color', pt.color, v => upd('Part color', () => { pt.color = v; })),
+        numField('Density', pt.density, v => upd('Part density', () => { pt.density = v; }), { min: 0.01, step: 0.05, help: 'Relative to water (1 = 1000 kg/m³). Lighter limbs are easier to move.' }),
+        numField('Friction', pt.friction, v => upd('Part friction', () => { pt.friction = v; }), { min: 0, step: 0.05 }),
+        numField('Aerodynamics', pt.aero, v => upd('Part aero', () => { pt.aero = v; }), { min: 0, step: 0.5, help: 'Flat-plate air resistance along the part’s local Y axis. Wings need this to generate lift.' }),
+        h('div', { class: 'btn-row' }, btn('Detach to scene', () => this.detach(a, pt), { cls: 'small', title: 'Turn this part back into a scene object.' }), btn('Delete', () => guard(Ops.deleteSelection), { cls: 'small danger', icon: 'trash' })),
+      ])];
+  }
+
+  private detach(a: AgentDef, pt: BodyPart) {
+    const f = forwardKinematics(a).get(pt.jointId)!;
+    const kind: Record<string, PrimitiveKind> = { box: 'cube', sphere: 'sphere', capsule: 'capsule', cylinder: 'cylinder' };
+    const mesh = pt.mesh ? structuredClone(pt.mesh) : primitiveMesh({ kind: kind[pt.shape], size: pt.shape === 'sphere' ? [pt.size[0], pt.size[0], pt.size[0]] : pt.size, segments: 16 });
+    const pq = quat.mul(f.q, quat.fromEulerDeg(pt.rotation));
+    const V = mesh.V.map(v => quat.rotate(pq, v)); mesh.V = V;
+    const w = quat.rotate(f.q, pt.offset);
+    upd('Detach body part', () => {
+      a.parts = a.parts.filter(x => x !== pt);
+      store.project.objects.push({ ...structuredClone(Ops.objectOf('') ?? {}), id: uid(), name: pt.name, type: 'mesh', parentId: null, collection: 'Scene', visible: true, locked: false, transform: { p: [f.p[0] + w[0], f.p[1] + w[1], f.p[2] + w[2]], r: [0, 0, 0], s: [1, 1, 1] }, mesh, material: { color: pt.color, opacity: 1, emissive: 0, wireframe: false }, physics: { body: 'static', collider: 'auto', mass: 1, friction: pt.friction, restitution: 0.1, damping: 0.05, layer: 0, mask: 0xffff }, rangeId: null, meta: {} } as SceneObject);
+    });
+  }
+
+  private range(r: TimeRange): Node[] {
+    const members = rangeMembers(store.project, r.id);
+    return [h('div', { class: 'panel-head' }, 'Time range'),
+      section('Time range', [
+        textField('Name', r.name, v => upd('Rename range', () => { r.name = v; })),
+        numField('Start frame', r.start, v => upd('Range start', () => { r.start = Math.round(Math.min(v, r.end)); }), { step: 1 }),
+        numField('End frame', r.end, v => upd('Range end', () => { r.end = Math.round(Math.max(v, r.start)); }), { step: 1 }),
+        colorField('Color', r.color, v => upd('Range color', () => { r.color = v; })),
+        checkField('Active', r.active, v => upd('Range active', () => { r.active = v; }), { help: 'Inactive ranges never activate their items.' }),
+        h('div', { class: 'field col' }, h('span', { class: 'field-label' }, `Associated items (${members.length})`), members.length ? h('ul', { style: 'margin:0;padding-left:16px;color:var(--text-1)' }, members.map(m => h('li', {}, m))) : h('span', { style: 'color:var(--text-2)' }, 'Nothing uses this range yet. Choose it under “Active during” on an object, joint, emitter or reward rule.')),
+      ])];
+  }
+
+  // ---------------- mesh edit ----------------
+
+  private meshEdit() {
+    const ms = store.meshSel!, o = Ops.objectOf(ms.objectId);
+    const opBtn = (k: keyof typeof meshOps) => btn(meshOps[k].label, () => guard(meshOps[k].run), { cls: 'small', title: meshOps[k].help, shortcut: meshOps[k].keys });
+    return h('div', {}, h('div', { class: 'panel-head', style: 'color:var(--select)' }, icon('edit', 14), 'Edit mode', h('span', { class: 'spacer' }), btn('Done', () => guard(toggleEditMode), { cls: 'small', shortcut: 'Tab' })),
+      section('Mesh editing', [
+        h('p', { class: 'sec-help', style: 'padding:0' }, `${o?.name ?? ''}: ${ms.verts.size} point(s) selected. Click to select, Shift+click to add, drag for box select. Use the Move/Rotate/Scale tools to transform the selection.`),
+        h('div', { class: 'btn-row' }, (['vertex', 'edge', 'face'] as const).map((m, i) => btn(m[0].toUpperCase() + m.slice(1), () => setSelectMode(m), { cls: 'small' + (ms.mode === m ? ' on' : ''), shortcut: String(i + 1) }))),
+        h('div', { class: 'btn-row' }, opBtn('selectAll'), opBtn('selectLinked'), opBtn('invert')),
+        h('div', { class: 'btn-row' }, opBtn('extrude'), opBtn('inset'), opBtn('fill'), opBtn('connect')),
+        numField('Extrude distance', meshParams.extrude, v => { meshParams.extrude = v; }, { step: 0.1, unit: 'm' }),
+        numField('Inset amount', meshParams.inset, v => { meshParams.inset = v; }, { min: 0.01, max: 0.99, step: 0.05 }),
+        h('div', { class: 'btn-row' }, opBtn('subdivide'), opBtn('merge'), opBtn('mergeDist'), opBtn('dissolve')),
+        h('div', { class: 'btn-row' }, opBtn('delete'), opBtn('deleteFaces')),
+        h('div', { class: 'btn-row' }, opBtn('mirrorX'), opBtn('mirrorY'), opBtn('mirrorZ')),
+        h('div', { class: 'btn-row' }, opBtn('spin'), opBtn('flip'), opBtn('recalc')),
+        selectField('Spin axis', String(meshParams.spinAxis) as '0' | '1' | '2', [['0', 'X'], ['1', 'Y'], ['2', 'Z']], v => { meshParams.spinAxis = +v as 0 | 1 | 2; }),
+        numField('Spin steps', meshParams.spinSteps, v => { meshParams.spinSteps = Math.round(v); }, { min: 3, step: 1 }),
+        numField('Spin angle', meshParams.spinAngle, v => { meshParams.spinAngle = v; }, { step: 15, unit: '°' }),
+        h('p', { class: 'sec-help', style: 'padding:0' }, 'Add points with the Draw tools while in edit mode to extend this mesh.'),
+      ]));
+  }
+}
+
+function maskToText(m: number) { if ((m & 0xffff) === 0xffff) return 'all'; const out: number[] = []; for (let i = 0; i < 16; i++) if (m & (1 << i)) out.push(i); return out.join(','); }
+function textToMask(t: string) { if (t.trim().toLowerCase() === 'all') return 0xffff; let m = 0; for (const x of t.split(/[,\s]+/)) { const n = parseInt(x, 10); if (n >= 0 && n < 16) m |= 1 << n; } return m; }
+
+function outsidePlayable(o: SceneObject) {
+  const p = store.project;
+  const b = p.objects.filter(x => x.zone?.role === 'boundary' && x.zone.shape === 'polygon' && x.zone.points.length >= 3);
+  if (!b.length || o.zone?.role === 'boundary') return false;
+  return !b.some(z => { const l = [o.transform.p[0] - z.transform.p[0], o.transform.p[2] - z.transform.p[2]]; let inside = false; const pts = z.zone!.points; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { if ((pts[i][2] > l[1]) !== (pts[j][2] > l[1]) && l[0] < ((pts[j][0] - pts[i][0]) * (l[1] - pts[i][2])) / (pts[j][2] - pts[i][2]) + pts[i][0]) inside = !inside; } return inside; });
+}

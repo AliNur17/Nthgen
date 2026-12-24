@@ -1,0 +1,140 @@
+// Scene hierarchy: collections, parenting by drag-and-drop, search, rename, visibility, lock.
+import { h, icon, clear, guard } from './dom';
+import { store, type Sel } from '../app/Store';
+import * as Ops from '../app/Ops';
+import type { AgentDef, SceneObject } from '../model/types';
+import { ctlColor } from '../editor/threeUtil';
+
+const typeIcon: Record<string, string> = { mesh: 'cube', zone: 'flag', emitter: 'particles', light: 'light', camera: 'camera', group: 'folder' };
+
+export class Hierarchy {
+  readonly el = h('div', { id: 'tree', role: 'tree', 'aria-label': 'Scene hierarchy' });
+  private body = h('div', { class: 'tree-body' });
+  private search = h('input', { type: 'text', class: 'tree-search', placeholder: 'Search…', 'aria-label': 'Search hierarchy' });
+  private collapsed = new Set<string>();
+  private renaming: string | null = null;
+  private drag: Sel | null = null;
+  private pending = false;
+
+  constructor() {
+    this.el.append(h('div', { class: 'panel-head' }, 'Hierarchy', h('span', { class: 'spacer' }),
+      h('button', { class: 'node-btn on', title: 'Group selected objects (Ctrl+G)', 'aria-label': 'Group selected objects', onclick: () => guard(groupSelection) }, icon('folder', 14))), this.search, this.body);
+    this.search.addEventListener('input', () => this.render());
+    store.on('project', () => this.queue()); store.on('selection', () => this.queue());
+    this.body.addEventListener('dragover', e => e.preventDefault());
+    this.body.addEventListener('drop', e => { e.preventDefault(); if (this.drag && (e.target as HTMLElement) === this.body) guard(() => Ops.setParent(this.drag!, null)); this.drag = null; });
+    this.render();
+  }
+  private queue() { if (this.pending) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; this.render(); }); }
+
+  render() {
+    const p = store.project, q = this.search.value.toLowerCase().trim();
+    clear(this.body);
+    const match = (n: string) => !q || n.toLowerCase().includes(q);
+    // agents
+    if (p.agents.length) this.body.append(h('div', { class: 'tree-group' }, 'Agents'));
+    for (const a of p.agents) this.agentRows(a, match, !!q);
+    // objects grouped by collection
+    const cols = [...new Set(p.objects.map(o => o.collection || 'Scene'))];
+    for (const c of cols) {
+      const objs = p.objects.filter(o => (o.collection || 'Scene') === c);
+      const roots = objs.filter(o => !o.parentId || !p.objects.some(x => x.id === o.parentId));
+      const rows: HTMLElement[] = [];
+      const walk = (o: SceneObject, depth: number) => {
+        const kids = p.objects.filter(x => x.parentId === o.id);
+        const any = (x: SceneObject): boolean => match(x.name) || p.objects.filter(k => k.parentId === x.id).some(any);
+        if (!any(o)) return;
+        rows.push(this.objRow(o, depth, kids.length > 0));
+        if (!this.collapsed.has(o.id) || q) for (const k of kids) walk(k, depth + 1);
+      };
+      roots.forEach(o => walk(o, 0));
+      if (rows.length) this.body.append(h('div', { class: 'tree-group' }, c), ...rows);
+    }
+    if (!p.objects.length && !p.agents.length) this.body.append(h('div', { class: 'empty' }, 'The scene is empty.', h('br'), 'Add shapes from the toolbar on the left, or start from a template.'));
+  }
+
+  private row(sel: Sel, name: string, depth: number, opts: { icon?: string; color?: number; hasKids?: boolean; key?: string; visible?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string }) {
+    const key = opts.key ?? sel.id;
+    const isSel = store.isSelected(sel.kind, sel.id), isAct = store.active?.id === sel.id;
+    const nameEl = this.renaming === sel.id ? this.renameInput(sel, name) : h('span', { class: 'node-name' }, name, opts.meta ? h('span', { style: 'color:var(--text-2);margin-left:6px;font-size:10.5px' }, opts.meta) : null);
+    const r = h('div', {
+      class: 'node' + (isSel ? ' sel' : '') + (isAct ? ' active' : '') + (opts.visible === false ? ' hidden-obj' : ''), role: 'treeitem', 'aria-selected': String(isSel), tabIndex: 0,
+      style: `padding-left:${6 + depth * 14}px`, draggable: opts.drag ? 'true' : undefined,
+      onclick: (e: MouseEvent) => { store.select(sel, e.shiftKey || e.ctrlKey || e.metaKey); if (sel.kind === 'joint' || sel.kind === 'agent') store.check('agent'); if (sel.kind === 'object' && Ops.objectOf(sel.id)?.type === 'zone') store.check('objective'); },
+      ondblclick: () => { this.renaming = sel.id; this.render(); },
+      onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') store.select(sel); if (e.key === 'F2') { this.renaming = sel.id; this.render(); } },
+      ondragstart: () => { this.drag = sel; },
+      ondragover: (e: DragEvent) => { if (this.drag && this.drag.id !== sel.id) { e.preventDefault(); r.classList.add('drop-target'); } },
+      ondragleave: () => r.classList.remove('drop-target'),
+      ondrop: (e: DragEvent) => { e.preventDefault(); e.stopPropagation(); r.classList.remove('drop-target'); if (this.drag) guard(() => Ops.setParent(this.drag!, sel)); this.drag = null; },
+    },
+      opts.hasKids ? h('button', { class: 'node-twist', 'aria-label': this.collapsed.has(key) ? 'Expand' : 'Collapse', onclick: (e: Event) => { e.stopPropagation(); this.collapsed.has(key) ? this.collapsed.delete(key) : this.collapsed.add(key); this.render(); } }, icon(this.collapsed.has(key) ? 'chevron' : 'down', 12)) : h('span', { class: 'node-twist' }),
+      opts.color !== undefined ? h('span', { class: 'ctl-dot', style: `background:#${opts.color.toString(16).padStart(6, '0')}` }) : opts.icon ? icon(opts.icon, 14) : null,
+      nameEl,
+      opts.onVis ? h('button', { class: 'node-btn' + (opts.visible === false ? ' on' : ''), title: opts.visible === false ? 'Show' : 'Hide', 'aria-label': opts.visible === false ? 'Show' : 'Hide', onclick: (e: Event) => { e.stopPropagation(); opts.onVis!(); } }, icon(opts.visible === false ? 'eyeoff' : 'eye', 13)) : null,
+      opts.onLock ? h('button', { class: 'node-btn' + (opts.locked ? ' on' : ''), title: opts.locked ? 'Unlock' : 'Lock (prevents selection in the viewport and editing)', 'aria-label': opts.locked ? 'Unlock' : 'Lock', onclick: (e: Event) => { e.stopPropagation(); opts.onLock!(); } }, icon(opts.locked ? 'lock' : 'unlock', 13)) : null,
+    );
+    return r;
+  }
+
+  private renameInput(sel: Sel, name: string) {
+    const inp = h('input', { type: 'text', value: name, 'aria-label': 'Rename' });
+    const done = (save: boolean) => {
+      if (this.renaming !== sel.id) return;
+      this.renaming = null;
+      const v = inp.value.trim();
+      if (save && v && v !== name) guard(() => store.commit('Rename', () => rename(sel, v))); else this.render();
+    };
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); });
+    inp.addEventListener('blur', () => done(true));
+    setTimeout(() => { inp.focus(); inp.select(); }, 0);
+    return h('span', { class: 'node-name' }, inp);
+  }
+
+  private objRow(o: SceneObject, depth: number, hasKids: boolean) {
+    const role = o.zone ? o.zone.role : undefined;
+    return this.row({ kind: 'object', id: o.id }, o.name, depth, {
+      icon: typeIcon[o.type], hasKids, visible: o.visible, locked: o.locked, drag: true, meta: role,
+      onVis: () => store.commit(o.visible ? 'Hide' : 'Show', () => { o.visible = !o.visible; }),
+      onLock: () => store.commit(o.locked ? 'Unlock' : 'Lock', () => { o.locked = !o.locked; }),
+    });
+  }
+
+  private agentRows(a: AgentDef, match: (n: string) => boolean, searching: boolean) {
+    const key = 'agent:' + a.id;
+    this.body.append(this.row({ kind: 'agent', id: a.id }, a.name, 0, {
+      icon: 'skeleton', hasKids: true, key, visible: a.visible, locked: a.locked, meta: store.project.training.agentId === a.id ? 'training target' : undefined,
+      onVis: () => store.commit(a.visible ? 'Hide agent' : 'Show agent', () => { a.visible = !a.visible; }),
+      onLock: () => store.commit(a.locked ? 'Unlock agent' : 'Lock agent', () => { a.locked = !a.locked; }),
+    }));
+    if (this.collapsed.has(key) && !searching) return;
+    const walk = (pid: string | null, depth: number) => {
+      for (const j of a.joints.filter(x => x.parentId === pid)) {
+        const kids = a.joints.some(x => x.parentId === j.id) || a.parts.some(x => x.jointId === j.id);
+        if (match(j.name) || !searching) this.body.append(this.row({ kind: 'joint', id: j.id, agentId: a.id }, j.name, depth, { color: ctlColor[j.controlMode], hasKids: kids, drag: true, meta: j.parentId ? (j.kind === 'hinge' ? j.controlMode : `${j.kind} · ${j.controlMode}`) : 'root' }));
+        if (!this.collapsed.has(j.id) || searching) {
+          for (const pt of a.parts.filter(x => x.jointId === j.id)) if (match(pt.name) || !searching) this.body.append(this.row({ kind: 'part', id: pt.id, agentId: a.id }, pt.name, depth + 1, { icon: 'cube' }));
+          walk(j.id, depth + 1);
+        }
+      }
+    };
+    walk(null, 1);
+    const ns = a.sensors.length, na = a.actions.length;
+    this.body.append(h('div', { class: 'node', style: 'padding-left:20px;color:var(--text-2)', onclick: () => store.setMode('experiment') }, h('span', { class: 'node-twist' }), icon('sensor', 14), h('span', { class: 'node-name' }, `${ns} sensor${ns === 1 ? '' : 's'}, ${na} action${na === 1 ? '' : 's'}`)));
+  }
+}
+
+function rename(sel: Sel, v: string) {
+  if (sel.kind === 'object') Ops.objectOf(sel.id)!.name = v;
+  else if (sel.kind === 'agent') Ops.agentOf(sel.id)!.name = v;
+  else { const a = Ops.agentOf(sel.agentId)!; const x = [...a.joints, ...a.parts, ...a.sensors, ...a.actions].find(e => e.id === sel.id); if (x) x.name = v; if (sel.kind === 'sensor' || sel.kind === 'joint') a.savedBrain = a.savedBrain; }
+}
+
+export function groupSelection() {
+  const objs = store.selection.filter(s => s.kind === 'object').map(s => Ops.objectOf(s.id)!).filter(Boolean);
+  if (!objs.length) throw new Error('Select one or more scene objects to group.');
+  const g: SceneObject = { ...structuredClone(objs[0]), id: Math.random().toString(36).slice(2, 10), name: 'Group', type: 'group', mesh: undefined, primitive: undefined, zone: undefined, emitter: undefined, light: undefined, parentId: objs[0].parentId, transform: { p: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1] } };
+  g.physics.body = 'none';
+  store.commit('Group objects', p => { p.objects.push(g); for (const o of objs) o.parentId = g.id; });
+  store.select({ kind: 'object', id: g.id });
+}

@@ -1,0 +1,61 @@
+import type { Project, SceneObject, Vec3, ZoneProps } from '../model/types';
+import { quat, v3, type Quat } from '../util/math';
+
+export interface WorldTf { p: Vec3; q: Quat; s: Vec3 }
+
+/** Compose an object's transform with its parents (non-uniform parent scale under rotation is approximated). */
+export function worldTransform(p: Project, o: SceneObject, override?: Partial<{ p: Vec3; r: Vec3; s: Vec3 }>): WorldTf {
+  const t = { p: override?.p ?? o.transform.p, r: override?.r ?? o.transform.r, s: override?.s ?? o.transform.s };
+  const local: WorldTf = { p: t.p, q: quat.fromEulerDeg(t.r), s: t.s };
+  const parent = o.parentId ? p.objects.find(x => x.id === o.parentId) : null;
+  if (!parent) return local;
+  const pw = worldTransform(p, parent);
+  return { p: v3.add(pw.p, quat.rotate(pw.q, [local.p[0] * pw.s[0], local.p[1] * pw.s[1], local.p[2] * pw.s[2]])), q: quat.mul(pw.q, local.q), s: [local.s[0] * pw.s[0], local.s[1] * pw.s[1], local.s[2] * pw.s[2]] };
+}
+
+export const toLocal = (tf: WorldTf, p: Vec3): Vec3 => { const l = quat.rotate(quat.inv(tf.q), v3.sub(p, tf.p)); return [l[0] / (tf.s[0] || 1), l[1] / (tf.s[1] || 1), l[2] / (tf.s[2] || 1)]; };
+
+export function pointInPolygonXZ(pts: Vec3[], x: number, z: number): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, , zi] = pts[i], [xj, , zj] = pts[j];
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Distance from (x,z) to a polyline and the arc length of the closest point. */
+export function polylineInfo(pts: Vec3[], x: number, z: number, closed = false) {
+  let best = Infinity, arc = 0, acc = 0, total = 0;
+  const n = closed ? pts.length : pts.length - 1;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], dx = b[0] - a[0], dz = b[2] - a[2], L2 = dx * dx + dz * dz, L = Math.sqrt(L2);
+    const u = L2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[2]) * dz) / L2)) : 0;
+    const d = Math.hypot(a[0] + dx * u - x, a[2] + dz * u - z);
+    if (d < best) { best = d; arc = acc + u * L; }
+    acc += L;
+  }
+  total = acc;
+  return { dist: best, arc, total };
+}
+
+/** Is world point p inside a zone? Zones are unit-sized in local space and scaled by the transform. */
+export function zoneContains(z: ZoneProps, tf: WorldTf, p: Vec3): boolean {
+  const l = toLocal(tf, p);
+  if (z.shape === 'box') return Math.abs(l[0]) <= 0.5 && Math.abs(l[1]) <= 0.5 && Math.abs(l[2]) <= 0.5;
+  if (z.shape === 'sphere') return v3.len(l) <= 0.5;
+  if (z.shape === 'polygon') return l[1] >= -0.05 && l[1] <= z.height && z.points.length >= 3 && pointInPolygonXZ(z.points, l[0], l[2]);
+  if (z.shape === 'polyline') return z.points.length >= 2 && polylineInfo(z.points, l[0], l[2]).dist <= z.pathWidth / 2;
+  return false;
+}
+
+export function zoneCenter(z: ZoneProps, tf: WorldTf): Vec3 {
+  if ((z.shape === 'polygon' || z.shape === 'polyline') && z.points.length) {
+    const c = v3.mul(z.points.reduce<Vec3>((s, q) => v3.add(s, q), [0, 0, 0]), 1 / z.points.length);
+    return v3.add(tf.p, quat.rotate(tf.q, [c[0] * tf.s[0], 0, c[2] * tf.s[2]]));
+  }
+  return tf.p;
+}
+
+export const findObject = (p: Project, id: string | null) => (id ? p.objects.find(o => o.id === id) ?? null : null);
+export const findAgent = (p: Project, id: string | null) => (id ? p.agents.find(a => a.id === id) ?? null : p.agents[0] ?? null);
