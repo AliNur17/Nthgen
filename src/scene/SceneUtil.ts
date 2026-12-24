@@ -1,5 +1,6 @@
 import type { Project, SceneObject, Vec3, ZoneProps } from '../model/types';
 import { quat, v3, type Quat } from '../util/math';
+import { bounds } from '../geometry/MeshData';
 
 export interface WorldTf { p: Vec3; q: Quat; s: Vec3 }
 
@@ -13,6 +14,14 @@ export function worldTransform(p: Project, o: SceneObject, override?: Partial<{ 
   return { p: v3.add(pw.p, quat.rotate(pw.q, [local.p[0] * pw.s[0], local.p[1] * pw.s[1], local.p[2] * pw.s[2]])), q: quat.mul(pw.q, local.q), s: [local.s[0] * pw.s[0], local.s[1] * pw.s[1], local.s[2] * pw.s[2]] };
 }
 
+export const toWorld = (tf: WorldTf, v: Vec3): Vec3 => v3.add(tf.p, quat.rotate(tf.q, [v[0] * tf.s[0], v[1] * tf.s[1], v[2] * tf.s[2]]));
+
+/** World-aligned box around a mesh object, grown by margin on every side: a hazard zone for it. Zones test each body's
+ *  centre, and a body pressed against a solid object keeps its centre outside it, so the zone must stick out. */
+export function hazardBox(p: Project, o: SceneObject, margin: number): { center: Vec3; size: Vec3 } {
+  const tf = worldTransform(p, o), b = bounds(o.mesh!.V.map(v => toWorld(tf, v)));
+  return { center: v3.mul(v3.add(b.min, b.max), 0.5), size: [0, 1, 2].map(i => b.max[i] - b.min[i] + 2 * margin) as Vec3 };
+}
 export const toLocal = (tf: WorldTf, p: Vec3): Vec3 => { const l = quat.rotate(quat.inv(tf.q), v3.sub(p, tf.p)); return [l[0] / (tf.s[0] || 1), l[1] / (tf.s[1] || 1), l[2] / (tf.s[2] || 1)]; };
 
 export function pointInPolygonXZ(pts: Vec3[], x: number, z: number): boolean {

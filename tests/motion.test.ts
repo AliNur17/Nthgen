@@ -202,3 +202,19 @@ describe('objects connected into an arm hold a pose under gravity', () => {
     sim.dispose();
   });
 });
+
+describe('make hazard from an object', () => {
+  it('covers the object (rotated too) plus the margin, so a body resting against it is inside', async () => {
+    const { hazardBox, worldTransform: wt, zoneContains } = await import('../src/scene/SceneUtil');
+    const { newZone } = await import('../src/model/defaults');
+    const p = newProject(), cube = newPrimitive('cube', [2, 0.5, 0]);
+    cube.transform.r = [0, 45, 0]; p.objects.push(cube);
+    const { center, size } = hazardBox(p, cube, 0.2), d = Math.SQRT2; // a unit cube turned 45° spans √2 across
+    near(center, [2, 0.5, 0], 1e-9);
+    near(size, [d + 0.4, 1.4, d + 0.4], 1e-9);
+    const z = newZone('hazard', center); z.transform.s = size; p.objects.push(z);
+    // a body centre 0.1 m out from the cube's corner, as when resting against it
+    expect(zoneContains(z.zone!, wt(p, z), [2 + d / 2 + 0.1, 0.5, 0])).toBe(true);
+    expect(zoneContains(z.zone!, wt(p, z), [2 + d / 2 + 0.3, 0.5, 0])).toBe(false);
+  });
+});

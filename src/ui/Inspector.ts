@@ -162,6 +162,7 @@ export class Inspector {
       h('div', { class: 'btn-row' },
         btn(store.meshSel ? 'Exit edit mode' : 'Edit mesh', () => guard(toggleEditMode), { icon: 'edit', shortcut: 'Tab', cls: store.meshSel ? 'on' : '' }),
         !m.F.length && m.E.length ? btn('Convert to skeleton', () => guard(() => this.convertToSkeleton(o)), { icon: 'skeleton', title: 'Turn this line structure into an agent skeleton (each point becomes a joint).' }) : null,
+        btn('Make hazard', () => guard(() => { const z = Ops.hazardFromObject(o.id); toast(`Added “${z.name}”: touching it costs ${z.zone!.value} and ends the episode. It sticks out 0.2 m because zones check each body’s centre.`, 'success'); }), { icon: 'flag', title: 'Add a hazard zone over this object, slightly larger so bodies touching it trigger it.' }),
         m.F.length ? btn('Make body', () => guard(() => { Ops.bodyFromObject(o.id); store.check('agent'); }), { icon: 'joint', title: 'Start a new agent with this object as its first body. Its node sits at the object’s centre of mass.' }) : null,
         m.F.length && store.project.agents.length ? btn('Connect to body…', () => guard(() => this.connectToBody(o)), { icon: 'joint', title: 'Joint this object to an existing body, centre to centre. It becomes a new body you can move with a hinge, ball or slider joint.' }) : null,
         btn('Attach to joint…', () => guard(() => this.attachToJoint(o)), { icon: 'joint', title: 'Weld this object rigidly onto an existing body (no new joint).' }),

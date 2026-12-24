@@ -3,7 +3,7 @@ import type { AgentDef, BodyPart, JointDef, MeshData, Project, SceneObject, Vec3
 import { newAgent, newJoint, newPart, uid } from '../model/defaults';
 import { DEG, clamp, quat, v3, type Quat } from '../util/math';
 import { bounds, centerOfMass, edges, isConnected } from '../geometry/MeshData';
-import { worldTransform, type WorldTf } from '../scene/SceneUtil';
+import { toWorld, worldTransform } from '../scene/SceneUtil';
 
 export class SkeletonError extends Error {}
 
@@ -123,7 +123,6 @@ export const ballAngles = (q: Quat): number[] => { const sg = q[3] < 0 ? -1 : 1;
 
 // ---------------- building bodies from scene objects ----------------
 
-const toWorld = (tf: WorldTf, v: Vec3): Vec3 => v3.add(tf.p, quat.rotate(tf.q, [v[0] * tf.s[0], v[1] * tf.s[1], v[2] * tf.s[2]]));
 
 /** World centre of mass of a scene mesh (uniform density). */
 export function objectCenter(p: Project, o: SceneObject): Vec3 {

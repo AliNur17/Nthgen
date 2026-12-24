@@ -6,6 +6,7 @@ import { agentFromObject, deleteJoint, duplicateBranch, jointById, linkObject, r
 import { dofLabel, undrivenDofs } from '../agents/AgentIO';
 import { toast } from '../ui/dom';
 import { bounds, wallFromPolyline } from '../geometry/MeshData';
+import { hazardBox } from '../scene/SceneUtil';
 import type { ImportedPart } from '../persistence/ModelImport';
 import { emitterDefaults } from '../model/defaults';
 import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
@@ -25,6 +26,15 @@ function addObj(o: SceneObject, label: string) {
   store.commit(label, pr => { pr.objects.push(o); });
   store.select({ kind: 'object', id: o.id });
   return o;
+}
+
+/** Hazard zone covering a mesh object. shortcut: fixed 0.2 m margin (about half a typical body part), edit the zone's scale for very small or large agents. */
+export function hazardFromObject(objId: string, margin = 0.2) {
+  const o = objectOf(objId);
+  if (!o || o.type !== 'mesh' || !o.mesh?.V.length) throw new Error('Only objects with geometry can become a hazard.');
+  const { center, size } = hazardBox(store.project, o, margin), z = newZone('hazard', center);
+  z.name = `${o.name} hazard`; z.transform.s = size;
+  return addObj(z, `Make ${o.name} a hazard`);
 }
 
 export const addPrimitive = (k: PrimitiveKind, at: Vec3 = [0, 0, 0]) => { const o = newPrimitive(k, [at[0], k === 'plane' ? at[1] : at[1] + 0.5, at[2]]); return addObj(o, `Add ${o.name}`); };
