@@ -4,7 +4,7 @@ import { initPhysics, Sim } from '../src/physics/Sim';
 import { TEMPLATES } from '../src/templates/templates';
 import { agentFromObject, ballQuat, childTransform, forwardKinematics, jointById, linkObject, toBodySpace } from '../src/skeleton/Skeleton';
 import { box, centerOfMass } from '../src/geometry/MeshData';
-import { newAgent, newJoint, newPart, newPrimitive, newProject, newSensor } from '../src/model/defaults';
+import { newAction, newAgent, newJoint, newPart, newPrimitive, newProject, newSensor } from '../src/model/defaults';
 import { sensorLabels, undrivenDofs } from '../src/agents/AgentIO';
 import { quat, v3 } from '../src/util/math';
 import type { AgentDef, Project, Vec3 } from '../src/model/types';
@@ -216,5 +216,38 @@ describe('make hazard from an object', () => {
     // a body centre 0.1 m out from the cube's corner, as when resting against it
     expect(zoneContains(z.zone!, wt(p, z), [2 + d / 2 + 0.1, 0.5, 0])).toBe(true);
     expect(zoneContains(z.zone!, wt(p, z), [2 + d / 2 + 0.3, 0.5, 0])).toBe(false);
+  });
+});
+
+describe('thrust action', () => {
+  const rig = (gravity: number, stiffChild: boolean) => {
+    const p = newProject(); p.settings.gravity = gravity; p.settings.ground = false;
+    const a = newAgent('Jet', [0, 3, 0]), r = newJoint('Core', null, [0, 0, 0]);
+    a.joints.push(r); a.parts.push(newPart(r.id, 'box', [0.4, 0.4, 0.4]));
+    let c: ReturnType<typeof newJoint> | null = null;
+    if (stiffChild) { c = Object.assign(newJoint('Pod', r.id, [0.6, 0, 0]), { controlMode: 'stiff' } as const); a.joints.push(c); a.parts.push(newPart(c.id, 'box', [0.2, 0.2, 0.2])); }
+    p.agents.push(a);
+    return { p, a, r, c };
+  };
+  it('1 = the whole agent’s weight: a full upward thrust holds it still against gravity', () => {
+    const { p, a, r } = rig(9.81, false);
+    a.actions = [Object.assign(newAction('thrust', [r.id]), { dof: 1 })];
+    const sim = new Sim(p, a.id, null, { jitter: 0 }); sim.manualActions = [1];
+    const y0 = sim.bodyPos(r.id)[1]; for (let i = 0; i < 120; i++) sim.step();
+    expect(Math.abs(sim.bodyPos(r.id)[1] - y0)).toBeLessThan(0.01);
+    sim.manualActions = [0]; for (let i = 0; i < 60; i++) sim.step(); // no thrust: it falls
+    expect(sim.bodyPos(r.id)[1]).toBeLessThan(y0 - 1);
+    sim.dispose();
+  });
+  it('pushing a stiff (welded) limb moves the whole model rigidly, along the limb’s own axis', () => {
+    const { p, a, r, c } = rig(0, true);
+    a.actions = [Object.assign(newAction('thrust', [c!.id]), { dof: 2 })]; // the pod's Z axis
+    const sim = new Sim(p, a.id, null, { jitter: 0 }); sim.manualActions = [0.5];
+    const r0 = sim.bodyPos(r.id), gap0 = v3.dist(r0, sim.bodyPos(c!.id));
+    for (let i = 0; i < 60; i++) sim.step();
+    const r1 = sim.bodyPos(r.id);
+    expect(r1[2] - r0[2]).toBeGreaterThan(0.5); // the root moved though only the pod was pushed
+    expect(Math.abs(v3.dist(r1, sim.bodyPos(c!.id)) - gap0)).toBeLessThan(0.01); // still welded
+    sim.dispose();
   });
 });

@@ -151,12 +151,12 @@ export interface SensorDef {
 }
 
 export type ActionType = 'jointTarget' | 'jointTorque' | 'jointSpeed' | 'moveForward' | 'turn' | 'jump' |
-  'flap' | 'extend' | 'retract' | 'particleEvent' | 'custom';
+  'flap' | 'extend' | 'retract' | 'particleEvent' | 'thrust' | 'custom';
 
 export interface ActionDef {
   id: ID; name: string; type: ActionType;
   jointIds: ID[];           // target joints (flap uses several)
-  dof: number;              // which axis of a ball joint (0 x, 1 y, 2 z); 0 for hinges and sliders
+  dof: number;              // which axis of a ball joint (0 x, 1 y, 2 z); 0 for hinges and sliders; for thrust, the body's push axis
   targetId: ID | null;      // emitter for particleEvent
   min: number; max: number; defaultValue: number;
   scale: number;

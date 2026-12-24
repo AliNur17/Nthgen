@@ -33,6 +33,7 @@ export const ACTION_HELP: Record<ActionDef['type'], string> = {
   flap: 'One output drives several joints to the same target angle (wings).',
   extend: 'Positive output moves the joint(s) toward their maximum angle.',
   retract: 'Positive output moves the joint(s) toward their minimum angle.',
+  thrust: 'Pushes one body along one of its own axes, like a thruster; the brain sets how hard (1 = the whole agent’s weight). Works on any body, even with stiff joints: the push moves the rest of the model through its joints. Output below zero pushes the other way (set Min to 0 for one-way).',
   particleEvent: 'Fires a particle burst on the chosen emitter when the output rises above 0.5.',
   custom: 'A spare brain output that is recorded but does not move anything.',
 };
@@ -90,7 +91,7 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
   const jointNames = x.jointIds.map(id => a.joints.find(j => j.id === id)?.name).filter(Boolean).join(', ');
   const needsJoints = ['jointTarget', 'jointTorque', 'jointSpeed', 'flap', 'extend', 'retract'].includes(x.type);
   const card = h('div', { class: 'card' + (store.isSelected('action', x.id) ? ' sel' : '') + (x.enabled ? '' : ' disabled-card') },
-    head(x.name, needsJoints ? jointNames || 'no joint!' : prettyType(x.type), x.enabled, v => upd('Toggle action', () => { x.enabled = v; }, a), () => upd('Delete action', () => { a.actions = a.actions.filter(y => y !== x); }, a), open, onOpen));
+    head(x.name, needsJoints ? jointNames || 'no joint!' : x.type === 'thrust' ? `thrust · ${(a.joints.find(j => j.id === x.jointIds[0]) ?? a.joints.find(j => !j.parentId))?.name ?? 'root'}` : prettyType(x.type), x.enabled, v => upd('Toggle action', () => { x.enabled = v; }, a), () => upd('Delete action', () => { a.actions = a.actions.filter(y => y !== x); }, a), open, onOpen));
   if (!open) return card;
   const jointPicker = h('div', { class: 'btn-row', style: 'margin:4px 0' }, a.joints.filter(j => j.parentId && j.controlMode !== 'stiff').map(j => h('button', { class: 'btn small' + (x.jointIds.includes(j.id) ? ' on' : ''), 'aria-pressed': String(x.jointIds.includes(j.id)), onclick: () => upd('Action joints', () => { x.jointIds = x.jointIds.includes(j.id) ? x.jointIds.filter(k => k !== j.id) : [...x.jointIds, j.id]; }) }, j.name)));
   card.append(h('div', { class: 'card-body' }, h('div', { class: 'explain' }, ACTION_HELP[x.type]),
@@ -98,6 +99,8 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
     selectField('Type', x.type, Object.keys(ACTION_HELP).map(k => [k, prettyType(k)] as [ActionDef['type'], string]), v => upd('Change action type', () => { x.type = v; })),
     needsJoints ? h('div', {}, h('span', { class: 'field-label' }, 'Target joints'), jointPicker, !x.jointIds.length ? note('Pick at least one joint for this action to move anything.', 'warn') : null) : null,
     needsJoints && x.jointIds.some(id => a.joints.find(j => j.id === id)?.kind === 'ball') ? selectField('Ball axis', String(x.dof), [['0', 'X'], ['1', 'Y'], ['2', 'Z']], v => upd('Action axis', () => { x.dof = +v; }, a), { help: 'Which of the ball joint’s three axes this action moves. Hinges and sliders ignore it.' }) : null,
+    x.type === 'thrust' ? selectField('Body', x.jointIds[0] ?? a.joints.find(j => !j.parentId)?.id ?? '', a.joints.map(j => [j.id, j.name + (j.parentId ? (j.controlMode === 'stiff' ? ' (stiff)' : '') : ' (root)')] as [string, string]), v => upd('Thrust body', () => { x.jointIds = [v]; }, a), { help: 'The body the push acts on, at its centre of mass.' }) : null,
+    x.type === 'thrust' ? selectField('Direction', String(x.dof), [['0', 'Body’s X (forward)'], ['1', 'Body’s Y (up)'], ['2', 'Body’s Z (side)']], v => upd('Thrust direction', () => { x.dof = +v; }, a), { help: 'Fixed to the body, so the push turns with it.' }) : null,
     x.type === 'particleEvent' ? selectField('Emitter', x.targetId ?? '', [['', '— choose —'], ...store.project.objects.filter(o => o.type === 'emitter').map(o => [o.id, o.name] as [string, string])], v => upd('Action emitter', () => { x.targetId = v || null; })) : null,
     numField('Min', x.min, v => upd('Action range', () => { x.min = v; }), { step: 0.1, help: 'Output −1 maps to this value.' }),
     numField('Max', x.max, v => upd('Action range', () => { x.max = v; }), { step: 0.1, help: 'Output +1 maps to this value.' }),

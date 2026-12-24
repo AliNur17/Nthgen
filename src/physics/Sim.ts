@@ -430,6 +430,7 @@ export class Sim {
     const aiTarget = new Map<string, number>(), aiOffset = new Map<string, number>();
     this.actionValues = [];
     let stepEnergy = 0;
+    for (const b of this.bodies.values()) b.resetForces(false); // forces persist in Rapier; thrust adds them afresh each step
     a.actions.filter(x => x.enabled).forEach((act, k) => {
       let u = raw[k] ?? act.defaultValue;
       if (!this.brain && !this.manualActions) u = act.defaultValue;
@@ -531,6 +532,15 @@ export class Sim {
       case 'particleEvent': {
         const prev = this.prevAction.get(act.id) ?? 0;
         if (u > 0.5 && prev <= 0.5) this.events.push({ kind: 'particleAction', p: this.rootPos(), targetId: act.targetId ?? undefined });
+        break;
+      }
+      case 'thrust': {
+        // a push on one body along its own axis, at its centre of mass. Any body, stiff (welded) joints included: the joints
+        // carry it to the rest of the model. 1 = the whole agent's weight in standard gravity, so one thruster can lift it.
+        const id = act.jointIds.find(k => this.bodies.has(k)) ?? this.rootId();
+        const dir = quat.rotate(this.bodyQuat(id), AXES[clamp(Math.round(act.dof), 0, 2)]);
+        // a force, not an impulse: it is integrated with gravity, so a thrust of exactly 1 hovers instead of creeping upward
+        this.bodies.get(id)!.addForce(vec(v3.mul(dir, u * this.totalMass * 9.81)), true);
         break;
       }
       case 'custom': break;

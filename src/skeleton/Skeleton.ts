@@ -33,7 +33,7 @@ export function validateSkeleton(a: AgentDef): string[] {
   for (const j of a.joints) if (j.parentId && !jointById(a, j.parentId)) issues.push(`Joint "${j.name}" has no parent (its parent was deleted).`);
   if (ordered(a).length !== a.joints.length) issues.push('Some joints are not connected to the root (cycle or orphan).');
   for (const j of a.joints) if (j.minAngle > j.maxAngle) issues.push(`Joint "${j.name}" has a minimum angle above its maximum.`);
-  if (!a.joints.some(j => j.parentId && ['ai', 'hybrid'].includes(j.controlMode)) && !a.actions.some(x => ['moveForward', 'turn', 'jump'].includes(x.type)))
+  if (!a.joints.some(j => j.parentId && ['ai', 'hybrid'].includes(j.controlMode)) && !a.actions.some(x => ['moveForward', 'turn', 'jump', 'thrust'].includes(x.type)))
     issues.push('This model has no controllable joints (set a joint to AI or Hybrid control).');
   return issues;
 }
