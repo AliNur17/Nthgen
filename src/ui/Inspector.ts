@@ -1,4 +1,5 @@
 // Context inspector: sections change with the selection. Advanced fields carry help text.
+import { menuItem, popover } from './menu';
 import { h, clear, section, numField, vecField, textField, selectField, checkField, colorField, rangeField, btn, note, guard, icon, toast, modal } from './dom';
 import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
@@ -47,32 +48,39 @@ export class Inspector {
     clear(this.el);
     const sel = store.selection;
     if (store.meshSel) this.el.append(this.meshEdit());
-    if (sel.length > 1) { this.el.append(h('div', { class: 'panel-head' }, `${sel.length} items selected`), section('Selection', [h('div', { class: 'btn-row' }, btn('Duplicate', () => guard(Ops.duplicateSelection), { icon: 'copy', shortcut: 'Shift+D' }), btn('Delete', () => guard(Ops.deleteSelection), { icon: 'trash', cls: 'danger', shortcut: 'X' }))])); }
+    if (sel.length > 1) { this.el.append(h('div', { class: 'insp-head' }, `${sel.length} items selected`), h('div', { class: 'pad btn-row' }, btn('Duplicate', () => guard(Ops.duplicateSelection), { icon: 'copy', shortcut: 'Shift+D' }), btn('Delete', () => guard(Ops.deleteSelection), { icon: 'trash', cls: 'danger', shortcut: 'X' }))); }
     else {
       const s = sel[0];
-      if (!s) this.el.append(this.nothing());
+      if (!s) { /* the panel is hidden */ }
       else if (s.kind === 'object') { const o = Ops.objectOf(s.id); if (o) this.el.append(...this.object(o)); }
       else if (s.kind === 'agent') { const a = Ops.agentOf(s.id); if (a) this.el.append(...this.agent(a)); }
       else if (s.kind === 'joint') { const a = Ops.agentOf(s.agentId); const j = a && jointById(a, s.id); if (a && j) this.el.append(...this.joint(a, j)); }
       else if (s.kind === 'part') { const a = Ops.agentOf(s.agentId); const pt = a?.parts.find(x => x.id === s.id); if (a && pt) this.el.append(...this.part(a, pt)); }
-      else if (s.kind === 'sensor') { const a = Ops.agentOf(s.agentId)!; const x = a.sensors.find(y => y.id === s.id); if (x) this.el.append(h('div', { class: 'panel-head' }, 'Sensor'), h('div', { style: 'padding:8px' }, sensorCard(a, x, true, () => {}))); }
-      else if (s.kind === 'action') { const a = Ops.agentOf(s.agentId)!; const x = a.actions.find(y => y.id === s.id); if (x) this.el.append(h('div', { class: 'panel-head' }, 'Action'), h('div', { style: 'padding:8px' }, actionCard(a, x, true, () => {}))); }
-      else if (s.kind === 'reward') { const r = store.project.rewards.find(y => y.id === s.id); if (r) this.el.append(h('div', { class: 'panel-head' }, 'Reward rule'), h('div', { style: 'padding:8px' }, rewardCard(r, true, () => {}))); }
+      else if (s.kind === 'sensor') { const a = Ops.agentOf(s.agentId)!; const x = a.sensors.find(y => y.id === s.id); if (x) this.el.append(h('div', { class: 'insp-head' }, 'Sensor'), h('div', { class: 'pad' }, sensorCard(a, x, true, () => {}))); }
+      else if (s.kind === 'action') { const a = Ops.agentOf(s.agentId)!; const x = a.actions.find(y => y.id === s.id); if (x) this.el.append(h('div', { class: 'insp-head' }, 'Action'), h('div', { class: 'pad' }, actionCard(a, x, true, () => {}))); }
+      else if (s.kind === 'reward') { const r = store.project.rewards.find(y => y.id === s.id); if (r) this.el.append(h('div', { class: 'insp-head' }, 'Reward rule'), h('div', { class: 'pad' }, rewardCard(r, true, () => {}))); }
       else if (s.kind === 'range') { const r = store.project.animation.ranges.find(y => y.id === s.id); if (r) this.el.append(...this.range(r)); }
-      else if (s.kind === 'marker') { const m = store.project.animation.markers.find(y => y.id === s.id); if (m) this.el.append(h('div', { class: 'panel-head' }, 'Marker'), section('Marker', [textField('Name', m.name, v => upd('Rename marker', () => { m.name = v; })), numField('Frame', m.frame, v => upd('Move marker', () => { m.frame = Math.round(v); }), { step: 1 })])); }
+      else if (s.kind === 'marker') { const m = store.project.animation.markers.find(y => y.id === s.id); if (m) this.el.append(this.head('flag', 'marker', m.name, v => upd('Rename marker', () => { m.name = v; })), h('div', { class: 'pad' }, numField('Frame', m.frame, v => upd('Move marker', () => { m.frame = Math.round(v); }), { step: 1 }))); }
     }
     requestAnimationFrame(() => { if (this.el.parentElement) this.el.parentElement.scrollTop = scroll; });
   }
 
-  private nothing() {
+  /** Panel title: the name, editable in place, and what kind of thing it is. */
+  private head(ic: string, kind: string, name: string, rename: (v: string) => void) {
+    const inp = h('input', { type: 'text', value: name, 'aria-label': 'Name', title: 'Rename' });
+    inp.addEventListener('change', () => { const v = inp.value.trim(); if (v) rename(v); else inp.value = name; });
+    return h('div', { class: 'insp-head' }, icon(ic, 15), inp, h('span', { class: 'kind' }, kind));
+  }
+
+  /** Project-wide settings, for the project settings dialog. */
+  projectFields() {
     const p = store.project;
-    return h('div', {}, h('div', { class: 'panel-head' }, 'Project'),
-      section('Project', [
-        textField('Name', p.meta.name, v => upd('Rename project', () => { p.meta.name = v; })),
-        textField('Description', p.meta.description, v => upd('Project description', () => { p.meta.description = v; })),
-        h('div', { class: 'empty', style: 'padding:8px 0;text-align:left' }, 'Nothing is selected. Click an object in the viewport or the hierarchy to inspect it.'),
-      ]),
-      section('World physics', this.physicsFields(), { help: 'These settings affect every simulation and training run.' }));
+    return [
+      textField('Name', p.meta.name, v => upd('Rename project', () => { p.meta.name = v; })),
+      textField('Description', p.meta.description, v => upd('Project description', () => { p.meta.description = v; })),
+      h('h3', { class: 'form-title', title: 'These settings affect every simulation and training run.' }, 'World physics'),
+      ...this.physicsFields(),
+    ];
   }
 
   physicsFields() {
@@ -89,12 +97,12 @@ export class Inspector {
   // ---------------- objects ----------------
 
   private identity(o: SceneObject) {
-    return section('Identity', [
-      textField('Name', o.name, v => upd('Rename', () => { o.name = v; })),
-      textField('Collection', o.collection, v => upd('Collection', () => { o.collection = v || 'Scene'; }), { help: 'Objects are grouped by collection in the hierarchy.' }),
+    return section('Object', [
+      selectField('Parent', o.parentId ?? '', [['', '— none —'], ...store.project.objects.filter(x => x.id !== o.id).map(x => [x.id, x.name] as [string, string])], v => guard(() => Ops.setParent({ kind: 'object', id: o.id }, v ? { kind: 'object', id: v } : null))),
+      textField('Collection', o.collection, v => upd('Collection', () => { o.collection = v || 'Scene'; }), { help: 'Objects are grouped by collection in the scene panel.' }),
       checkField('Visible', o.visible, v => upd(v ? 'Show' : 'Hide', () => { o.visible = v; }), { help: 'Hidden objects are excluded from simulation.' }),
       checkField('Locked', o.locked, v => upd(v ? 'Lock' : 'Unlock', () => { o.locked = v; }), { help: 'Locked objects cannot be picked in the viewport or edited.' }),
-    ]);
+    ], { open: false });
   }
   private transform(o: SceneObject) {
     const t = o.transform, dis = o.locked;
@@ -102,7 +110,6 @@ export class Inspector {
       vecField('Position', t.p, v => { upd('Move', () => { t.p = v; }); store.check('changeObject'); }, { disabled: dis }),
       vecField('Rotation', t.r, v => { upd('Rotate', () => { t.r = v; }); store.check('changeObject'); }, { step: 5, disabled: dis, help: 'Euler angles in degrees (X, Y, Z order).' }),
       vecField('Scale', t.s, v => { upd('Scale', () => { t.s = v; }); store.check('changeObject'); }, { disabled: dis }),
-      selectField('Parent', o.parentId ?? '', [['', '— none —'], ...store.project.objects.filter(x => x.id !== o.id).map(x => [x.id, x.name] as [string, string])], v => guard(() => Ops.setParent({ kind: 'object', id: o.id }, v ? { kind: 'object', id: v } : null))),
     ]);
   }
   private appearance(o: SceneObject) {
@@ -112,7 +119,7 @@ export class Inspector {
       numField('Opacity', m.opacity, v => upd('Opacity', () => { m.opacity = v; }), { min: 0, max: 1, step: 0.05 }),
       numField('Glow', m.emissive, v => upd('Glow', () => { m.emissive = v; }), { min: 0, max: 2, step: 0.1 }),
       checkField('Wireframe', m.wireframe, v => upd('Wireframe', () => { m.wireframe = v; })),
-    ]);
+    ], { open: false });
   }
   private physics(o: SceneObject) {
     const ph = o.physics;
@@ -138,14 +145,15 @@ export class Inspector {
   }
 
   private object(o: SceneObject): Node[] {
-    const out: Node[] = [h('div', { class: 'panel-head' }, icon(o.type === 'zone' ? 'flag' : o.type === 'emitter' ? 'particles' : o.type === 'light' ? 'light' : o.type === 'camera' ? 'camera' : 'cube', 14), o.type === 'zone' ? `${o.zone!.role} zone` : o.type)];
-    out.push(this.identity(o), this.transform(o));
+    const out: Node[] = [this.head(o.type === 'zone' ? 'flag' : o.type === 'emitter' ? 'particles' : o.type === 'light' ? 'light' : o.type === 'camera' ? 'camera' : 'cube', o.type === 'zone' ? `${o.zone!.role} zone` : o.type, o.name, v => upd('Rename', () => { o.name = v; }))];
+    if (o.type === 'zone') out.push(this.zone(o));
+    out.push(this.transform(o));
     if (o.type === 'mesh') out.push(this.geometry(o), this.appearance(o), this.physics(o));
-    if (o.type === 'zone') out.push(this.zone(o), this.appearance(o));
+    if (o.type === 'zone') out.push(this.appearance(o));
     if (o.type === 'emitter') out.push(this.emitter(o));
     if (o.type === 'light' && o.light) { const L = o.light; out.push(section('Light', [selectField('Kind', L.kind, ['directional', 'point', 'ambient'], v => upd('Light kind', () => { L.kind = v; })), colorField('Color', L.color, v => upd('Light color', () => { L.color = v; })), numField('Intensity', L.intensity, v => upd('Light intensity', () => { L.intensity = v; }), { min: 0, step: 0.1 })])); }
     if (o.type === 'camera') out.push(section('Camera', [btn('Look through this camera', () => { const n = this.vp.objectNode(o.id); if (n) { this.vp.setOrtho(false); this.vp.camera.position.copy(n.position); const d = new (n.quaternion.constructor as any)(); void d; const fwd = n.getWorldDirection(n.position.clone()).negate(); this.vp.controls.target.copy(n.position.clone().add(fwd.multiplyScalar(5))); this.vp.controls.update(); } }, { icon: 'camera' })]));
-    out.push(this.animation(o));
+    out.push(this.animation(o), this.identity(o));
     return out;
   }
 
@@ -153,6 +161,13 @@ export class Inspector {
     const pr = o.primitive, m = o.mesh!;
     const issues = validate(m);
     const regen = (fn: () => void) => upd('Edit primitive', () => { fn(); o.mesh = primitiveMesh(o.primitive!); });
+    const useAs: HTMLButtonElement = btn('Use as…', () => popover(useAs, [
+      m.F.length ? menuItem('New body', () => guard(() => { Ops.bodyFromObject(o.id); store.check('agent'); }), { icon: 'joint', title: 'Start a new agent with this object as its first body. Its node sits at the object’s centre of mass.' }) : null,
+      m.F.length && store.project.agents.length ? menuItem('Body joined to another…', () => guard(() => this.connectToBody(o)), { icon: 'joint', title: 'Joint this object to an existing body, centre to centre. It becomes a new body you can move with a hinge, ball or slider joint.' }) : null,
+      menuItem('Part of a body…', () => guard(() => this.attachToJoint(o)), { icon: 'joint', title: 'Weld this object rigidly onto an existing body (no new joint).' }),
+      menuItem('Hazard', () => guard(() => { const z = Ops.hazardFromObject(o.id); toast(`Added “${z.name}”: touching it costs ${z.zone!.value} and ends the episode. It sticks out 0.2 m because zones check each body’s centre.`, 'success'); }), { icon: 'flag', title: 'Add a hazard zone over this object, slightly larger so bodies touching it trigger it.' }),
+      !m.F.length && m.E.length ? menuItem('Skeleton', () => guard(() => this.convertToSkeleton(o)), { icon: 'skeleton', title: 'Turn this line structure into an agent skeleton (each point becomes a joint).' }) : null,
+    ], { label: 'Use this object as' }), { title: 'Make a body, a hazard or part of an agent from this object' });
     return section('Geometry', [
       pr ? selectField('Shape', pr.kind, ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as PrimitiveKind[], v => regen(() => { pr.kind = v; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
       pr ? vecField('Dimensions', pr.size, v => regen(() => { pr.size = v.map(x => Math.max(0, x)) as Vec3; }), { help: 'Width, height, depth (radius = width / 2 for round shapes).' }) : null,
@@ -160,14 +175,8 @@ export class Inspector {
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Topology'), h('span', { style: 'color:var(--text-2)' }, `${m.V.length} points · ${m.F.length} faces · ${m.E.length} loose edges`)),
       ...issues.map(i => note(i, 'warn')),
       h('div', { class: 'btn-row' },
-        btn(store.meshSel ? 'Exit edit mode' : 'Edit mesh', () => guard(toggleEditMode), { icon: 'edit', shortcut: 'Tab', cls: store.meshSel ? 'on' : '' }),
-        !m.F.length && m.E.length ? btn('Convert to skeleton', () => guard(() => this.convertToSkeleton(o)), { icon: 'skeleton', title: 'Turn this line structure into an agent skeleton (each point becomes a joint).' }) : null,
-        btn('Make hazard', () => guard(() => { const z = Ops.hazardFromObject(o.id); toast(`Added “${z.name}”: touching it costs ${z.zone!.value} and ends the episode. It sticks out 0.2 m because zones check each body’s centre.`, 'success'); }), { icon: 'flag', title: 'Add a hazard zone over this object, slightly larger so bodies touching it trigger it.' }),
-        m.F.length ? btn('Make body', () => guard(() => { Ops.bodyFromObject(o.id); store.check('agent'); }), { icon: 'joint', title: 'Start a new agent with this object as its first body. Its node sits at the object’s centre of mass.' }) : null,
-        m.F.length && store.project.agents.length ? btn('Connect to body…', () => guard(() => this.connectToBody(o)), { icon: 'joint', title: 'Joint this object to an existing body, centre to centre. It becomes a new body you can move with a hinge, ball or slider joint.' }) : null,
-        btn('Attach to joint…', () => guard(() => this.attachToJoint(o)), { icon: 'joint', title: 'Weld this object rigidly onto an existing body (no new joint).' }),
-      ),
-      pr ? h('div', { class: 'sec-help', style: 'padding:0' }, 'Editing points converts this primitive into a custom mesh.') : null,
+        btn(store.meshSel ? 'Exit edit mode' : 'Edit mesh', () => guard(toggleEditMode), { icon: 'edit', shortcut: 'Tab', cls: store.meshSel ? 'on' : '', title: pr ? 'Edit points, edges and faces. This turns the shape into a custom mesh.' : undefined }),
+        useAs),
     ]);
   }
 
@@ -182,7 +191,7 @@ export class Inspector {
 
   private connectToBody(o: SceneObject) {
     const opts = store.project.agents.flatMap(a => a.joints.map(j => ({ a, j })));
-    if (!opts.length) throw new Error('There is no body to connect to. Use “Make body” on another object first.');
+    if (!opts.length) throw new Error('There is no body to connect to. Use another object as a new body first.');
     const sel = h('select', { 'aria-label': 'Body to connect to' }, opts.map((x, i) => h('option', { value: String(i), selected: store.active?.kind === 'joint' && store.active.id === x.j.id }, `${x.a.name} / ${x.j.name}`)));
     modal('Connect to body', [h('p', {}, `“${o.name}” becomes a new body. Its node sits at its centre of mass, jointed to the chosen body; the pivot starts where the two meet. Pick the joint type (hinge, ball or slider) afterwards.`), sel], [{ label: 'Cancel' }, { label: 'Connect', cls: 'primary', onClick: () => {
       const { a, j } = opts[+sel.value];
@@ -268,13 +277,12 @@ export class Inspector {
     const issues = [...agentIssues(a), ...validateSkeleton(a).map(t => ({ level: 'warn' as const, text: t }))];
     const shape = brainShape(a);
     const trained = store.project.training.agentId === a.id;
-    return [h('div', { class: 'panel-head' }, icon('skeleton', 14), 'Agent'),
-      section('Identity', [
-        textField('Name', a.name, v => upd('Rename agent', () => { a.name = v; })),
-        h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Summary'), h('span', { style: 'color:var(--text-2)' }, `${a.joints.length} joints · ${a.parts.length} parts · ${shape.inputs.length} inputs · ${shape.outputs.length} outputs`)),
+    return [this.head('skeleton', 'agent', a.name, v => upd('Rename agent', () => { a.name = v; })),
+      h('div', { class: 'pad' },
+        h('div', { style: 'color:var(--text-2)' }, `${a.joints.length} joints · ${a.parts.length} parts · ${shape.inputs.length} inputs · ${shape.outputs.length} outputs`),
         ...issues.map(i => note(i.text, i.level)),
         h('div', { class: 'btn-row' }, trained ? h('span', { class: 'tag' }, 'Used for training') : btn('Use for training', () => upd('Training agent', () => { store.project.training.agentId = a.id; }), { cls: 'small' }), btn('Sensors & actions', () => store.setMode('experiment'), { cls: 'small', icon: 'sensor' })),
-      ]),
+      ),
       section('Spawn', [
         vecField('Position', a.spawn.p, v => upd('Spawn position', () => { a.spawn.p = v; })),
         vecField('Rotation', a.spawn.r, v => upd('Spawn rotation', () => { a.spawn.r = v; }), { step: 5 }),
@@ -315,9 +323,8 @@ export class Inspector {
       if ((k === 'slider') !== (j.kind === 'slider')) { [j.minAngle, j.maxAngle, j.restAngle] = k === 'slider' ? [-0.1, 0.1, 0] : [-60, 60, 0]; }
       j.kind = k; reset();
     });
-    return [h('div', { class: 'panel-head' }, icon('joint', 14), isRoot ? 'Root joint' : 'Joint', h('span', { class: 'spacer' }), h('span', { style: 'text-transform:none;font-weight:400' }, a.name)),
-      section('Identity', [
-        textField('Name', j.name, v => upd('Rename joint', () => { j.name = v; })),
+    return [this.head('joint', isRoot ? 'root joint' : 'joint', j.name, v => upd('Rename joint', () => { j.name = v; })),
+      section('Joint', [
         isRoot ? h('div', { class: 'sec-help', style: 'padding:0' }, 'The root joint carries the main body. Moving it moves the spawn point.') :
           selectField('Parent', j.parentId ?? '', a.joints.filter(x => x.id !== j.id).map(x => [x.id, x.name] as [string, string]), v => guard(() => Ops.setParent({ kind: 'joint', id: j.id, agentId: a.id }, { kind: 'joint', id: v, agentId: a.id }))),
         !isRoot ? vecField('Position', j.position, v => upd('Joint position', () => { j.position = v; }), { help: 'The body’s node (agent space). For a body made from an object this is its centre of mass.' }) : null,
@@ -382,9 +389,8 @@ export class Inspector {
   }
 
   private part(a: AgentDef, pt: BodyPart): Node[] {
-    return [h('div', { class: 'panel-head' }, icon('cube', 14), 'Body part'),
-      section('Body part', [
-        textField('Name', pt.name, v => upd('Rename part', () => { pt.name = v; })),
+    return [this.head('cube', 'body part', pt.name, v => upd('Rename part', () => { pt.name = v; })),
+      h('div', { class: 'pad' },
         selectField('Joint', pt.jointId, a.joints.map(j => [j.id, j.name] as [string, string]), v => upd('Part joint', () => { pt.jointId = v; })),
         selectField('Shape', pt.shape, pt.mesh ? ['box', 'sphere', 'capsule', 'cylinder', 'mesh'] : ['box', 'sphere', 'capsule', 'cylinder'], v => upd('Part shape', () => { pt.shape = v; })),
         pt.shape !== 'mesh' ? vecField('Size', pt.size, v => upd('Part size', () => { pt.size = v.map(x => Math.max(0.005, x)) as Vec3; }), { help: 'Box: full width/height/depth. Sphere: X = diameter. Capsule/cylinder: X = diameter, Y = length.' }) : null,
@@ -395,7 +401,7 @@ export class Inspector {
         numField('Friction', pt.friction, v => upd('Part friction', () => { pt.friction = v; }), { min: 0, step: 0.05 }),
         numField('Aerodynamics', pt.aero, v => upd('Part aero', () => { pt.aero = v; }), { min: 0, step: 0.5, help: 'Flat-plate air resistance along the part’s local Y axis. Wings need this to generate lift.' }),
         h('div', { class: 'btn-row' }, btn('Detach to scene', () => this.detach(a, pt), { cls: 'small', title: 'Turn this part back into a scene object.' }), btn('Delete', () => guard(Ops.deleteSelection), { cls: 'small danger', icon: 'trash' })),
-      ])];
+      )];
   }
 
   private detach(a: AgentDef, pt: BodyPart) {
@@ -413,15 +419,14 @@ export class Inspector {
 
   private range(r: TimeRange): Node[] {
     const members = rangeMembers(store.project, r.id);
-    return [h('div', { class: 'panel-head' }, 'Time range'),
-      section('Time range', [
-        textField('Name', r.name, v => upd('Rename range', () => { r.name = v; })),
+    return [this.head('loop', 'time range', r.name, v => upd('Rename range', () => { r.name = v; })),
+      h('div', { class: 'pad' },
         numField('Start frame', r.start, v => upd('Range start', () => { r.start = Math.round(Math.min(v, r.end)); }), { step: 1 }),
         numField('End frame', r.end, v => upd('Range end', () => { r.end = Math.round(Math.max(v, r.start)); }), { step: 1 }),
         colorField('Color', r.color, v => upd('Range color', () => { r.color = v; })),
         checkField('Active', r.active, v => upd('Range active', () => { r.active = v; }), { help: 'Inactive ranges never activate their items.' }),
         h('div', { class: 'field col' }, h('span', { class: 'field-label' }, `Associated items (${members.length})`), members.length ? h('ul', { style: 'margin:0;padding-left:16px;color:var(--text-1)' }, members.map(m => h('li', {}, m))) : h('span', { style: 'color:var(--text-2)' }, 'Nothing uses this range yet. Choose it under “Active during” on an object, joint, emitter or reward rule.')),
-      ])];
+      )];
   }
 
   // ---------------- mesh edit ----------------

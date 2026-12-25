@@ -6,11 +6,10 @@ import type { AppMode } from '../model/types';
 interface Step { sel: string; title: string; text: string; mode?: AppMode }
 
 const STEPS: Step[] = [
-  { sel: '.modes', title: 'One project, seven modes', text: 'Build the world, Rig the body, Animate with keyframes, set up the Experiment, Train, then Analyze. Every mode edits the same project.' },
-  { sel: '#toolbar', title: 'Tools', text: 'Select and transform, add shapes, draw points and lines, mark objectives, place joints. Hover any tool to see what it does and its shortcut.', mode: 'build' },
-  { sel: '#viewport-wrap', title: 'The viewport', text: 'Left-click selects. Drag empty space (or middle-drag, or Alt+left-drag) to orbit, right-drag pans, wheel zooms. F frames the selection.', mode: 'build' },
-  { sel: '#tree', title: 'Hierarchy', text: 'Everything in the scene: agents with their joints, objects grouped by collection. Drag to re-parent, double-click to rename, eye and lock to hide or protect.' },
-  { sel: '#side', title: 'Inspector', text: 'Settings for whatever is selected. Hover the ? next to a field label for an explanation.' },
+  { sel: '.modes', title: 'One project, step by step', text: 'Build the world, Rig the body, Animate with keyframes, set up the Experiment, Train, then Analyze. Every mode edits the same project.' },
+  { sel: '#toolbar', title: 'Tools', text: 'The tools for the current mode. Add holds shapes and lights, Draw holds sketching tools and objectives. Hover a tool to see what it does.', mode: 'build' },
+  { sel: '.axis-ball', title: 'Getting around', text: 'Drag to orbit, right-drag to pan, and use the wheel to zoom toward the cursor. Double-click anything to fly to it, right-click for more. Drag this ball to orbit, or click an axis to look along it.', mode: 'build' },
+  { sel: '#tree', title: 'Scene', text: 'Everything in the scene. Select something here or in the view and its settings open on the right. Drag to re-parent, double-click to rename, hover for hide and lock.', mode: 'build' },
   { sel: '.timeline', title: 'Timeline', text: 'Keyframes and time ranges. Ranges decide when objects, joints, rewards or particles are active during an episode.', mode: 'animate' },
   { sel: '#side', title: 'Experiment', text: 'Sensors are what the agent perceives, actions are what it can do, rewards define success. Run a preview to watch it live.', mode: 'experiment' },
   { sel: '#side', title: 'Train and analyze', text: 'Start training to evolve brains. Watch the best agent, then open Analyze for charts and the neural network. Reopen this tour any time from Help.', mode: 'train' },

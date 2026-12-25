@@ -59,7 +59,7 @@ function head(name: string, meta: string, enabled: boolean, onToggle: (v: boolea
   const cb = h('input', { type: 'checkbox', checked: enabled, title: 'Enabled', 'aria-label': 'Enabled', onclick: (e: Event) => e.stopPropagation(), onchange: (e: Event) => onToggle((e.target as HTMLInputElement).checked) });
   return h('div', { class: 'card-head', onclick: onOpen, role: 'button', tabIndex: 0, 'aria-expanded': String(open), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') onOpen(); } },
     cb, icon(open ? 'down' : 'chevron', 12), h('span', { class: 'name' }, name), h('span', { class: 'meta' }, meta),
-    h('button', { class: 'node-btn on', title: 'Delete', 'aria-label': 'Delete ' + name, onclick: (e: Event) => { e.stopPropagation(); onDelete(); } }, icon('trash', 13)));
+    h('button', { class: 'node-btn', title: 'Delete', 'aria-label': 'Delete ' + name, onclick: (e: Event) => { e.stopPropagation(); onDelete(); } }, icon('trash', 13)));
 }
 
 const jointOptions = (a: AgentDef, rootLabel = 'Root body'): [string, string][] => [['', rootLabel], ...a.joints.map(j => [j.id, j.name] as [string, string])];
@@ -92,7 +92,7 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
   const jointNames = x.jointIds.map(id => a.joints.find(j => j.id === id)?.name).filter(Boolean).join(', ');
   const needsJoints = ['jointTarget', 'jointTorque', 'jointSpeed', 'flap', 'extend', 'retract'].includes(x.type);
   const card = h('div', { class: 'card' + (store.isSelected('action', x.id) ? ' sel' : '') + (x.enabled ? '' : ' disabled-card') },
-    head(x.name, needsJoints ? jointNames || 'no joint!' : x.type === 'thrust' ? `thrust · ${(a.joints.find(j => j.id === x.jointIds[0]) ?? a.joints.find(j => !j.parentId))?.name ?? 'root'}` : prettyType(x.type), x.enabled, v => upd('Toggle action', () => { x.enabled = v; }, a), () => upd('Delete action', () => { a.actions = a.actions.filter(y => y !== x); }, a), open, onOpen));
+    head(x.name, needsJoints ? (jointNames === x.name ? '' : jointNames || 'no joint!') : x.type === 'thrust' ? `thrust · ${(a.joints.find(j => j.id === x.jointIds[0]) ?? a.joints.find(j => !j.parentId))?.name ?? 'root'}` : prettyType(x.type), x.enabled, v => upd('Toggle action', () => { x.enabled = v; }, a), () => upd('Delete action', () => { a.actions = a.actions.filter(y => y !== x); }, a), open, onOpen));
   if (!open) return card;
   const jointPicker = h('div', { class: 'btn-row', style: 'margin:4px 0' }, a.joints.filter(j => j.parentId && j.controlMode !== 'stiff').map(j => h('button', { class: 'btn small' + (x.jointIds.includes(j.id) ? ' on' : ''), 'aria-pressed': String(x.jointIds.includes(j.id)), onclick: () => upd('Action joints', () => { x.jointIds = x.jointIds.includes(j.id) ? x.jointIds.filter(k => k !== j.id) : [...x.jointIds, j.id]; }) }, j.name)));
   card.append(h('div', { class: 'card-body' }, h('div', { class: 'explain' }, ACTION_HELP[x.type]),

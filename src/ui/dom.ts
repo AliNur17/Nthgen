@@ -45,7 +45,7 @@ const P: Record<string, string> = {
   brain: 'M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 3 3h0V4zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-3 3V4z', chart: 'M4 20V4M4 20h16M8 16l4-5 3 3 5-7', flag: 'M5 21V4h12l-2 4 2 4H5', key: 'M12 4l6 8-6 8-6-8z',
   frame: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5 M9 9h6v6H9z', fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', grid: 'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18', wire: 'M12 2l9 5v10l-9 5-9-5V7z M3 7l18 10M21 7L3 17',
   loop: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3', first: 'M6 5v14M19 5l-9 7 9 7z', last: 'M18 5v14M5 5l9 7-9 7z', prev: 'M5 12l7-6v12zM12 12l7-6v12z', next: 'M19 12l-7-6v12zM12 12L5 6v12z', reverse: 'M17 4L4 12l13 8z',
-  folder: 'M3 6h6l2 2h10v11H3z', download: 'M12 4v12M7 11l5 5 5-5M5 20h14', upload: 'M12 20V8M7 13l5-5 5 5M5 4h14', edit: 'M4 20h4L19 9l-4-4L4 16z', dots: 'M5 12h.01M12 12h.01M19 12h.01', sync: 'M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4M4 4v4h4M20 20v-4h-4',
+  folder: 'M3 6h6l2 2h10v11H3z', download: 'M12 4v12M7 11l5 5 5-5M5 20h14', upload: 'M12 20V8M7 13l5-5 5 5M5 4h14', edit: 'M4 20h4L19 9l-4-4L4 16z', dots: 'M5 12h.01M12 12h.01M19 12h.01', search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16 16l5 5', sync: 'M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4M4 4v4h4M20 20v-4h-4',
 };
 export function icon(name: string, size = 18) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -108,12 +108,15 @@ export function rangeField(label: string, value: number, min: number, max: numbe
 }
 export const round = (v: number) => Math.round(v * 1000) / 1000;
 
-export function section(title: string, body: Child[], opts: { open?: boolean; help?: string; actions?: Node[]; id?: string } = {}) {
-  const key = 'nthgen.sec.' + (opts.id ?? title);
+const sectionKey = (id: string) => 'nthgen.sec.' + id;
+/** Make a section start open the next time it is drawn. */
+export const openSection = (id: string) => sessionStorage.setItem(sectionKey(id), '1');
+/** A collapsible block. Its open state is remembered for the session; `help` shows on hover. */
+export function section(title: string, body: Child[], opts: { open?: boolean; help?: string; id?: string } = {}) {
+  const key = sectionKey(opts.id ?? title);
   const stored = sessionStorage.getItem(key);
   const d = h('details', { class: 'section', open: stored === null ? opts.open !== false : stored === '1' },
-    h('summary', { title: opts.help ?? '' }, h('span', { class: 'sec-title' }, title), opts.actions ? h('span', { class: 'sec-actions', onclick: (e: Event) => e.preventDefault() }, opts.actions) : null),
-    opts.help ? h('p', { class: 'sec-help' }, opts.help) : null, body);
+    h('summary', { title: opts.help ?? '' }, h('span', { class: 'sec-title' }, title, opts.help ? h('span', { class: 'help-dot', 'aria-hidden': 'true' }, '?') : null), opts.help ? h('span', { class: 'sr-only' }, opts.help) : null), body);
   d.addEventListener('toggle', () => sessionStorage.setItem(key, d.open ? '1' : '0'));
   return d;
 }

@@ -27,20 +27,30 @@ export class Tools {
   private measureEl: HTMLElement | null = null;
   private gizmoStart: { kind: string; data: unknown } | null = null;
   private orbiting = false;
+  private press: { x: number; y: number; button: number; rotates: boolean } | null = null;
   onChange = () => {};
+  /** A right-click: a right press that was not a pan. */
+  onContext: (e: PointerEvent) => void = () => {};
 
   constructor(private vp: Viewport) {
     const el = vp.renderer.domElement;
-    // Left-drag orbits with Alt anywhere, and from empty space in the Select and Joint tools: touchpads have no middle
-    // button. Runs before OrbitControls via capture.
+    // Left-drag orbits unless dragging means something in the current tool; Alt+left-drag always does.
+    // Runs before OrbitControls via capture.
     vp.host.addEventListener('pointerdown', e => {
-      this.orbiting = e.target === el && e.button === 0 && (e.altKey || this.emptySpaceDrag(e));
+      if (e.target !== el) return;
+      this.orbiting = e.button === 0 && (e.altKey || this.dragOrbits());
+      this.press = { x: e.clientX, y: e.clientY, button: e.button, rotates: this.orbiting || e.button === 1 };
       vp.controls.mouseButtons.LEFT = (this.orbiting ? THREE.MOUSE.ROTATE : null) as unknown as THREE.MOUSE;
     }, true);
+    el.addEventListener('pointermove', e => { const p = this.press; if (p?.rotates && Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3) { p.rotates = false; vp.leaveAxisView(); } });
+    el.addEventListener('pointerup', e => { const p = this.press; this.press = null; if (p?.button === 2 && e.button === 2 && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= 5) this.onContext(e); });
     el.addEventListener('pointerdown', e => this.onDown(e));
     el.addEventListener('pointermove', e => this.onMove(e));
     el.addEventListener('pointerup', e => this.onUp(e));
-    el.addEventListener('dblclick', () => { if (this.isDrawing && this.draft.length) this.finishDraft(false); });
+    el.addEventListener('dblclick', e => {
+      if (this.isDrawing) { if (this.draft.length) this.finishDraft(false); }
+      else if (this.isPicking && !this.onGizmo) vp.focusAt(e);
+    });
     vp.gizmo.addEventListener('mouseDown', () => this.gizmoBegin());
     vp.gizmo.addEventListener('objectChange', () => this.gizmoLive());
     vp.gizmo.addEventListener('mouseUp', () => this.gizmoEnd());
@@ -52,10 +62,12 @@ export class Tools {
     this.tool = t; this.measurePts = []; this.measureEl?.remove(); this.measureEl = null; this.drawPreview();
     this.attachGizmo(); this.onChange(); store.emit('tool');
   }
-  /** A press on nothing pickable, in a tool where dragging over empty space has no other meaning. */
-  private emptySpaceDrag(e: PointerEvent) {
-    return (this.tool === 'select' || this.tool === 'joint') && !store.meshSel && !(this.vp.gizmo as unknown as { axis: string | null }).axis && !this.vp.pick(e);
-  }
+  /** Tools whose click selects, so a double-click is free to focus. */
+  private get isPicking() { return ['select', 'boxselect', 'move', 'rotate', 'scale'].includes(this.tool); }
+  private get onGizmo() { return !!(this.vp.gizmo as unknown as { axis: string | null }).axis; }
+  /** Dragging draws a selection box: with the Box tool, and while editing a mesh. */
+  private get dragSelects() { return this.tool === 'boxselect' || (!!store.meshSel && this.isPicking); }
+  private dragOrbits() { return !this.dragSelects && this.tool !== 'freehand' && this.tool !== 'objective' && !this.onGizmo; }
   get isDrawing() { return this.tool === 'points' || this.tool === 'lines' || this.tool === 'polygon'; }
 
   private snap(v: Vec3): Vec3 {
@@ -73,7 +85,7 @@ export class Tools {
 
   private onDown(e: PointerEvent) {
     if (e.button !== 0 || e.altKey) return;
-    if ((this.vp.gizmo as unknown as { axis: string | null }).axis) return; // gizmo handle grabbed
+    if (this.onGizmo) return; // gizmo handle grabbed
     this.vp.renderer.domElement.focus();
     this.down = { x: e.clientX, y: e.clientY, world: null };
     if (this.tool === 'freehand') { const p = this.vp.planePoint(e, 'ground'); if (p) { this.stroke = [p]; (e.target as Element).setPointerCapture(e.pointerId); } return; }
@@ -85,7 +97,7 @@ export class Tools {
     if (this.isDrawing && this.draft.length) { const p = this.planeHit(e); if (p) this.drawPreview(p); }
     if (!this.down) return;
     const dx = e.clientX - this.down.x, dy = e.clientY - this.down.y;
-    if (!this.orbiting && (this.tool === 'select' || this.tool === 'boxselect' || this.tool === 'move' || this.tool === 'rotate' || this.tool === 'scale') && Math.hypot(dx, dy) > 5) {
+    if (!this.orbiting && this.dragSelects && Math.hypot(dx, dy) > 5) {
       const r = this.vp.renderer.domElement.getBoundingClientRect();
       this.boxEl ??= this.vp.host.appendChild(h('div', { class: 'box-select' }));
       Object.assign(this.boxEl.style, { left: Math.min(e.clientX, this.down.x) - r.left + 'px', top: Math.min(e.clientY, this.down.y) - r.top + 'px', width: Math.abs(dx) + 'px', height: Math.abs(dy) + 'px' });
@@ -155,7 +167,7 @@ export class Tools {
   /** New joints go on the camera-facing plane through the parent joint. */
   private jointPlanePoint(e: PointerEvent): Vec3 | null {
     const a = Ops.currentAgent();
-    if (!a) { toast('Click an object to make it the first body, or add a skeleton first (toolbar → Add skeleton).', 'warn'); return null; }
+    if (!a) { toast('Click an object to make it the first body, or add one with Add → New agent.', 'warn'); return null; }
     const s = store.active, fk = forwardKinematics(a);
     const par = s?.kind === 'joint' && fk.get(s.id) ? fk.get(s.id)! : fk.values().next().value;
     return this.vp.planePoint(e, 'camera', par?.p ?? a.spawn.p);

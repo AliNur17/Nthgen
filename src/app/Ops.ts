@@ -84,7 +84,7 @@ export function addAgent(at: Vec3 = [0, 1, 0]) {
 /** Make a scene mesh the root body of a new agent; its node sits at the object's centre of mass. */
 export function bodyFromObject(objId: string) {
   const o = objectOf(objId); if (!o) throw new Error('That object no longer exists.');
-  if (o.locked) throw new Error(`“${o.name}” is locked. Unlock it in the hierarchy first.`);
+  if (o.locked) throw new Error(`“${o.name}” is locked. Unlock it in the Scene panel first.`);
   let a: AgentDef | null = null;
   store.commit('Make body from object', pr => { a = agentFromObject(pr, pr.objects.find(x => x.id === objId)!); });
   const made = a as AgentDef | null; if (!made) return null;
@@ -95,7 +95,7 @@ export function bodyFromObject(objId: string) {
 /** Connect a scene mesh to an agent body, centre to centre: it becomes a new body jointed to that body. */
 export function connectObject(objId: string, agentId: string, parentJointId: string) {
   const o = objectOf(objId); if (!o) throw new Error('That object no longer exists.');
-  if (o.locked) throw new Error(`“${o.name}” is locked. Unlock it in the hierarchy first.`);
+  if (o.locked) throw new Error(`“${o.name}” is locked. Unlock it in the Scene panel first.`);
   let jid = '';
   store.commit('Connect object', pr => { const a = pr.agents.find(x => x.id === agentId); if (!a) throw new Error('That agent no longer exists.'); jid = linkObject(pr, a, parentJointId, pr.objects.find(x => x.id === objId)!).id; });
   store.select({ kind: 'joint', id: jid, agentId });
@@ -130,7 +130,7 @@ export function deleteSelection() {
   const sel = store.selection;
   if (!sel.length) { toast('Nothing is selected.', 'info'); return; }
   const locked = sel.filter(s => s.kind === 'object' && objectOf(s.id)?.locked);
-  if (locked.length === sel.length) { toast('The selection is locked. Unlock it in the hierarchy to delete.', 'warn'); return; }
+  if (locked.length === sel.length) { toast('The selection is locked. Unlock it in the Scene panel to delete.', 'warn'); return; }
   store.commit(`Delete ${sel.length} item(s)`, pr => {
     for (const s of sel) {
       if (s.kind === 'object') {

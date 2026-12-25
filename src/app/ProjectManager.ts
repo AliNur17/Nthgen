@@ -17,6 +17,8 @@ export const CHECKLIST: [string, string][] = [
 export class ProjectManager {
   saving = false;
   onBeforeLoad: () => void = () => {};
+  onLoaded: () => void = () => {};
+  onBeforeSave: () => void = () => {};
   constructor() {
     let t = 0;
     store.on('project', () => { clearTimeout(t); t = window.setTimeout(() => { if (store.dirty && store.prefs.autosave) writeRecovery(store.project); }, 1500); });
@@ -42,12 +44,14 @@ export class ProjectManager {
     store.mode = 'project'; store.setMode(p.editor.mode === 'project' ? 'build' : p.editor.mode);
     localStorage.setItem(LAST, p.id);
     if (fresh) store.dirty = true;
+    this.onLoaded();
     store.emit('saved');
   }
 
   async save(): Promise<boolean> {
     if (this.saving) return false;
     this.saving = true;
+    this.onBeforeSave();
     try {
       await saveProject(store.project);
       store.markSaved(); clearRecovery();

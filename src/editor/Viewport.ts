@@ -11,11 +11,16 @@ import { trackValue } from '../animation/Timeline';
 import { ParticleField } from '../particles/ParticleSystem';
 import { worldTransform } from '../scene/SceneUtil';
 import { DEG, quat, v3 } from '../util/math';
+import { flyPose, focusPose, framePose, wheelNotches, zoomOrtho, zoomPose, type Pose } from './nav';
 import type { Sim } from '../physics/Sim';
 
 export type DrawPlane = 'ground' | 'top' | 'front' | 'side' | 'camera';
 export type Shading = 'solid' | 'wire' | 'material';
 export interface Overlays { grid: boolean; axes: boolean; skeleton: boolean; limits: boolean; collision: boolean; sensors: boolean; rewards: boolean; particles: boolean; paths: boolean }
+
+export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'persp';
+const VIEW_DIR: Record<ViewName, Vec3> = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0.0001], bottom: [0, -1, 0.0001], persp: [0.6, 0.5, 0.75] };
+const FLY_SECONDS = 0.35;
 
 interface SimView { sim: Sim; vis: AgentVisual; trail: THREE.Line; trailPts: number[]; rays: THREE.LineSegments }
 
@@ -52,6 +57,8 @@ export class Viewport {
   private last = performance.now();
   private frames = 0; private fpsT = 0;
   private sceneLights: THREE.Light[] = [];
+  private fly: { a: Pose; b: Pose; t: number; end: () => void } | null = null;
+  private axisView = false; // orthographic because of a snapped view: orbiting out of it returns to perspective
   private envOverride = new Map<string, { p: Vec3; q: [number, number, number, number] }>();
 
   constructor(readonly host: HTMLElement, readonly store: Store) {
@@ -60,7 +67,7 @@ export class Viewport {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.tabIndex = 0;
-    this.renderer.domElement.setAttribute('aria-label', '3D viewport. Use the toolbar or keyboard shortcuts to edit the scene.');
+    this.renderer.domElement.setAttribute('aria-label', '3D viewport. Drag to orbit, right-drag to pan, wheel to zoom, right-click for a menu.');
     host.appendChild(this.renderer.domElement);
     this.scene.background = new THREE.Color(0x1b1e23);
     this.scene.fog = new THREE.Fog(0x1b1e23, 40, 120);
@@ -73,6 +80,10 @@ export class Viewport {
     this.controls.target.set(...cam.target);
     this.controls.enableDamping = !store.prefs.reducedMotion;
     this.controls.mouseButtons = { LEFT: null as unknown as THREE.MOUSE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
+    this.controls.addEventListener('change', () => this.saveCamera());
+    // The wheel is handled here, before OrbitControls sees it; OrbitControls keeps touch pinch.
+    host.addEventListener('wheel', e => { if (e.target !== this.renderer.domElement) return; e.preventDefault(); e.stopPropagation(); this.wheelZoom(e); }, { capture: true, passive: false });
+    host.addEventListener('pointerdown', () => { this.fly = null; }, true);
     this.gizmo = new TransformControls(this.persp, this.renderer.domElement);
     this.gizmo.addEventListener('dragging-changed', e => { this.controls.enabled = !(e as unknown as { value: boolean }).value; });
     this.scene.add(this.gizmo.getHelper(), this.gizmoProxy);
@@ -106,32 +117,69 @@ export class Viewport {
   }
   get isOrtho() { return this.camera === this.ortho; }
   setOrtho(on: boolean) {
+    this.axisView = false;
     if (on === this.isOrtho) return;
-    if (on) { this.ortho.position.copy(this.persp.position); this.ortho.quaternion.copy(this.persp.quaternion); this.camera = this.ortho; }
+    if (on) { this.ortho.zoom = 1; this.ortho.position.copy(this.persp.position); this.ortho.quaternion.copy(this.persp.quaternion); this.camera = this.ortho; }
     else { this.persp.position.copy(this.ortho.position); this.camera = this.persp; }
     this.controls.object = this.camera; this.gizmo.camera = this.camera;
     this.resize();
   }
-  setView(v: 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'persp') {
-    const t = this.controls.target, d = Math.max(4, this.camera.position.distanceTo(t));
-    const dirs: Record<string, Vec3> = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0.0001], bottom: [0, -1, 0.0001], persp: [0.6, 0.5, 0.75] };
-    const n = v3t(dirs[v]).normalize().multiplyScalar(d);
-    this.setOrtho(v !== 'persp');
-    this.camera.position.copy(t).add(n); this.camera.lookAt(t); this.controls.update(); this.resize();
+  setView(v: ViewName) {
+    const { p, target } = this.pose();
+    this.setOrtho(false); // fly in perspective; an axis view turns orthographic on arrival
+    this.flyTo({ p: v3.add(target, v3.mul(v3.norm(VIEW_DIR[v]), v3.dist(p, target))), target }, () => { if (v !== 'persp') { this.setOrtho(true); this.axisView = true; } });
   }
-  frameBox(box: THREE.Box3) {
-    if (box.isEmpty()) return;
-    const c = box.getCenter(new THREE.Vector3()), r = Math.max(0.5, box.getSize(new THREE.Vector3()).length() / 2);
-    const dir = this.camera.position.clone().sub(this.controls.target).normalize();
-    this.controls.target.copy(c); this.camera.position.copy(c).add(dir.multiplyScalar(r * 2.6)); this.controls.update(); this.resize();
+  /** Look along an axis; from that very view, look from the other side. */
+  toggleView(v: ViewName, opposite: ViewName) {
+    const { p, target } = this.pose();
+    this.setView(this.axisView && v3.dot(v3.norm(v3.sub(p, target)), v3.norm(VIEW_DIR[v])) > 0.999 ? opposite : v);
   }
-  frameSelected() {
-    const box = new THREE.Box3();
-    for (const o of this.selectedObjects3D()) box.expandByObject(o);
-    if (box.isEmpty()) return false;
-    this.frameBox(box); return true;
+  leaveAxisView() { if (this.axisView) this.setOrtho(false); }
+  /** Orbit by a pointer movement in pixels (the axis ball). */
+  orbitBy(dx: number, dy: number) { this.fly = null; this.leaveAxisView(); this.controls.rotateLeft(dx * 0.015); this.controls.rotateUp(dy * 0.015); }
+
+  private pose(): Pose { return { p: this.camera.position.toArray() as Vec3, target: this.controls.target.toArray() as Vec3 }; }
+  private place({ p, target }: Pose) { this.camera.position.set(...p); this.controls.target.set(...target); this.camera.lookAt(this.controls.target); }
+  /** Move the camera smoothly; any press or wheel movement stops it. */
+  flyTo(b: Pose, done: () => void = () => {}, instant = this.store.prefs.reducedMotion) {
+    // drop leftover orbit damping, which would push the camera off the view it flies to
+    const a = this.pose(), damping = this.controls.enableDamping;
+    this.controls.enableDamping = false; this.controls.update(); this.controls.enableDamping = damping; this.place(a);
+    const end = () => { this.fly = null; this.place(b); done(); };
+    if (instant) end(); else this.fly = { a, b, t: 0, end };
   }
-  fitAll() { const b = new THREE.Box3(); b.expandByObject(this.objRoot); b.expandByObject(this.agentRoot); if (b.isEmpty()) b.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(6, 2, 6)); this.frameBox(b); }
+  /** Back to the camera stored in the project. */
+  restoreCamera() { this.flyTo(this.store.project.editor.camera, undefined, true); }
+
+  private wheelZoom(e: WheelEvent) {
+    const n = wheelNotches(e), pose = this.pose(), r = v3.dist(pose.p, pose.target);
+    this.fly = null;
+    if (!n) return;
+    if (this.isOrtho) {
+      const m = this.ndc(e), at = new THREE.Vector3(m.x, m.y, 0).unproject(this.camera).toArray() as Vec3, f = v3.norm(v3.sub(pose.target, pose.p));
+      this.place(zoomOrtho(pose, v3.sub(at, v3.mul(f, v3.dot(v3.sub(at, pose.target), f))), n)); return;
+    }
+    const s = this.surfaceHit(e), d = s ? v3.dist(pose.p, s.p) : 0;
+    const depth = s && (!s.ground || d <= Math.max(10, r * 2)) ? d : null; // ground near the horizon says nothing about scale
+    this.place(zoomPose(pose, this.raycaster.ray.direction.toArray() as Vec3, n, depth));
+  }
+  /** Fly to whatever is under the cursor: an object, or a spot on it or on the ground. */
+  focusAt(ev: { clientX: number; clientY: number }) {
+    const s = this.surfaceHit(ev), sel = this.store.meshSel ? null : this.pick(ev), box = sel ? this.boxOf([sel]) : null;
+    const to = focusPose(this.pose(), s?.p ?? null, box && !box.isEmpty() ? sphere(box) : null);
+    if (to) this.flyTo(to);
+  }
+  private boxOf(sels: Sel[]) { const b = new THREE.Box3(); for (const o of this.objects3D(sels)) b.expandByObject(o); return b; }
+  frameBox(box: THREE.Box3, instant?: boolean) { if (box.isEmpty()) return; const { c, r } = sphere(box); this.flyTo(framePose(this.pose(), c, r), undefined, instant); }
+  frameSelected() { const box = this.boxOf(this.store.selection); this.frameBox(box); return !box.isEmpty(); }
+  /** Show the whole scene. Lights are left out: they hang far above it. */
+  fitAll(instant?: boolean) {
+    const b = new THREE.Box3(), p = this.store.project;
+    for (const o of p.objects) { const e = this.objCache.get(o.id); if (e && o.visible && o.type !== 'light') b.expandByObject(e.obj); }
+    for (const a of p.agents) { const e = this.agentCache.get(a.id); if (e && a.visible) b.expandByObject(e.vis.group); }
+    if (b.isEmpty()) b.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(6, 2, 6));
+    this.frameBox(b, instant);
+  }
   saveCamera() { this.store.project.editor.camera = { p: this.camera.position.toArray() as Vec3, target: this.controls.target.toArray() as Vec3 }; }
 
   // ---------------- sync ----------------
@@ -358,12 +406,12 @@ export class Viewport {
     this.updateMeshEdit();
   }
 
-  selectedObjects3D(): THREE.Object3D[] {
+  private objects3D(sels: Sel[]): THREE.Object3D[] {
     const out: THREE.Object3D[] = [];
-    for (const s of this.store.selection) {
+    for (const s of sels) {
       if (s.kind === 'object') { const e = this.objCache.get(s.id); if (e) out.push(e.obj); }
       if (s.kind === 'agent') { const v = this.agentCache.get(s.id); if (v) out.push(v.vis.group); }
-      if (s.kind === 'joint' || s.kind === 'part') { const v = this.agentCache.get(s.agentId!); const f = s.kind === 'joint' ? v?.vis.frames.get(s.id) : v?.vis.group; if (f) out.push(f); }
+      if (s.kind === 'joint' || s.kind === 'part') { const v = this.agentCache.get(s.agentId!); const f = s.kind === 'joint' ? v?.vis.frames.get(s.id) : v?.vis.pickables.find(m => m.userData.sel?.id === s.id); if (f) out.push(f); }
     }
     return out;
   }
@@ -479,6 +527,15 @@ export class Viewport {
     if (hits[0]) return hits[0].point.toArray() as Vec3;
     return this.planePoint(ev, 'ground');
   }
+  /** The nearest visible surface under the cursor, agents and running simulations included; otherwise the ground. */
+  private surfaceHit(ev: { clientX: number; clientY: number }): { p: Vec3; ground: boolean } | null {
+    this.raycaster.setFromCamera(this.ndc(ev), this.camera);
+    const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
+    const h = this.raycaster.intersectObjects([this.objRoot, this.agentRoot, this.simRoot], true).find(x => (x.object as THREE.Mesh).isMesh && shown(x.object));
+    if (h) return { p: h.point.toArray() as Vec3, ground: false };
+    const g = this.planePoint(ev, 'ground');
+    return g ? { p: g, ground: true } : null;
+  }
   toScreen(p: Vec3) {
     const v = v3t(p).project(this.camera), r = this.renderer.domElement.getBoundingClientRect();
     return { x: ((v.x + 1) / 2) * r.width, y: ((1 - v.y) / 2) * r.height, behind: v.z > 1 };
@@ -492,9 +549,14 @@ export class Viewport {
     this.last = now;
     this.frames++; this.fpsT += dt;
     if (this.fpsT >= 1) { this.fps = this.frames / this.fpsT; this.frames = 0; this.fpsT = 0; }
-    this.controls.update();
+    const fl = this.fly;
+    if (!fl) this.controls.update();
+    else if ((fl.t += dt / FLY_SECONDS) >= 1) fl.end();
+    else this.place(flyPose(fl.a, fl.b, fl.t * fl.t * (3 - 2 * fl.t)));
     for (const f of this.onFrame) f(dt);
     if (this.isOrtho) { const d = this.camera.position.distanceTo(this.controls.target) * 0.45, a = this.persp.aspect; if (Math.abs(this.ortho.top - d) > 1e-3) { Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix(); } }
     this.renderer.render(this.scene, this.camera);
   };
 }
+
+const sphere = (b: THREE.Box3) => ({ c: b.getCenter(new THREE.Vector3()).toArray() as Vec3, r: b.getSize(new THREE.Vector3()).length() / 2 });

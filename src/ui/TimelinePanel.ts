@@ -1,5 +1,6 @@
 // Bottom timeline: ruler + markers, time ranges (first-class, draggable), keyframe tracks.
 import { h, icon, btn, guard, toast, promptDialog } from './dom';
+import { menuItem, menuSep, popover } from './menu';
 import { store } from '../app/Store';
 import { setKey, deleteKeys, shiftKeys, scaleKeys, copyKeys, pasteKeys, describeTarget, type KeyRef, type Clipboard } from '../animation/Timeline';
 import { newRange, uid } from '../model/defaults';
@@ -74,25 +75,29 @@ export class TimelinePanel {
     store.on('project', () => loopBtn.classList.toggle('on', a().loop)); loopBtn.classList.toggle('on', a().loop);
     const collapse = btn('', () => { this.collapsed = !this.collapsed; this.el.classList.toggle('collapsed', this.collapsed); window.dispatchEvent(new Event('resize')); }, { icon: 'down', iconOnly: true, title: 'Collapse / expand timeline', cls: 'small' });
     this.timeEl.textContent = this.timeText();
+    const playBtn = btn('', () => play(1), { icon: 'play', iconOnly: true, title: 'Play / pause (Space)', cls: 'small' });
+    const speed = h('select', { 'aria-label': 'Playback speed', title: 'Playback speed' }, [0.25, 0.5, 1, 2, 4].map(v => h('option', { value: String(v), selected: v === 1 }, `${v}×`)));
+    speed.addEventListener('change', () => { this.sim.speed = +speed.value; });
+    store.on('sim', () => { playBtn.querySelector('svg')!.replaceWith(icon((this.sim.active && !this.sim.paused) || store.playing > 0 ? 'pause' : 'play')); speed.value = String(this.sim.speed); });
+    const settings = h('div', { class: 'menu-fields' },
+      ...num('Frame rate', () => a().fps, v => { if (v < 1 || v > 240) throw new Error('FPS must be between 1 and 240.'); a().fps = v; }, 'Frames per second'),
+      ...num('Start', () => a().start, v => { if (v >= a().end) throw new Error('Start must be before end.'); a().start = v; }, 'Start frame'),
+      ...num('End', () => a().end, v => { if (v <= a().start) throw new Error('End must be after start.'); a().end = v; }, 'End frame'));
+    const more: HTMLButtonElement = btn('', () => popover(more, [settings, menuSep(), menuItem('Scale selected keys…', () => { this.scaleSel(); }, { title: 'Scale the timing of selected keys around the current frame' })], { label: 'Timeline settings', right: true }), { icon: 'dots', iconOnly: true, title: 'Frame rate, start, end and key scaling', cls: 'small' });
     return h('div', { class: 'tl-bar' },
       collapse,
       btn('', () => store.setFrame(a().start), { icon: 'first', iconOnly: true, title: 'Go to start (Shift+←)', cls: 'small' }),
       btn('', () => this.jumpKey(-1), { icon: 'prev', iconOnly: true, title: 'Previous keyframe', cls: 'small' }),
       btn('', () => play(-1), { icon: 'reverse', iconOnly: true, title: 'Play backward', cls: 'small' }),
-      btn('', () => play(1), { icon: 'play', iconOnly: true, title: 'Play forward (Space)', cls: 'small' }),
-      btn('', () => { store.playing = 0; store.emit('sim'); }, { icon: 'pause', iconOnly: true, title: 'Pause', cls: 'small' }),
+      playBtn,
       btn('', () => this.jumpKey(1), { icon: 'next', iconOnly: true, title: 'Next keyframe', cls: 'small' }),
       btn('', () => store.setFrame(a().end), { icon: 'last', iconOnly: true, title: 'Go to end (Shift+→)', cls: 'small' }),
       loopBtn, this.timeEl,
-      ...num('FPS', () => a().fps, v => { if (v < 1 || v > 240) throw new Error('FPS must be between 1 and 240.'); a().fps = v; }, 'Frames per second'),
-      ...num('Start', () => a().start, v => { if (v >= a().end) throw new Error('Start must be before end.'); a().start = v; }, 'Start frame'),
-      ...num('End', () => a().end, v => { if (v <= a().start) throw new Error('End must be after start.'); a().end = v; }, 'End frame'),
-      h('span', { class: 'lbl' }), btn('Key', () => guard(keySelection), { icon: 'key', cls: 'small', title: 'Insert keyframe for the selection (K)' }),
+      h('span', { class: 'tool-sep' }), btn('Key', () => guard(keySelection), { icon: 'key', cls: 'small', title: 'Insert keyframe for the selection (K)' }),
       btn('Range', () => this.addRange(), { icon: 'plus', cls: 'small', title: 'Add a time range starting at the current frame' }),
       btn('Marker', () => this.addMarker(), { icon: 'flag', cls: 'small', title: 'Add a marker at the current frame' }),
-      btn('Scale…', () => this.scaleSel(), { cls: 'small', title: 'Scale the timing of selected keys around the current frame' }),
-      btn('', () => this.fit(), { icon: 'fit', iconOnly: true, cls: 'small', title: 'Zoom to fit' }),
-      this.filter,
+      h('span', { class: 'spacer' }), this.filter, speed,
+      btn('', () => this.fit(), { icon: 'fit', iconOnly: true, cls: 'small', title: 'Zoom to fit' }), more,
     );
   }
 

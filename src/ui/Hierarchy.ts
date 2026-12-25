@@ -1,4 +1,4 @@
-// Scene hierarchy: collections, parenting by drag-and-drop, search, rename, visibility, lock.
+// Scene panel: collections, parenting by drag-and-drop, search, rename, visibility, lock. Limbs start collapsed.
 import { h, icon, clear, guard } from './dom';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
@@ -10,26 +10,45 @@ const typeIcon: Record<string, string> = { mesh: 'cube', zone: 'flag', emitter: 
 export class Hierarchy {
   readonly el = h('div', { id: 'tree', role: 'tree', 'aria-label': 'Scene hierarchy' });
   private body = h('div', { class: 'tree-body' });
-  private search = h('input', { type: 'text', class: 'tree-search', placeholder: 'Search…', 'aria-label': 'Search hierarchy' });
+  private headEl = h('div', { class: 'tree-head' });
+  private search = h('input', { type: 'text', class: 'tree-search', placeholder: 'Search…', 'aria-label': 'Search the scene', hidden: true });
+  private folded = false;
   private collapsed = new Set<string>();
+  private limbs = new Set<string>(); // joints opened to show what is under them
   private renaming: string | null = null;
   private drag: Sel | null = null;
   private pending = false;
 
   constructor() {
-    this.el.append(h('div', { class: 'panel-head' }, 'Hierarchy', h('span', { class: 'spacer' }),
-      h('button', { class: 'node-btn on', title: 'Group selected objects (Ctrl+G)', 'aria-label': 'Group selected objects', onclick: () => guard(groupSelection) }, icon('folder', 14))), this.search, this.body);
+    this.el.append(this.headEl, this.search, this.body);
     this.search.addEventListener('input', () => this.render());
-    store.on('project', () => this.queue()); store.on('selection', () => this.queue());
+    this.search.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); this.toggleSearch(); } });
+    store.on('project', () => this.queue()); store.on('selection', () => { this.reveal(); this.queue(); });
     this.body.addEventListener('dragover', e => e.preventDefault());
     this.body.addEventListener('drop', e => { e.preventDefault(); if (this.drag && (e.target as HTMLElement) === this.body) guard(() => Ops.setParent(this.drag!, null)); this.drag = null; });
     this.render();
   }
   private queue() { if (this.pending) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; this.render(); }); }
 
+  private toggleSearch() {
+    this.search.hidden = !this.search.hidden; this.search.value = ''; this.folded = false;
+    this.render(); if (!this.search.hidden) this.search.focus();
+  }
+  /** Open the limbs above the selected joint or part, so a selection made in the viewport is visible here. */
+  private reveal() {
+    const s = store.active, a = s?.kind === 'joint' || s?.kind === 'part' ? Ops.agentOf(s.agentId) : null; if (!s || !a) return;
+    const parent = (id: string | null | undefined) => a.joints.find(j => j.id === id)?.parentId;
+    this.collapsed.delete('agent:' + a.id);
+    for (let id = s.kind === 'part' ? a.parts.find(x => x.id === s.id)?.jointId : parent(s.id); id; id = parent(id)) { this.limbs.add(id); this.collapsed.delete(id); }
+  }
+
   render() {
     const p = store.project, q = this.search.value.toLowerCase().trim();
-    clear(this.body);
+    this.headEl.replaceChildren(
+      h('button', { class: 'tree-title', 'aria-expanded': String(!this.folded), title: this.folded ? 'Show the scene panel' : 'Fold the scene panel', onclick: () => { this.folded = !this.folded; this.render(); } }, icon(this.folded ? 'chevron' : 'down', 12), 'Scene'),
+      store.selection.filter(s => s.kind === 'object').length > 1 ? h('button', { class: 'node-btn on', title: 'Group selected objects (Ctrl+G)', 'aria-label': 'Group selected objects', onclick: () => guard(groupSelection) }, icon('folder', 14)) : '',
+      h('button', { class: 'node-btn on', title: 'Search', 'aria-label': 'Search the scene', 'aria-expanded': String(!this.search.hidden), onclick: () => this.toggleSearch() }, icon('search', 14)));
+    clear(this.body); this.body.hidden = this.folded; if (this.folded) this.search.hidden = true;
     const match = (n: string) => !q || n.toLowerCase().includes(q);
     // agents
     if (p.agents.length) this.body.append(h('div', { class: 'tree-group' }, 'Agents'));
@@ -50,15 +69,15 @@ export class Hierarchy {
       roots.forEach(o => walk(o, 0));
       if (rows.length) this.body.append(h('div', { class: 'tree-group' }, c), ...rows);
     }
-    if (!p.objects.length && !p.agents.length) this.body.append(h('div', { class: 'empty' }, 'The scene is empty.', h('br'), 'Add shapes from the toolbar on the left, or start from a template.'));
+    if (!p.objects.length && !p.agents.length) this.body.append(h('div', { class: 'empty' }, 'The scene is empty.', h('br'), 'Use Add below, or start from a template.'));
   }
 
-  private row(sel: Sel, name: string, depth: number, opts: { icon?: string; color?: number; hasKids?: boolean; key?: string; visible?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string }) {
-    const key = opts.key ?? sel.id;
+  private row(sel: Sel, name: string, depth: number, opts: { icon?: string; color?: number; hasKids?: boolean; key?: string; limb?: boolean; title?: string; visible?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string }) {
+    const key = opts.key ?? sel.id, set = opts.limb ? this.limbs : this.collapsed, closed = set.has(key) !== !!opts.limb;
     const isSel = store.isSelected(sel.kind, sel.id), isAct = store.active?.id === sel.id;
     const nameEl = this.renaming === sel.id ? this.renameInput(sel, name) : h('span', { class: 'node-name' }, name, opts.meta ? h('span', { style: 'color:var(--text-2);margin-left:6px;font-size:10.5px' }, opts.meta) : null);
     const r = h('div', {
-      class: 'node' + (isSel ? ' sel' : '') + (isAct ? ' active' : '') + (opts.visible === false ? ' hidden-obj' : ''), role: 'treeitem', 'aria-selected': String(isSel), tabIndex: 0,
+      class: 'node' + (isSel ? ' sel' : '') + (isAct ? ' active' : '') + (opts.visible === false ? ' hidden-obj' : ''), role: 'treeitem', 'aria-selected': String(isSel), tabIndex: 0, title: opts.title,
       style: `padding-left:${6 + depth * 14}px`, draggable: opts.drag ? 'true' : undefined,
       onclick: (e: MouseEvent) => { store.select(sel, e.shiftKey || e.ctrlKey || e.metaKey); if (sel.kind === 'joint' || sel.kind === 'agent') store.check('agent'); if (sel.kind === 'object' && Ops.objectOf(sel.id)?.type === 'zone') store.check('objective'); },
       ondblclick: () => { this.renaming = sel.id; this.render(); },
@@ -68,7 +87,7 @@ export class Hierarchy {
       ondragleave: () => r.classList.remove('drop-target'),
       ondrop: (e: DragEvent) => { e.preventDefault(); e.stopPropagation(); r.classList.remove('drop-target'); if (this.drag) guard(() => Ops.setParent(this.drag!, sel)); this.drag = null; },
     },
-      opts.hasKids ? h('button', { class: 'node-twist', 'aria-label': this.collapsed.has(key) ? 'Expand' : 'Collapse', onclick: (e: Event) => { e.stopPropagation(); this.collapsed.has(key) ? this.collapsed.delete(key) : this.collapsed.add(key); this.render(); } }, icon(this.collapsed.has(key) ? 'chevron' : 'down', 12)) : h('span', { class: 'node-twist' }),
+      opts.hasKids ? h('button', { class: 'node-twist', 'aria-label': closed ? 'Expand' : 'Collapse', onclick: (e: Event) => { e.stopPropagation(); set.has(key) ? set.delete(key) : set.add(key); this.render(); } }, icon(closed ? 'chevron' : 'down', 12)) : h('span', { class: 'node-twist' }),
       opts.color !== undefined ? h('span', { class: 'ctl-dot', style: `background:#${opts.color.toString(16).padStart(6, '0')}` }) : opts.icon ? icon(opts.icon, 14) : null,
       nameEl,
       opts.onVis ? h('button', { class: 'node-btn' + (opts.visible === false ? ' on' : ''), title: opts.visible === false ? 'Show' : 'Hide', 'aria-label': opts.visible === false ? 'Show' : 'Hide', onclick: (e: Event) => { e.stopPropagation(); opts.onVis!(); } }, icon(opts.visible === false ? 'eyeoff' : 'eye', 13)) : null,
@@ -92,7 +111,7 @@ export class Hierarchy {
   }
 
   private objRow(o: SceneObject, depth: number, hasKids: boolean) {
-    const role = o.zone ? o.zone.role : undefined;
+    const role = o.zone && !o.name.toLowerCase().includes(o.zone.role) ? o.zone.role : undefined;
     return this.row({ kind: 'object', id: o.id }, o.name, depth, {
       icon: typeIcon[o.type], hasKids, visible: o.visible, locked: o.locked, drag: true, meta: role,
       onVis: () => store.commit(o.visible ? 'Hide' : 'Show', () => { o.visible = !o.visible; }),
@@ -103,7 +122,7 @@ export class Hierarchy {
   private agentRows(a: AgentDef, match: (n: string) => boolean, searching: boolean) {
     const key = 'agent:' + a.id;
     this.body.append(this.row({ kind: 'agent', id: a.id }, a.name, 0, {
-      icon: 'skeleton', hasKids: true, key, visible: a.visible, locked: a.locked, meta: store.project.training.agentId === a.id ? 'training target' : undefined,
+      icon: 'skeleton', hasKids: true, key, visible: a.visible, locked: a.locked, meta: store.project.agents.length > 1 && store.project.training.agentId === a.id ? 'training target' : undefined,
       onVis: () => store.commit(a.visible ? 'Hide agent' : 'Show agent', () => { a.visible = !a.visible; }),
       onLock: () => store.commit(a.locked ? 'Unlock agent' : 'Lock agent', () => { a.locked = !a.locked; }),
     }));
@@ -111,16 +130,14 @@ export class Hierarchy {
     const walk = (pid: string | null, depth: number) => {
       for (const j of a.joints.filter(x => x.parentId === pid)) {
         const kids = a.joints.some(x => x.parentId === j.id) || a.parts.some(x => x.jointId === j.id);
-        if (match(j.name) || !searching) this.body.append(this.row({ kind: 'joint', id: j.id, agentId: a.id }, j.name, depth, { color: ctlColor[j.controlMode], hasKids: kids, drag: true, meta: j.parentId ? (j.kind === 'hinge' ? j.controlMode : `${j.kind} · ${j.controlMode}`) : 'root' }));
-        if (!this.collapsed.has(j.id) || searching) {
+        if (match(j.name) || !searching) this.body.append(this.row({ kind: 'joint', id: j.id, agentId: a.id }, j.name, depth, { color: ctlColor[j.controlMode], hasKids: kids, drag: true, limb: !!j.parentId, title: j.parentId ? `${j.kind} joint, ${j.controlMode === 'ai' ? 'AI' : j.controlMode === 'free' ? 'passive' : j.controlMode}` : 'root joint', meta: j.parentId ? undefined : 'root' }));
+        if (searching || (j.parentId ? this.limbs.has(j.id) : !this.collapsed.has(j.id))) {
           for (const pt of a.parts.filter(x => x.jointId === j.id)) if (match(pt.name) || !searching) this.body.append(this.row({ kind: 'part', id: pt.id, agentId: a.id }, pt.name, depth + 1, { icon: 'cube' }));
           walk(j.id, depth + 1);
         }
       }
     };
     walk(null, 1);
-    const ns = a.sensors.length, na = a.actions.length;
-    this.body.append(h('div', { class: 'node', style: 'padding-left:20px;color:var(--text-2)', onclick: () => store.setMode('experiment') }, h('span', { class: 'node-twist' }), icon('sensor', 14), h('span', { class: 'node-name' }, `${ns} sensor${ns === 1 ? '' : 's'}, ${na} action${na === 1 ? '' : 's'}`)));
   }
 }
 

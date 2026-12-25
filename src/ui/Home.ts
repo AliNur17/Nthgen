@@ -93,7 +93,7 @@ export function newProjectWizard(pm: ProjectManager, initial = 'quadruped') {
     if (pop.value) { const v = parseInt(pop.value, 10); if (!(v >= 2)) throw new Error('Training cannot begin until a population size of at least 2 is set.'); p.training.populationSize = v; }
     if (ep.value) { const v = parseFloat(ep.value); if (!(v > 0)) throw new Error('Episode length must be positive.'); p.training.episodeSeconds = v; }
     if (sel.id !== 'blank') p.editor.checklist = Object.fromEntries(CHECKLIST.map(([k]) => [k, false]));
-    pm.confirmDiscard().then(ok => { if (!ok) return; m.close(); pm.load(p, true); toast(`Created “${n}”. Follow the checklist in the corner to get started.`, 'success'); });
+    pm.confirmDiscard().then(ok => { if (!ok) return; m.close(); pm.load(p, true); toast(`Created “${n}”. Follow the hints above the tools to get started.`, 'success'); });
     return false;
   });
   renderGrid(); renderDetail();

@@ -38,19 +38,33 @@ Visitors' projects stay in their own browser (localStorage); nothing is sent to 
 
 ## Using it
 
-1. **Project mode**: pick a template (Blank, Quadruped, Biped, Flapper, Car, Reacher, Balancer, Obstacle avoidance, Custom goal) or open a saved project. Each template card shows a side view of its real geometry, its difficulty, what it learns, what it controls and what to try changing first.
-2. **Build**: add primitives or import a model (.obj, .glb, .gltf; each part becomes its own object), draw points/lines/polygons on a chosen drawing plane (with exact coordinate entry), sketch walls, paths and regions freehand, and drag out objectives (goal, hazard, reward, penalty, boundary, finish, spawn, path). Select a mesh and press **Tab** to edit points, edges and faces (extrude, inset, fill, connect, subdivide, merge, dissolve, mirror, spin, flip/recalculate normals).
-3. **Rig**: build any body you like from your own objects. In Rig mode every object shows its **centre-of-mass node**. With the Joint tool, click an object to make it the first body. With a body selected, click another object to connect them **centre to centre**: it becomes a new body with its node at its centre of mass and its pivot where the two meet. The inspector offers the same actions as **Make body** and **Connect to body…**. Each joint is a **hinge** (1 axis), **ball** (3 axes) or **slider** (linear), with its own pivot, limits, motor and control mode (gray stiff, blue AI, yellow timeline, green hybrid, white passive; orange = selected). Marker shapes tell the types apart: sphere hinge, octahedron ball, cube slider. A pivot away from the node shows as a small white dot: click it (Select or Joint tool) to get a move handle and drag it, or use **Drag in viewport** in the inspector. With **Snap** on, the dragged axis lands on the grid lines you see (world grid, the grid size in the viewport bar). You can also place bare joints, weld objects onto a body, mirror limbs, or convert a line structure into a skeleton.
+The 3D view fills the window and everything else floats over it: the **Scene** panel (left), the tools for the current mode (bottom), and the settings of whatever is selected (right). File actions are under the project name; preferences, help and the command palette are under **⋯**; snap, shading, overlays and statistics are under **View**.
+
+1. **Home** (the logo, top left): pick a template (Blank, Quadruped, Biped, Flapper, Car, Reacher, Balancer, Obstacle avoidance, Custom goal) or open a saved project. Each template card shows a side view of its real geometry, its difficulty, what it learns, what it controls and what to try changing first.
+2. **Build**: add primitives or import a model from **Add** (.obj, .glb, .gltf; each part becomes its own object). From **Draw**, draw points/lines/polygons on a chosen drawing plane (with exact coordinate entry), sketch walls, paths and regions freehand, and drag out objectives (goal, hazard, reward, penalty, boundary, finish, spawn, path). Select a mesh and press **Tab** to edit points, edges and faces (extrude, inset, fill, connect, subdivide, merge, dissolve, mirror, spin, flip/recalculate normals).
+3. **Rig**: build any body you like from your own objects. In Rig mode every object shows its **centre-of-mass node**. With the Joint tool, click an object to make it the first body. With a body selected, click another object to connect them **centre to centre**: it becomes a new body with its node at its centre of mass and its pivot where the two meet. The object's **Use as…** menu offers the same actions: **New body** and **Body joined to another…**. Each joint is a **hinge** (1 axis), **ball** (3 axes) or **slider** (linear), with its own pivot, limits, motor and control mode (gray stiff, blue AI, yellow timeline, green hybrid, white passive; orange = selected). Marker shapes tell the types apart: sphere hinge, octahedron ball, cube slider. A pivot away from the node shows as a small white dot: click it (Select or Joint tool) to get a move handle and drag it, or use **Drag in viewport** in the inspector. With **Snap** on, the dragged axis lands on the grid lines you see (world grid, the grid size in the View menu). You can also place bare joints, weld objects onto a body, mirror limbs, or convert a line structure into a skeleton.
 4. **Animate**: keyframe objects (position/rotation) and joint angles, define **time ranges** (drag to move, drag the edges to resize, double-click to rename) and markers. Ranges switch objects, joints, emitters and reward rules on and off during an episode.
 5. **Experiment**: sensors (13 types), actions (12 types, including **thrust**: a brain-controlled push on any single body, stiff joints included, that moves the whole model; its flame starts at a **mount** point, by default on the surface opposite the push, and a mount off the push axis also twists the body), reward rules (14 types including a safe formula), failure conditions, spawn randomisation, physics settings. **Run preview** simulates the agent live, with sensor, action, joint-angle and per-rule reward readouts. **Manual test** is the motion test: drive every action with sliders, and pose **any joint axis directly**, even ones no action controls (double-click a slider to release it). It needs no sensors, actions or rewards, so you can check what a body can physically do before setting up training.
 6. **Train**: genetic algorithm, evolution strategy or NEAT-style evolution. Start, pause, resume, stop, restart, skip a generation, continue from the champion. Watch the best individual, a random one, up to 24 at once, or the champion, each replayed with the exact seed it was scored with. Save runs and push the champion brain into the agent.
 7. **Analyze**: fitness, success rates, fitness distribution, reward breakdown, outcomes, action and sensor usage, diversity, timing. Pick any generation, compare saved runs, export CSV/JSON. The **brain viewer** shows the real network: click a connection to re-weight or disable it, watch live activations during a simulation, and save the edited brain into the agent.
 
-A first-run tour (reopen from Help) and a getting-started checklist walk you through this loop on a sample walker.
+A first-run tour (reopen it from **⋯**) and one-line hints above the tools walk you through this loop on a sample walker.
 
 ### Mouse
 
-Left click selects (Shift adds). Dragging empty space with the Select or Joint tool orbits, as do middle-drag and Alt+left-drag anywhere; right-drag pans, wheel zooms. In the timeline, Ctrl+wheel zooms time and Shift+wheel scrolls it.
+Everything about the view can be done with the mouse alone:
+
+| | |
+|---|---|
+| Click | Select (Shift adds) |
+| Drag | Orbit, in every tool where dragging has no other use, even when the drag starts on an object |
+| Right-drag | Pan |
+| Wheel | Zoom toward the cursor |
+| Double-click | Fly to an object, or to a spot on the ground |
+| Right-click | Menu: focus, fit all, standard views, duplicate, hide, delete |
+| Axis ball (top right) | Drag to orbit; click an axis to look along it, click again for the other side |
+
+Dragging draws a selection box with the Box select tool and in mesh edit mode, and draws with Freehand and Objective. Middle-drag and Alt+left-drag orbit there too. In the timeline, Ctrl+wheel zooms time and Shift+wheel scrolls it.
 
 ### Keyboard shortcuts
 
@@ -97,10 +111,11 @@ src/
   particles/    ParticleSystem.ts: GPU point particles with presets and event triggers
   persistence/  Serializer.ts (migrations), ProjectStorage.ts (IndexedDB + recovery), ModelImport.ts (OBJ/glTF), csv.ts
   templates/    the nine starter projects
-  editor/       Viewport.ts (three.js), Tools.ts (pointer tools, gizmos), MeshEditOps.ts, AgentVisual.ts
+  editor/       Viewport.ts (three.js), nav.ts (camera maths), Tools.ts (pointer tools, gizmos), AxisBall.ts,
+                MeshEditOps.ts, AgentVisual.ts
   app/          Store (state, undo/redo, events), Commands (registry, shortcuts, palette), Ops, SimController,
                 ProjectManager, App (shell)
-  ui/           Hierarchy, Inspector, Cards, TimelinePanel, ExperimentPanel, TrainPanel, AnalyzePanel, Charts, Home, Onboarding
+  ui/           dock.ts (which tools each mode shows), Toolbar, menu.ts (popovers), Hierarchy, Inspector, Cards, TimelinePanel, ExperimentPanel, TrainPanel, AnalyzePanel, Charts, Home, Onboarding
 ```
 
 - **Stack**: TypeScript, Vite, three.js for rendering, Rapier (WASM) for physics, vanilla DOM for UI (no framework).

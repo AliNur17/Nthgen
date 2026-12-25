@@ -10,7 +10,7 @@ export function enterEditMode() {
   const s = store.active;
   const o = s?.kind === 'object' ? objectOf(s.id) : null;
   if (!o || o.type !== 'mesh' || !o.mesh) throw new Error('This operation requires an active mesh. Select a mesh object first.');
-  if (o.locked) throw new Error('This object is locked. Unlock it in the hierarchy to edit it.');
+  if (o.locked) throw new Error('This object is locked. Unlock it in the Scene panel to edit it.');
   if (store.mode !== 'build') store.setMode('build');
   store.meshSel = { objectId: o.id, mode: store.meshSel?.mode ?? 'vertex', verts: new Set() };
   store.emit('meshsel');

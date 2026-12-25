@@ -1,13 +1,15 @@
-// Application shell: layout, mode switching, commands & shortcuts, top bar, viewport chrome, status.
+// Application shell: layout, mode switching, commands & shortcuts, top bar, floating viewport chrome, menus.
 import { store } from './Store';
 import { Commands, type Command } from './Commands';
 import { ProjectManager, CHECKLIST } from './ProjectManager';
 import { SimController } from './SimController';
 import * as Ops from './Ops';
-import { h, clear, btn, icon, modal, toast, guard, checkField, numField } from '../ui/dom';
-import { Viewport, type DrawPlane } from '../editor/Viewport';
+import { h, clear, btn, icon, modal, toast, guard, checkField, numField, openSection } from '../ui/dom';
+import { menuItem, menuSep, popover, closeMenu } from '../ui/menu';
+import { Viewport, type DrawPlane, type Shading, type ViewName } from '../editor/Viewport';
+import { AxisBall } from '../editor/AxisBall';
 import { Tools, type ToolId } from '../editor/Tools';
-import { Toolbar, type ToolItem } from '../ui/Toolbar';
+import { Toolbar } from '../ui/Toolbar';
 import { Hierarchy, groupSelection } from '../ui/Hierarchy';
 import { Inspector } from '../ui/Inspector';
 import { TimelinePanel, keySelection } from '../ui/TimelinePanel';
@@ -31,6 +33,8 @@ const MODES: [AppMode, string, string][] = [
   ['train', 'Train', 'Evolve brains and watch them improve'],
   ['analyze', 'Analyze', 'Charts, run comparison and the neural network'],
 ];
+const modeTip = (m: AppMode) => { const i = MODES.findIndex(x => x[0] === m); return `${MODES[i][2]} (Alt+${i + 1})`; };
+const VIEWS: [string, ViewName][] = [['Front', 'front'], ['Right', 'right'], ['Top', 'top'], ['Back', 'back'], ['Left', 'left'], ['3D', 'persp']];
 
 export class App {
   readonly cmds = new Commands();
@@ -39,18 +43,19 @@ export class App {
   private root = h('div', { id: 'app' });
   private side = h('div', { id: 'side', role: 'complementary', 'aria-label': 'Properties' });
   private vpWrap = h('div', { id: 'viewport-wrap' });
-  private vpBar = h('div', { class: 'vp-bar', role: 'toolbar', 'aria-label': 'Viewport options' });
+  private options = h('div', { class: 'tool-options', role: 'toolbar', 'aria-label': 'Tool options' });
   private guide = h('div', { class: 'guide', role: 'status', 'aria-live': 'polite' });
-  private status = h('div', { id: 'status', role: 'status' });
-  private checklistEl = h('div', { class: 'checklist' });
+  private alerts = h('div', { class: 'alerts' });
+  private stats = h('div', { class: 'menu-stats' });
   private bottom = h('div', { id: 'bottom' });
   private sideTab: 'inspector' | 'mode' = 'inspector';
-  private checklistHidden = false;
+  private sideShown = '';
+  private stepsHidden = false;
   private inspector!: Inspector; private exp!: ExperimentPanel; private train!: TrainPanel; private analyze!: AnalyzePanel; private home!: Home; private timeline!: TimelinePanel; private test!: TestPanel;
 
   mount(host: HTMLElement) {
     host.append(this.root);
-    const main = h('div', { id: 'main', role: 'main' }, this.vpBar, this.vpWrap, this.bottom);
+    const main = h('div', { id: 'main', role: 'main' }, this.vpWrap);
     this.vp = new Viewport(this.vpWrap, store);
     this.tools = new Tools(this.vp);
     this.sim = new SimController(this.vp);
@@ -63,11 +68,13 @@ export class App {
     this.timeline = new TimelinePanel(this.sim);
     this.test = new TestPanel(this.sim);
     this.bottom.append(this.timeline.el);
-    this.vpWrap.append(this.guide, this.viewGizmo(), this.test.el, this.checklistEl);
     this.registerCommands();
-    const toolbar = new Toolbar(this.cmds, this.toolItems());
-    const tree = new Hierarchy();
-    this.root.append(this.topBar(), toolbar.el, tree.el, main, this.side, this.status);
+    const toolbar = new Toolbar(this.cmds, () => 'tool.' + this.tools.tool);
+    const viewBtn = btn('View', () => popover(viewBtn, this.viewMenu(), { label: 'View options', right: true }), { icon: 'eye', cls: 'float', title: 'Snap, shading, overlays and statistics' });
+    main.append(
+      h('div', { id: 'left' }, new Hierarchy().el, this.test.el), new AxisBall(this.vp).el, this.side,
+      h('div', { id: 'dock' }, this.guide, this.options, toolbar.el), h('div', { id: 'corner' }, this.alerts, viewBtn));
+    this.root.append(this.topBar(), main, this.bottom);
     this.cmds.bindKeyboard();
 
     // viewport <-> store
@@ -77,7 +84,9 @@ export class App {
       const k = store.active?.kind;
       if (k === 'agent' || k === 'joint' || k === 'part') store.check('agent');
       if (k === 'object' && Ops.objectOf(store.active!.id)?.zone) store.check('objective');
-      if (k && ['object', 'joint', 'part', 'agent', 'range', 'marker'].includes(k) && this.sideTab !== 'inspector') { this.sideTab = 'inspector'; this.layoutSide(); }
+      if (!k) this.sideTab = 'mode';
+      else if (['object', 'joint', 'part', 'agent', 'range', 'marker'].includes(k)) this.sideTab = 'inspector';
+      this.layoutSide();
       this.refreshChrome();
     });
     store.on('frame', () => { if (!this.sim.active) this.vp.updatePose(); });
@@ -89,9 +98,10 @@ export class App {
     store.on('prefs', () => this.applyPrefs());
     store.on('tool', () => this.refreshChrome());
     this.tools.onChange = () => this.refreshChrome();
-    this.vp.controls.addEventListener('end', () => this.vp.saveCamera());
+    this.tools.onContext = e => this.contextMenu(e);
     this.pm.onBeforeLoad = () => { this.sim.stop(); if (this.tc.session.running || this.tc.state === 'paused') this.tc.session.stop(); this.tools.setTool('select'); };
-    store.on('saved', () => { const c = store.project.editor.camera; this.vp.camera.position.set(...c.p); this.vp.controls.target.set(...c.target); this.vp.controls.update(); this.vp.sync(); if (store.dirty) this.vp.fitAll(); });
+    this.pm.onLoaded = () => { this.stepsHidden = false; this.vp.restoreCamera(); this.vp.sync(); if (store.dirty) this.vp.fitAll(true); };
+    this.pm.onBeforeSave = () => this.vp.saveCamera();
     setInterval(() => this.refreshStatus(), 1000);
     this.applyPrefs();
     this.layout();
@@ -103,73 +113,68 @@ export class App {
   // ---------------- layout ----------------
   private layout() {
     const m = store.mode;
+    closeMenu();
     if (this.sim.active && (m === 'project' || m === 'analyze')) { /* keep sims; they resume when returning */ this.sim.paused = true; }
+    this.root.dataset.mode = m; // the stylesheet hides the floating panels where there is no 3D view
     this.vpWrap.querySelectorAll('.home, .analyze').forEach(e => e.remove());
     if (m === 'project') { this.vpWrap.append(this.home.el); this.home.render(); }
     if (m === 'analyze') { this.vpWrap.append(this.analyze.el); this.analyze.render(); }
-    this.bottom.style.display = m === 'project' || m === 'analyze' ? 'none' : '';
-    this.timeline.el.classList.toggle('tall', m === 'animate');
+    this.bottom.hidden = m !== 'animate';
     if (m === 'rig') { this.vp.overlays.skeleton = true; this.vp.overlays.limits = true; }
     if (m !== 'build' && store.meshSel) exitEditMode();
     this.sideTab = m === 'experiment' || m === 'train' ? 'mode' : 'inspector';
-    this.layoutSide();
+    this.layoutSide(true);
     this.refreshTop();
     this.refreshChrome();
     requestAnimationFrame(() => { this.vp.resize(); this.timeline.draw(); });
   }
-  private layoutSide() {
-    const m = store.mode;
+  /** The side panel shows the mode's own panel, the selection's inspector, both as tabs, or nothing. */
+  private layoutSide(force = false) {
+    const m = store.mode, modePanel = m === 'experiment' ? this.exp : m === 'train' ? this.train : null, sel = store.selection.length > 0;
+    const showMode = !!modePanel && (this.sideTab === 'mode' || !sel), key = `${m}|${showMode}|${sel}`;
+    if (key === this.sideShown && !force) return; // the panels redraw themselves
+    this.sideShown = key;
     clear(this.side);
-    const modePanel = m === 'experiment' ? this.exp : m === 'train' ? this.train : null;
-    if (modePanel) {
-      const tab = (id: 'inspector' | 'mode', label: string) => h('button', { class: 'side-tab' + (this.sideTab === id ? ' on' : ''), role: 'tab', 'aria-selected': String(this.sideTab === id), onclick: () => { this.sideTab = id; this.layoutSide(); } }, label);
-      this.side.append(h('div', { class: 'side-tabs', role: 'tablist' }, tab('mode', m === 'experiment' ? 'Experiment' : 'Training'), tab('inspector', 'Inspector')));
+    this.side.hidden = !modePanel && !sel;
+    if (modePanel && sel) {
+      const tab = (id: 'inspector' | 'mode', label: string) => { const on = showMode === (id === 'mode'); return h('button', { class: 'side-tab' + (on ? ' on' : ''), role: 'tab', 'aria-selected': String(on), onclick: () => { this.sideTab = id; this.layoutSide(); } }, label); };
+      this.side.append(h('div', { class: 'side-tabs', role: 'tablist' }, tab('mode', m === 'experiment' ? 'Experiment' : 'Training'), tab('inspector', 'Selection')));
     }
-    if (modePanel && this.sideTab === 'mode') { this.side.append(modePanel.el); modePanel.render(); }
-    else { this.side.append(this.inspector.el); this.inspector.render(); }
+    if (showMode) { this.side.append(modePanel!.el); modePanel!.render(); }
+    else if (sel) { this.side.append(this.inspector.el); this.inspector.render(); }
   }
 
   // ---------------- top bar ----------------
-  private nameEl = h('button', { class: 'proj-name', title: 'Rename project' });
+  private nameEl = h('button', { class: 'proj-name', title: 'Project menu', 'aria-haspopup': 'true', 'aria-expanded': 'false' });
   private modesEl = h('div', { class: 'modes', role: 'tablist', 'aria-label': 'Modes' });
-  private undoBtn!: HTMLButtonElement; private redoBtn!: HTMLButtonElement;
-  private trainPill = h('button', { class: 'train-pill', title: 'Training status: click to open Train mode', onclick: () => store.setMode('train') });
+  private undoBtn!: HTMLButtonElement; private redoBtn!: HTMLButtonElement; private saveBtn!: HTMLButtonElement; private playBtn!: HTMLButtonElement;
+  private trainPill = h('button', { class: 'train-pill', hidden: true, onclick: () => store.setMode('train') });
   private topBar() {
-    this.nameEl.onclick = () => this.pm.rename();
-    this.undoBtn = btn('', () => this.cmds.run('edit.undo'), { icon: 'undo', iconOnly: true, title: 'Undo', shortcut: 'Ctrl+Z' });
-    this.redoBtn = btn('', () => this.cmds.run('edit.redo'), { icon: 'redo', iconOnly: true, title: 'Redo', shortcut: 'Ctrl+Y' });
-    const playBtn = btn('', () => this.cmds.run('sim.play'), { icon: 'play', iconOnly: true, title: 'Play / pause simulation preview', shortcut: 'Space' });
-    const stopBtn = btn('', () => this.cmds.run('sim.stop'), { icon: 'stop', iconOnly: true, title: 'Stop simulation', shortcut: 'Esc' });
-    const speed = h('select', { 'aria-label': 'Playback speed', title: 'Simulation & playback speed', style: 'width:auto' }, [0.25, 0.5, 1, 2, 4].map(v => h('option', { value: String(v), selected: v === 1 }, `${v}×`)));
-    speed.addEventListener('change', () => { this.sim.speed = +speed.value; });
-    for (const [m, label, tip] of MODES) this.modesEl.append(h('button', { role: 'tab', 'data-mode': m, title: `${tip} (Alt+${MODES.findIndex(x => x[0] === m) + 1})`, onclick: () => store.setMode(m) }, label));
-    store.on('sim', () => { const p = playBtn.querySelector('svg'); if (p) p.replaceWith(icon(this.sim.active && !this.sim.paused || store.playing ? 'pause' : 'play')); });
+    const run = (id: string) => () => this.cmds.run(id), cmd = (label: string, id: string, ic?: string) => menuItem(label, run(id), { icon: ic, keys: this.cmds.get(id)?.keys });
+    this.nameEl.onclick = () => popover(this.nameEl, [
+      cmd('New experiment…', 'file.new', 'plus'), cmd('Open…', 'file.open', 'open'), menuSep(),
+      cmd('Save', 'file.save', 'save'), cmd('Save as…', 'file.saveAs'), cmd('Rename…', 'file.rename'), cmd('Project settings…', 'file.settings', 'gear'), menuSep(),
+      cmd('Import project file…', 'file.import', 'upload'), cmd('Export project file', 'file.export', 'download')], { label: 'Project menu' });
+    this.undoBtn = btn('', run('edit.undo'), { icon: 'undo', iconOnly: true, cls: 'ghost', title: 'Undo', shortcut: 'Ctrl+Z' });
+    this.redoBtn = btn('', run('edit.redo'), { icon: 'redo', iconOnly: true, cls: 'ghost', title: 'Redo', shortcut: 'Ctrl+Y' });
+    this.saveBtn = btn('Save', run('file.save'), { cls: 'small', title: 'Save your changes', shortcut: 'Ctrl+S' });
+    this.playBtn = btn('', run('sim.play'), { icon: 'play', iconOnly: true, title: 'Play / pause', shortcut: 'Space' });
+    const more: HTMLButtonElement = btn('', () => popover(more, [
+      cmd('Find a command…', 'app.palette', 'cmd'), cmd('Preferences…', 'app.prefs', 'gear'), menuSep(), cmd('Help & shortcuts', 'app.help', 'help'), cmd('Take the tour', 'app.tour')], { label: 'More', right: true }), { icon: 'dots', iconOnly: true, cls: 'ghost', title: 'Commands, preferences and help' });
+    for (const [m, label] of MODES) if (m !== 'project') this.modesEl.append(h('button', { role: 'tab', 'data-mode': m, title: modeTip(m), onclick: () => store.setMode(m) }, label));
     return h('div', { id: 'topbar', role: 'banner' },
-      h('span', { class: 'brand' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }), 'Nthgen'), this.nameEl,
-      btn('', () => this.cmds.run('file.new'), { icon: 'plus', iconOnly: true, title: 'New experiment' }),
-      btn('', () => this.cmds.run('file.open'), { icon: 'open', iconOnly: true, title: 'Open project', shortcut: 'Ctrl+O' }),
-      btn('', () => this.cmds.run('file.save'), { icon: 'save', iconOnly: true, title: 'Save', shortcut: 'Ctrl+S' }),
-      this.fileMenu(),
-      h('span', { class: 'top-sep' }), this.undoBtn, this.redoBtn, h('span', { class: 'top-sep' }),
-      this.modesEl, h('span', { class: 'spacer' }),
-      playBtn, stopBtn, speed, this.trainPill, h('span', { class: 'top-sep' }),
-      btn('', () => this.cmds.palette(), { icon: 'cmd', iconOnly: true, title: 'Command palette', shortcut: 'Ctrl+K' }),
-      btn('', () => this.prefsDialog(), { icon: 'gear', iconOnly: true, title: 'Preferences' }),
-      btn('', () => this.helpDialog(), { icon: 'help', iconOnly: true, title: 'Help & shortcuts', shortcut: 'F1' }));
-  }
-  private fileMenu() {
-    const d = h('details', { class: 'menu' });
-    const item = (label: string, id: string) => h('button', { class: 'menu-item', onclick: () => { d.open = false; this.cmds.run(id); } }, label, this.cmds.get(id)?.keys ? h('kbd', {}, this.cmds.get(id)!.keys!) : null);
-    d.append(h('summary', { class: 'btn icon-only', title: 'File menu', 'aria-label': 'File menu' }, icon('dots')),
-      h('div', { class: 'menu-pop' }, item('Save as…', 'file.saveAs'), item('Rename…', 'file.rename'), item('Projects…', 'file.open'), item('Export file', 'file.export'), item('Import file…', 'file.import'), item('Import OBJ mesh…', 'add.obj')));
-    document.addEventListener('pointerdown', e => { if (!d.contains(e.target as Node)) d.open = false; });
-    return d;
+      h('div', { class: 'top-group' }, h('button', { class: 'brand', 'data-mode': 'project', title: modeTip('project'), 'aria-label': 'Home', onclick: () => store.setMode('project') }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' })), this.nameEl, this.undoBtn, this.redoBtn, this.saveBtn),
+      this.modesEl, h('div', { class: 'top-group end' }, this.trainPill, this.playBtn, more));
   }
   private refreshTop() {
-    const p = store.project;
-    this.nameEl.replaceChildren(h('span', {}, p.meta.name), store.dirty ? h('span', { class: 'dirty-dot', title: 'Unsaved changes' }) : '');
+    const p = store.project, live = (this.sim.active && !this.sim.paused) || !!store.playing;
+    this.nameEl.replaceChildren(h('span', {}, p.meta.name), icon('down', 12));
     this.modesEl.querySelectorAll('button').forEach(b => { const on = b.dataset.mode === store.mode; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); });
-    if (this.undoBtn) { this.undoBtn.disabled = !store.canUndo(); this.undoBtn.title = store.canUndo() ? `Undo ${store.undoLabel()} (Ctrl+Z)` : 'Nothing to undo'; this.redoBtn.disabled = !store.canRedo(); this.redoBtn.title = store.canRedo() ? `Redo ${store.redoLabel()} (Ctrl+Y)` : 'Nothing to redo'; }
+    this.saveBtn.hidden = !store.dirty;
+    this.undoBtn.disabled = !store.canUndo(); this.undoBtn.title = store.canUndo() ? `Undo ${store.undoLabel()} (Ctrl+Z)` : 'Nothing to undo';
+    this.redoBtn.disabled = !store.canRedo(); this.redoBtn.title = store.canRedo() ? `Redo ${store.redoLabel()} (Ctrl+Y)` : 'Nothing to redo';
+    this.playBtn.hidden = (store.mode === 'project' || store.mode === 'analyze') && !this.sim.active;
+    this.playBtn.querySelector('svg')!.replaceWith(icon(live ? 'pause' : 'play'));
     document.title = `${store.dirty ? '• ' : ''}${p.meta.name} · Nthgen`;
   }
 
@@ -178,109 +183,112 @@ export class App {
   private refreshChrome() {
     if (this.chromePending) return;
     this.chromePending = true;
-    requestAnimationFrame(() => { this.chromePending = false; this.refreshTop(); this.renderVpBar(); this.renderGuide(); this.renderChecklist(); this.refreshStatus(); });
+    requestAnimationFrame(() => { this.chromePending = false; this.refreshTop(); this.renderOptions(); this.renderGuide(); this.refreshStatus(); });
   }
-  private renderVpBar() {
-    const t = this.tools, vp = this.vp;
-    clear(this.vpBar);
+  /** Settings of the current drawing tool, above the dock; nothing for the other tools. */
+  private renderOptions() {
+    const t = this.tools, out: (Node | string)[] = [];
     const sel = <T extends string>(label: string, value: T, opts: [T, string][], on: (v: T) => void, title = label) => { const s = h('select', { 'aria-label': label, title }, opts.map(([v, l]) => h('option', { value: v, selected: v === value }, l))); s.addEventListener('change', () => on(s.value as T)); return s; };
-    const drawing = t.isDrawing || t.tool === 'freehand' || t.tool === 'objective' || t.tool === 'measure';
-    if (drawing || t.tool === 'joint') {
-      this.vpBar.append(h('span', { class: 'lbl' }, 'Plane'), sel<DrawPlane>('Drawing plane', t.plane, [['ground', 'Ground'], ['top', 'Top (XZ at height)'], ['front', 'Front (XY)'], ['side', 'Side (ZY)'], ['camera', 'Camera-facing']], v => { t.plane = v; this.refreshChrome(); }, 'Plane that clicks are projected onto'));
-      if (t.plane !== 'ground' && t.plane !== 'camera') { const lv = h('input', { type: 'number', value: String(t.planeLevel), step: '0.25', 'aria-label': 'Plane offset', title: 'Plane offset along its normal' }); lv.addEventListener('change', () => { t.planeLevel = +lv.value || 0; }); this.vpBar.append(lv); }
-    }
-    if (t.tool === 'objective') this.vpBar.append(h('span', { class: 'lbl' }, 'Role'), sel<ZoneRole>('Objective role', t.objectiveRole, [['goal', 'Goal'], ['hazard', 'Hazard'], ['reward', 'Reward zone'], ['penalty', 'Penalty zone'], ['boundary', 'Boundary'], ['finish', 'Finish line'], ['spawn', 'Spawn area'], ['path', 'Path']], v => { t.objectiveRole = v; this.refreshChrome(); }));
+    if (t.tool === 'objective') out.push(h('span', { class: 'lbl' }, 'Role'), sel<ZoneRole>('Objective role', t.objectiveRole, [['goal', 'Goal'], ['hazard', 'Hazard'], ['reward', 'Reward zone'], ['penalty', 'Penalty zone'], ['boundary', 'Boundary'], ['finish', 'Finish line'], ['spawn', 'Spawn area'], ['path', 'Path']], v => { t.objectiveRole = v; this.refreshChrome(); }));
     if (t.isDrawing) {
+      out.push(h('span', { class: 'lbl' }, 'Plane'), sel<DrawPlane>('Drawing plane', t.plane, [['ground', 'Ground'], ['top', 'Top (XZ at height)'], ['front', 'Front (XY)'], ['side', 'Side (ZY)'], ['camera', 'Camera-facing']], v => { t.plane = v; this.refreshChrome(); }, 'Plane that clicks are projected onto'));
+      if (t.plane !== 'ground' && t.plane !== 'camera') { const lv = h('input', { type: 'number', value: String(t.planeLevel), step: '0.25', 'aria-label': 'Plane offset', title: 'Plane offset along its normal' }); lv.addEventListener('change', () => { t.planeLevel = +lv.value || 0; }); out.push(lv); }
       const xyz = [0, 0, 0].map((_, i) => h('input', { type: 'number', step: '0.25', value: '0', 'aria-label': 'XYZ'[i] + ' coordinate', title: 'XYZ'[i] }));
-      this.vpBar.append(h('span', { class: 'lbl' }, 'Point'), ...xyz,
+      out.push(h('span', { class: 'lbl' }, 'Point'), ...xyz,
         btn('Add', () => guard(() => { const v = xyz.map(x => parseFloat(x.value)); if (v.some(x => !Number.isFinite(x))) throw new Error('Enter numbers for X, Y and Z.'); t.addTypedPoint(v as Vec3); }), { cls: 'small', title: 'Add a point at exact coordinates' }));
-      if (t.draft.length) this.vpBar.append(btn('Finish', () => guard(() => t.finishDraft(false)), { cls: 'small primary', shortcut: 'Enter' }), btn('Close loop', () => guard(() => t.finishDraft(true)), { cls: 'small', shortcut: 'Shift+Enter' }), btn('Cancel', () => t.cancelDraft(), { cls: 'small', shortcut: 'Esc' }));
+      if (t.draft.length) out.push(btn('Finish', () => guard(() => t.finishDraft(false)), { cls: 'small primary', shortcut: 'Enter' }), btn('Close loop', () => guard(() => t.finishDraft(true)), { cls: 'small', shortcut: 'Shift+Enter' }), btn('Cancel', () => t.cancelDraft(), { cls: 'small', shortcut: 'Esc' }));
     }
-    const snap = btn('Snap', () => { store.prefs.snap = !store.prefs.snap; store.savePrefs(); this.refreshChrome(); }, { icon: 'grid', cls: 'small' + (store.prefs.snap ? ' on' : ''), title: 'Snap to grid' });
-    const grid = h('input', { type: 'number', value: String(store.prefs.gridSize), step: '0.05', min: '0.01', 'aria-label': 'Grid size', title: 'Grid snap size (m)' });
-    grid.addEventListener('change', () => { const v = +grid.value; if (v > 0) { store.prefs.gridSize = v; store.savePrefs(); } });
-    this.vpBar.append(h('span', { class: 'spacer' }), snap, grid,
-      sel('Shading', vp.shading, [['material', 'Material'], ['solid', 'Solid'], ['wire', 'Wireframe']], v => { vp.shading = v; vp.sync(); }),
-      this.overlayMenu(),
-      btn('', () => { vp.setOrtho(!vp.isOrtho); this.refreshChrome(); }, { icon: 'cube', iconOnly: true, cls: 'small' + (vp.isOrtho ? ' on' : ''), title: 'Orthographic view', shortcut: 'Numpad5' }),
-      btn('', () => this.cmds.run('view.frame'), { icon: 'frame', iconOnly: true, cls: 'small', title: 'Frame selected', shortcut: 'F' }),
-      btn('', () => this.cmds.run('view.fit'), { icon: 'fit', iconOnly: true, cls: 'small', title: 'Fit all', shortcut: 'Home' }));
-  }
-  private overlayMenu() {
-    const vp = this.vp, d = h('details', { class: 'menu' });
-    const names: [keyof typeof vp.overlays, string][] = [['grid', 'Grid'], ['axes', 'Axes'], ['skeleton', 'Skeleton & joints'], ['limits', 'Joint limits'], ['collision', 'Collision shapes'], ['sensors', 'Sensor rays'], ['rewards', 'Reward targets'], ['particles', 'Particles'], ['paths', 'Agent trails']];
-    d.append(h('summary', { class: 'btn small', title: 'Overlays' }, icon('eye'), h('span', {}, 'Overlays')),
-      h('div', { class: 'menu-pop right' }, names.map(([k, l]) => { const cb = h('input', { type: 'checkbox', checked: vp.overlays[k] }); cb.addEventListener('change', () => { vp.overlays[k] = cb.checked; vp.sync(); vp.updateOverlays(); }); return h('label', { class: 'menu-item' }, cb, l); })));
-    return d;
-  }
-  private viewGizmo() {
-    const b = (l: string, v: Parameters<Viewport['setView']>[0], k: string) => h('button', { title: `${l} view (${k})`, 'aria-label': `${l} view`, onclick: () => { this.vp.setView(v); this.refreshChrome(); } }, l);
-    return h('div', { class: 'view-gizmo', role: 'group', 'aria-label': 'View presets' }, b('Top', 'top', 'Numpad7'), b('Front', 'front', 'Numpad1'), b('Right', 'right', 'Numpad3'), b('Left', 'left', 'Ctrl+Numpad3'), b('Back', 'back', 'Ctrl+Numpad1'), b('3D', 'persp', 'Numpad0'));
+    if (!out.length && !this.options.hidden) this.options.hidden = true;
+    if (out.length) { this.options.hidden = false; this.options.replaceChildren(...out); }
   }
 
+  private viewMenu() {
+    const vp = this.vp, pr = store.prefs;
+    const check = (label: string, on: boolean, set: (v: boolean) => void) => { const cb = h('input', { type: 'checkbox', checked: on }); cb.addEventListener('change', () => set(cb.checked)); return h('label', { class: 'menu-item' }, cb, h('span', {}, label)); };
+    const size = h('input', { type: 'number', value: String(pr.gridSize), step: '0.05', min: '0.01', 'aria-label': 'Grid size', title: 'Grid snap size (m)' });
+    size.addEventListener('change', () => { const v = +size.value; if (v > 0) { pr.gridSize = v; store.savePrefs(); } });
+    const shade = ([['material', 'Material'], ['solid', 'Solid'], ['wire', 'Wire']] as [Shading, string][]).map(([v, l]) => { const b: HTMLButtonElement = h('button', { class: vp.shading === v ? 'active' : '', onclick: () => { vp.shading = v; vp.sync(); shade.forEach(x => x.classList.toggle('active', x === b)); } }, l); return b; });
+    const layers: [keyof typeof vp.overlays, string][] = [['grid', 'Grid'], ['axes', 'Axes'], ['skeleton', 'Skeleton'], ['limits', 'Joint limits'], ['collision', 'Collision'], ['sensors', 'Sensor rays'], ['rewards', 'Targets'], ['particles', 'Particles'], ['paths', 'Trails']];
+    return [
+      h('div', { class: 'menu-split' }, check('Snap to grid', pr.snap, v => { pr.snap = v; store.savePrefs(); }), h('span', { class: 'with-unit' }, size, h('span', { class: 'unit' }, 'm'))),
+      check('Orthographic', vp.isOrtho, v => { vp.setOrtho(v); }),
+      h('div', { class: 'modes', role: 'group', 'aria-label': 'Shading' }, shade), menuSep(),
+      h('div', { class: 'menu-grid' }, layers.map(([k, l]) => check(l, vp.overlays[k], v => { vp.overlays[k] = v; vp.sync(); vp.updateOverlays(); }))), menuSep(),
+      menuItem('Frame selected', () => this.cmds.run('view.frame'), { icon: 'frame', keys: 'F' }), menuItem('Fit all', () => this.cmds.run('view.fit'), { icon: 'fit', keys: 'Home' }), menuSep(),
+      this.stats,
+    ];
+  }
+
+  /** Right-click: what can be done with the thing under the cursor, and where to look. */
+  private contextMenu(e: PointerEvent) {
+    const hit = store.meshSel ? null : this.vp.pick(e), at = { x: e.clientX, y: e.clientY }, spot = { clientX: e.clientX, clientY: e.clientY };
+    if (hit && !store.isSelected(hit.kind, hit.id)) store.select(hit);
+    const cmd = (label: string, id: string, ic: string, danger = false) => { const c = this.cmds.get(id)!; return menuItem(label, () => this.cmds.run(id), { icon: ic, keys: c.keys?.split(' / ')[0], danger }); };
+    const s = hit && store.active, obj = s?.kind === 'object' ? Ops.objectOf(s.id) : null;
+    popover(at, [
+      ...(s ? [
+        cmd('Focus', 'view.frame', 'frame'),
+        obj?.type === 'mesh' && store.selection.length === 1 ? cmd('Edit mesh', 'mesh.toggle', 'edit') : null,
+        s.kind !== 'part' ? cmd('Duplicate', 'edit.duplicate', 'copy') : null,
+        s.kind === 'object' || s.kind === 'agent' ? cmd('Hide', 'edit.hide', 'eyeoff') : null,
+        cmd('Delete', 'edit.delete', 'trash', true), menuSep(),
+      ] : [menuItem('Focus here', () => this.vp.focusAt(spot), { icon: 'frame' })]),
+      cmd('Fit all', 'view.fit', 'fit'),
+      h('div', { class: 'menu-views', role: 'group', 'aria-label': 'Views' }, VIEWS.map(([l, v]) => btn(l, () => { closeMenu(); this.vp.setView(v); }, { cls: 'small', title: `${l} view` }))),
+    ], { label: 'Scene menu' });
+  }
+
+  /** One line above the dock: how the current tool works, a problem to fix, or the next getting-started step. */
   private renderGuide() {
     const t = this.tools, p = store.project, a = Ops.currentAgent();
-    let text = '', level: 'info' | 'warn' | 'error' = 'info', action: HTMLElement | null = null;
+    let text = '', error = false, action: HTMLElement | null = null, progress: HTMLElement | null = null;
     const errs = store.mode !== 'project' && store.mode !== 'build' ? agentIssues(a).filter(i => i.level === 'error') : [];
-    if (store.meshSel) text = 'Edit mode: 1 / 2 / 3 select points, edges or faces. E extrude, I inset, F fill, X delete. Tab to finish.';
-    else if (t.isDrawing && t.draft.length) text = `${t.draft.length} point${t.draft.length > 1 ? 's' : ''}. Click to add more, click the first point to close the shape, Enter to finish, Esc to cancel.`;
-    else if (t.tool === 'points') text = 'Click on the drawing plane to place points, or type exact coordinates in the bar above. Enter finishes.';
-    else if (t.tool === 'lines') text = 'Click to place connected points. Each click adds a line from the previous point. Enter to finish, click the first point to close a loop.';
-    else if (t.tool === 'polygon') text = 'Click the corners of a closed shape, then click the first point (or Shift+Enter) to make a face.';
-    else if (t.tool === 'freehand') text = 'Drag to draw a stroke. When you release, choose what it becomes: wall, path, region, trigger or boundary.';
-    else if (t.tool === 'objective') text = `Drag a rectangle on the ground to create a ${t.objectiveRole} zone. Change the role in the bar above.`;
-    else if (t.tool === 'joint') text = a ? 'Click an object to connect it, centre to centre, to the selected body (or click empty space for a bare joint). Click a joint to build from it instead.' : 'Click an object to make it the first body (its node sits at its centre of mass), or click empty space for a bare joint.';
-    else if (t.tool === 'measure') text = 'Click two points to measure the distance between them.';
-    else if (this.sim.active) text = this.sim.kind === 'watch' ? `Watching: ${this.sim.brainLabel}. Space pauses, Esc stops.` : `Preview with ${this.sim.brainLabel.toLowerCase()}. Space pauses, Esc stops.`;
-    else if (errs.length) { text = errs[0].text; level = 'error'; }
-    else if (this.tc.state === 'running' && store.mode === 'train') { text = 'Training in progress. Watch the best agent at any time, or keep editing other things.'; }
-    else {
-      const next = CHECKLIST.find(([k]) => p.editor.checklist[k] === false);
+    if (store.meshSel) text = 'Editing points: click or drag a box to select, then use the panel on the right. Tab to finish.';
+    else if (t.isDrawing && t.draft.length) text = `${t.draft.length} point${t.draft.length > 1 ? 's' : ''}. Click the first point to close the shape, or Finish.`;
+    else if (t.tool === 'points') text = 'Click to place points, or type exact coordinates.';
+    else if (t.tool === 'lines') text = 'Click to place connected points.';
+    else if (t.tool === 'polygon') text = 'Click the corners of a shape, then the first point again to make a face.';
+    else if (t.tool === 'freehand') text = 'Drag to draw. You choose what the stroke becomes when you release.';
+    else if (t.tool === 'objective') text = `Drag a rectangle on the ground to create a ${t.objectiveRole} zone.`;
+    else if (t.tool === 'joint') text = a ? 'Click an object to connect it to the selected body, or empty space for a bare joint. Click a joint to build from it.' : 'Click an object to make it the first body, or empty space for a bare joint.';
+    else if (t.tool === 'measure') text = 'Click two points to measure between them.';
+    else if (this.sim.active) text = ''; // the preview panel says it all
+    else if (errs.length) { text = errs[0].text; error = true; }
+    else if (!this.stepsHidden) {
+      const steps = CHECKLIST.filter(([k]) => k in p.editor.checklist), done = steps.filter(([k]) => p.editor.checklist[k]).length, next = steps.find(([k]) => !p.editor.checklist[k]);
       const hints: Record<string, [string, () => void, string]> = {
-        agent: ['Select the agent in the hierarchy (or click it in the viewport) to see its joints.', () => { if (p.agents[0]) store.select({ kind: 'agent', id: p.agents[0].id }); }, 'Select agent'],
-        objective: ['Select or draw an objective: the goal the agent should reach.', () => { const z = p.objects.find(o => o.zone); if (z) store.select({ kind: 'object', id: z.id }); else this.tools.setTool('objective'); }, 'Show objective'],
-        preview: ['Run a preview to watch the untrained agent with live sensors and rewards.', () => { store.setMode('experiment'); this.sim.preview('auto'); }, 'Run preview'],
-        changeObject: ['Move or change an object (select it and press G, or edit its fields).', () => this.tools.setTool('move'), 'Move tool'],
-        reward: ['Adjust a reward rule so the agent knows what “good” means.', () => store.setMode('experiment'), 'Open rewards'],
-        training: ['Start training and let it run for at least one generation.', () => store.setMode('train'), 'Go to Train'],
+        agent: ['Click the agent to see its joints.', () => { if (p.agents[0]) store.select({ kind: 'agent', id: p.agents[0].id }); }, 'Select it'],
+        objective: ['Select or draw an objective: the goal the agent should reach.', () => { const z = p.objects.find(o => o.zone); if (z) store.select({ kind: 'object', id: z.id }); else this.tools.setTool('objective'); }, 'Show it'],
+        preview: ['Run a preview to watch the untrained agent.', () => { store.setMode('experiment'); this.sim.preview('auto'); }, 'Run preview'],
+        changeObject: ['Move or change an object.', () => this.tools.setTool('move'), 'Move tool'],
+        reward: ['Adjust a reward so the agent knows what “good” means.', () => store.setMode('experiment'), 'Open rewards'],
+        training: ['Train for at least one generation.', () => store.setMode('train'), 'Go to Train'],
       };
-      if (next) { const [tx, fn, lbl] = hints[next[0]]; text = tx; action = btn(lbl, fn, { cls: 'small primary' }); }
-      else if (!p.agents.length && store.mode !== 'project') { text = 'Next: build an agent. Use the Joint tool in Rig mode or start from a template.'; action = btn('Joint tool', () => { store.setMode('rig'); this.tools.setTool('joint'); }, { cls: 'small' }); }
+      if (next) { const [tx, fn, lbl] = hints[next[0]]; text = tx; action = btn(lbl, fn, { cls: 'small primary' }); progress = h('span', { class: 'guide-step', title: steps.map(([k, l]) => `${p.editor.checklist[k] ? '✓' : '○'} ${l}`).join('\n') }, `${done + 1}/${steps.length}`); }
+      else if (!p.agents.length) { text = 'Next, build an agent.'; action = btn('Joint tool', () => { store.setMode('rig'); this.tools.setTool('joint'); }, { cls: 'small' }); }
     }
-    this.guide.className = 'guide ' + level;
-    this.guide.style.display = text && store.mode !== 'project' && store.mode !== 'analyze' ? '' : 'none';
-    clear(this.guide);
-    this.guide.append(icon(level === 'info' ? 'info' : 'warn', 16), h('span', { class: 'guide-text' }, text), action ?? '');
+    this.guide.className = 'guide' + (error ? ' error' : '');
+    this.guide.hidden = !text;
+    this.guide.replaceChildren(error ? icon('warn', 16) : progress ?? '', h('span', { class: 'guide-text' }, text), action ?? '',
+      action ? h('button', { class: 'node-btn on', title: 'Hide these hints', 'aria-label': 'Hide these hints', onclick: () => { this.stepsHidden = true; this.renderGuide(); } }, icon('x', 12)) : '');
   }
 
-  private renderChecklist() {
-    const c = store.project.editor.checklist, keys = CHECKLIST.filter(([k]) => k in c);
-    const show = keys.length && !this.checklistHidden && store.mode !== 'project' && store.mode !== 'analyze' && !this.sim.active;
-    this.checklistEl.style.display = show ? '' : 'none';
-    if (!show) return;
-    const done = keys.filter(([k]) => c[k]).length;
-    clear(this.checklistEl);
-    this.checklistEl.append(h('div', { class: 'panel-head' }, `Getting started ${done}/${keys.length}`, h('span', { class: 'spacer' }), h('button', { class: 'node-btn on', title: 'Hide checklist', 'aria-label': 'Hide checklist', onclick: () => { this.checklistHidden = true; this.renderChecklist(); } }, icon('x', 12))),
-      h('ul', {}, keys.map(([k, l]) => h('li', { class: c[k] ? 'done' : '' }, c[k] ? icon('check', 13) : h('span', { class: 'box' }), l))),
-      done === keys.length ? h('div', { style: 'padding:0 10px 10px;color:var(--ok)' }, 'All done. You know the whole loop now.') : '');
-  }
-
+  /** Once a second: training state, warnings, and the statistics in the View menu. */
   private refreshStatus() {
-    const p = store.project, s = this.tc.session;
-    const joints = p.agents.reduce((n, a) => n + a.joints.length, 0);
-    const issues = agentIssues(Ops.currentAgent());
-    clear(this.status);
-    this.status.append(
-      h('span', {}, `${Math.round(this.vp?.fps ?? 0)} fps`),
-      h('span', {}, `${p.objects.length} objects · ${p.agents.length} agents · ${joints} joints`),
-      store.selection.length ? h('span', {}, `${store.selection.length} selected`) : '',
-      this.sim.active ? h('span', {}, `sim t=${this.sim.primary?.t.toFixed(1)}s${this.sim.sims.length > 1 ? ` ×${this.sim.sims.length}` : ''}`) : '',
-      s.state !== 'idle' ? h('span', {}, `training: ${s.state}, gen ${s.gen}${s.champion ? `, champion ${s.champion.result.fitness.toFixed(2)}` : ''}`) : '',
-      issues.length ? h('span', { class: 'warn', title: issues.map(i => i.text).join('\n') }, `⚠ ${issues.length} issue${issues.length > 1 ? 's' : ''}`) : '',
-      this.vp && this.vp.fps < 25 && (this.sim.sims.length > 4 || this.vp.particles.total > 5000) ? h('span', { class: 'warn' }, 'Low frame rate: fewer agents or particles will help') : '',
-      h('span', { class: 'spacer' }), h('span', {}, store.dirty ? 'Unsaved changes' : 'Saved'));
-    this.trainPill.className = 'train-pill ' + s.state;
-    this.trainPill.replaceChildren(h('span', { class: 'dot' }), s.state === 'idle' ? 'Not training' : `${s.state} · gen ${s.gen}`);
+    const p = store.project, s = this.tc.session, a = Ops.currentAgent(), issues = store.mode === 'project' || store.mode === 'analyze' ? [] : agentIssues(a);
+    const joints = p.agents.reduce((n, x) => n + x.joints.length, 0), fps = Math.round(this.vp.fps), n = (c: number, w: string) => `${c} ${w}${c === 1 ? '' : 's'}`;
+    this.stats.textContent = `${fps} fps · ${n(p.objects.length, 'object')} · ${n(p.agents.length, 'agent')} · ${n(joints, 'joint')}`;
+    const slow = fps < 25 && (this.sim.sims.length > 4 || this.vp.particles.total > 5000);
+    this.alerts.replaceChildren(
+      slow ? h('span', { class: 'alert', title: 'Fewer agents or particles will help.' }, icon('warn', 14), `${fps} fps`) : '',
+      issues.length ? h('button', { class: 'alert', title: issues.map(i => i.text).join('\n'), 'aria-label': `${n(issues.length, 'issue')} with the agent`, onclick: () => { if (a) store.select({ kind: 'agent', id: a.id }); } }, icon('warn', 14), String(issues.length)) : '');
+    const busy = s.state === 'running' || s.state === 'paused';
+    this.trainPill.hidden = !busy;
+    if (busy) {
+      this.trainPill.className = 'train-pill ' + s.state;
+      this.trainPill.title = `Training ${s.state}${s.champion ? `, champion ${s.champion.result.fitness.toFixed(2)}` : ''}. Click to open Train.`;
+      this.trainPill.replaceChildren(h('span', { class: 'dot' }), `Gen ${s.gen}`);
+    }
   }
 
   private applyPrefs() {
@@ -302,6 +310,7 @@ export class App {
       checkField('Recovery copy', pr.autosave, v => { pr.autosave = v; save(); }, { help: 'Keep a recovery copy of unsaved changes in case the page closes unexpectedly.' }),
     ], [{ label: 'Close', cls: 'primary' }]);
   }
+  private settingsDialog() { modal('Project settings', this.inspector.projectFields(), [{ label: 'Close', cls: 'primary' }]); }
   private helpDialog() {
     const groups = new Map<string, Command[]>();
     for (const c of this.cmds.all()) if (c.keys) (groups.get(c.group) ?? groups.set(c.group, []).get(c.group)!).push(c);
@@ -309,7 +318,7 @@ export class App {
       h('p', {}, 'Nthgen lets you build an environment and an agent, give it sensors, actions and rewards, then evolve a neural network brain. Work left to right through the modes in the top bar.'),
       h('div', { class: 'btn-row', style: 'margin-bottom:12px' }, btn('Take the tour', () => { document.querySelector('.modal-back')?.remove(); this.tour(); }, { icon: 'help', cls: 'primary' }), btn('Command palette', () => { document.querySelector('.modal-back')?.remove(); this.cmds.palette(); }, { icon: 'cmd' })),
       h('h3', { style: 'margin:8px 0 4px' }, 'Mouse'),
-      h('table', { class: 'data-table' }, h('tbody', {}, [['Left click', 'Select (Shift adds to selection)'], ['Left drag (Box tool)', 'Box select'], ['Left drag on empty space (Select, Joint tool) / middle drag / Alt + left drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom'], ['Timeline: Ctrl + wheel', 'Zoom time; Shift + wheel scrolls']].map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))),
+      h('table', { class: 'data-table' }, h('tbody', {}, [['Left click', 'Select (Shift adds to selection)'], ['Left drag / middle drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom toward the cursor'], ['Double-click', 'Fly to an object, or to a spot on the ground'], ['Right-click', 'Menu: focus, views, duplicate, hide, delete'], ['Axis ball', 'Drag to orbit; click an axis to look along it, again for the other side'], ['Left drag (Box select tool, mesh edit mode)', 'Box select'], ['Alt + left drag', 'Orbit in any tool'], ['Timeline: Ctrl + wheel', 'Zoom time; Shift + wheel scrolls']].map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))),
       ...[...groups].map(([g, cs]) => h('div', {}, h('h3', { style: 'margin:12px 0 4px' }, g), h('table', { class: 'data-table' }, h('tbody', {}, cs.map(c => h('tr', {}, h('td', {}, c.label), h('td', {}, h('kbd', {}, c.keys!)))))))),
       h('p', { style: 'margin-top:12px;color:var(--text-2)' }, `Nthgen · project schema v${SCHEMA_VERSION} · projects are stored in this browser (IndexedDB). Export files to back them up or move them.`),
     ], [{ label: 'Close', cls: 'primary' }], { wide: true });
@@ -351,6 +360,7 @@ export class App {
       { id: 'file.save', label: 'Save', group: 'File', keys: 'Ctrl+S', run: () => { this.pm.save(); } },
       { id: 'file.saveAs', label: 'Save as…', group: 'File', keys: 'Ctrl+Shift+S', run: () => { this.pm.saveAs(); } },
       { id: 'file.rename', label: 'Rename project…', group: 'File', run: () => { this.pm.rename(); } },
+      { id: 'file.settings', label: 'Project settings…', group: 'File', run: () => this.settingsDialog() },
       { id: 'file.export', label: 'Export project file', group: 'File', run: () => this.pm.exportFile() },
       { id: 'file.import', label: 'Import project file…', group: 'File', run: () => { this.pm.importFile(); } },
       { id: 'edit.undo', label: 'Undo', group: 'Edit', keys: 'Ctrl+Z', run: () => { const l = store.undo(); if (l) toast(`Undid: ${l}`, 'info', 1500); }, enabled: () => store.canUndo() },
@@ -367,7 +377,7 @@ export class App {
       add('cube', 'cube'), add('sphere', 'sphere'), add('cylinder', 'cylinder'), add('cone', 'cone'), add('capsule', 'capsule'), add('plane', 'plane'), add('roundedBox', 'rounded box'),
       { id: 'add.obj', label: 'Import model (OBJ, glTF, GLB)…', group: 'Add', run: () => this.importModel() },
       { id: 'add.agent', label: 'Add agent skeleton', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addAgent([t[0], 1, t[2]]); store.check('agent'); store.setMode('rig'); this.tools.setTool('joint'); } },
-      { id: 'add.sensor', label: 'Add sensor', group: 'Add', run: () => { Ops.addSensor('raycast'); store.setMode('experiment'); } },
+      { id: 'add.sensor', label: 'Add sensor', group: 'Add', run: () => { Ops.addSensor('raycast'); openSection('sensors'); store.setMode('experiment'); this.sideTab = 'mode'; this.layoutSide(true); } },
       { id: 'add.emitter', label: 'Add particle emitter', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addEmitter([t[0], 0.5, t[2]]); } },
       { id: 'add.light', label: 'Add light', group: 'Add', run: () => { Ops.addLight(); } },
       { id: 'add.camera', label: 'Add camera', group: 'Add', run: () => { Ops.addCamera(); } },
@@ -376,7 +386,14 @@ export class App {
       { id: 'anim.end', label: 'Go to end', group: 'Animate', keys: 'Shift+ArrowRight', run: () => store.setFrame(store.project.animation.end) },
       { id: 'anim.prev', label: 'Previous frame', group: 'Animate', keys: 'ArrowLeft', run: () => store.setFrame(store.frame - 1) },
       { id: 'anim.next', label: 'Next frame', group: 'Animate', keys: 'ArrowRight', run: () => store.setFrame(store.frame + 1) },
-      { id: 'sim.play', label: 'Play / pause', group: 'Simulation', keys: 'Space', run: () => { if (this.sim.active) this.sim.togglePause(); else if (store.mode === 'experiment' || store.mode === 'train') this.sim.preview('auto'); else { store.playing = store.playing ? 0 : 1; store.emit('sim'); } } },
+      { id: 'sim.play', label: 'Play / pause', group: 'Simulation', keys: 'Space', run: () => {
+        const m = store.mode;
+        if (this.sim.active) this.sim.togglePause();
+        else if (m === 'project' || m === 'analyze') return;
+        // without keyframes there is nothing to see outside Animate, where the timeline is: preview the agent instead
+        else if (m === 'experiment' || m === 'train' || (m !== 'animate' && !store.project.animation.tracks.length)) this.sim.preview('auto');
+        else { store.playing = store.playing ? 0 : 1; store.emit('sim'); }
+      } },
       { id: 'sim.stop', label: 'Stop simulation', group: 'Simulation', run: () => { this.sim.stop(); store.playing = 0; store.emit('sim'); } },
       { id: 'sim.preview', label: 'Run preview', group: 'Simulation', run: () => this.sim.preview('auto') },
       { id: 'sim.manual', label: 'Manual test (drive actions yourself)', group: 'Simulation', run: () => this.sim.preview('manual') },
@@ -400,40 +417,5 @@ export class App {
       { id: 'app.prefs', label: 'Preferences', group: 'Help', run: () => this.prefsDialog() },
       ...MODES.map(([m, l], i) => ({ id: 'mode.' + m, label: `${l} mode`, group: 'Modes', keys: `Alt+${i + 1}`, run: () => store.setMode(m) })),
     );
-  }
-
-  private toolItems(): (ToolItem | null)[] {
-    const on = (id: ToolId) => () => this.tools.tool === id;
-    return [
-      { cmd: 'tool.select', icon: 'select', name: 'Select', desc: 'Pick objects, joints and zones.', use: 'Click to select, Shift+click to add. Drag empty space to orbit the view. Works in every mode.', activeWhen: on('select') },
-      { cmd: 'tool.boxselect', icon: 'box', name: 'Box select', desc: 'Select everything inside a dragged rectangle.', use: 'Drag in the viewport. Shift adds to the selection. In edit mode it selects points.', activeWhen: on('boxselect') },
-      { cmd: 'tool.move', icon: 'move', name: 'Move', desc: 'Translate the selection with an on-screen gizmo.', use: 'Drag an arrow to move along one axis, a square for a plane. Snaps when Snap is on.', activeWhen: on('move') },
-      { cmd: 'tool.rotate', icon: 'rotate', name: 'Rotate', desc: 'Rotate the selection.', use: 'Drag a ring of the gizmo.', activeWhen: on('rotate') },
-      { cmd: 'tool.scale', icon: 'scale', name: 'Scale', desc: 'Resize the selection.', use: 'Drag a handle to scale one axis, the centre for all.', activeWhen: on('scale') },
-      { cmd: 'tool.measure', icon: 'measure', name: 'Measure', desc: 'Measure the distance between two points.', use: 'Click two points on surfaces or the drawing plane.', activeWhen: on('measure') },
-      null,
-      { cmd: 'add.cube', icon: 'cube', name: 'Add cube', desc: 'A box. Use it for floors, walls, steps and obstacles.', use: 'Added at the view centre. One-shot: the Select tool stays active.' },
-      { cmd: 'add.sphere', icon: 'sphere', name: 'Add sphere', desc: 'A ball.', use: 'Added at the view centre.' },
-      { cmd: 'add.cylinder', icon: 'cylinder', name: 'Add cylinder', desc: 'A cylinder (pillars, wheels, posts).', use: 'Added at the view centre.' },
-      { cmd: 'add.cone', icon: 'cone', name: 'Add cone', desc: 'A cone.', use: 'Added at the view centre.' },
-      { cmd: 'add.capsule', icon: 'capsule', name: 'Add capsule', desc: 'A rounded cylinder (good limb shapes).', use: 'Added at the view centre.' },
-      { cmd: 'add.plane', icon: 'plane', name: 'Add plane', desc: 'A flat surface (ramps, platforms).', use: 'Added at the view centre.' },
-      { cmd: 'add.obj', icon: 'mesh', name: 'Import model', desc: 'Import a model from .obj, .glb or .gltf. Each part becomes its own object.', use: 'Then, in Rig mode, click a part with the Joint tool to make it a body and click the others to connect them centre to centre.' },
-      null,
-      { cmd: 'tool.points', icon: 'points', name: 'Points', desc: 'Place loose points, building a mesh one point at a time.', use: 'Click on the drawing plane. Type exact coordinates in the bar above. Enter to finish.', activeWhen: on('points') },
-      { cmd: 'tool.lines', icon: 'lines', name: 'Lines', desc: 'Connected points: the start of walls, paths or a skeleton.', use: 'Click points in order; click the first point to close the loop. Enter to finish.', activeWhen: on('lines') },
-      { cmd: 'tool.polygon', icon: 'polygon', name: 'Polygon', desc: 'Draw a closed outline and turn it into a face.', use: 'Click corners, then click the first point (or Shift+Enter).', activeWhen: on('polygon') },
-      { cmd: 'tool.freehand', icon: 'freehand', name: 'Freehand', desc: 'Sketch a wall, path, region or boundary with the mouse.', use: 'Drag to draw. The stroke is simplified, then you choose what it becomes.', activeWhen: on('freehand') },
-      { cmd: 'tool.objective', icon: 'objective', name: 'Objective', desc: 'Mark goals, hazards, reward zones, boundaries and finish lines.', use: 'Pick the role in the bar above, then drag a rectangle on the ground.', activeWhen: on('objective') },
-      null,
-      { cmd: 'tool.joint', icon: 'joint', name: 'Joint', desc: 'Build a body from joints and objects, any shape you like.', use: 'Click an object to give it a centre-of-mass node; with a body selected, click another object to connect the two centres. Click empty space to add a bare joint. Mode: Rig.', activeWhen: on('joint') },
-      { cmd: 'add.agent', icon: 'skeleton', name: 'New agent', desc: 'Start a new agent with a root body.', use: 'Then add joints with the Joint tool.' },
-      { cmd: 'add.sensor', icon: 'sensor', name: 'Add sensor', desc: 'Give the current agent a way to perceive the world.', use: 'Adds a ray sensor and opens Experiment mode to configure it.' },
-      { cmd: 'add.emitter', icon: 'particles', name: 'Particle emitter', desc: 'Visual particle effects triggered by events (goal, crash, spawn…).', use: 'Configure preset and trigger in the inspector.' },
-      { cmd: 'add.light', icon: 'light', name: 'Light', desc: 'Add a light source.', use: 'Added above the scene.' },
-      { cmd: 'add.camera', icon: 'camera', name: 'Camera', desc: 'Add a camera viewpoint you can look through.', use: 'Select it and use “Look through this camera”.' },
-      null,
-      { cmd: 'mesh.toggle', icon: 'edit', name: 'Edit mesh', desc: 'Edit the points, edges and faces of the selected mesh.', use: 'Select a mesh, press Tab. Extrude, inset, fill and more are in the inspector.', activeWhen: () => !!store.meshSel },
-    ];
   }
 }

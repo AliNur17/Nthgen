@@ -1,0 +1,59 @@
+// What the dock offers in each mode. Plain data: Toolbar.ts draws it.
+import type { AppMode } from '../model/types';
+
+export interface ToolInfo { icon: string; name: string; desc: string; use: string }
+
+/** Every tool by command id. */
+export const TOOLS: Record<string, ToolInfo> = {
+  'tool.select': { icon: 'select', name: 'Select', desc: 'Pick objects, joints and zones.', use: 'Click to select, Shift+click to add. Double-click to fly to something.' },
+  'tool.boxselect': { icon: 'box', name: 'Box select', desc: 'Select everything inside a dragged rectangle.', use: 'Drag in the viewport. Shift adds to the selection. In edit mode it selects points.' },
+  'tool.move': { icon: 'move', name: 'Move', desc: 'Move the selection.', use: 'Drag an arrow to move along one axis, a square for a plane. Snaps when Snap is on.' },
+  'tool.rotate': { icon: 'rotate', name: 'Rotate', desc: 'Rotate the selection.', use: 'Drag a ring.' },
+  'tool.scale': { icon: 'scale', name: 'Scale', desc: 'Resize the selection.', use: 'Drag a handle to scale one axis, the centre for all.' },
+  'tool.measure': { icon: 'measure', name: 'Measure', desc: 'Measure the distance between two points.', use: 'Click two points.' },
+  'tool.points': { icon: 'points', name: 'Points', desc: 'Place loose points, building a mesh one point at a time.', use: 'Click on the drawing plane or type coordinates.' },
+  'tool.lines': { icon: 'lines', name: 'Lines', desc: 'Connected points: the start of walls, paths or a skeleton.', use: 'Click points in order; click the first point to close the loop.' },
+  'tool.polygon': { icon: 'polygon', name: 'Polygon', desc: 'Draw a closed outline and turn it into a face.', use: 'Click corners, then click the first point.' },
+  'tool.freehand': { icon: 'freehand', name: 'Freehand', desc: 'Sketch a wall, path, region or boundary.', use: 'Drag to draw, then choose what the stroke becomes.' },
+  'tool.objective': { icon: 'objective', name: 'Objective', desc: 'Mark goals, hazards, reward zones, boundaries and finish lines.', use: 'Pick a role, then drag a rectangle on the ground.' },
+  'tool.joint': { icon: 'joint', name: 'Joint', desc: 'Build a body from joints and objects, any shape you like.', use: 'Click an object to give it a centre-of-mass node; with a body selected, click another object to connect the two centres. Click empty space to add a bare joint.' },
+  'add.cube': { icon: 'cube', name: 'Cube', desc: 'A box. Use it for floors, walls, steps and obstacles.', use: '' },
+  'add.sphere': { icon: 'sphere', name: 'Sphere', desc: 'A ball.', use: '' },
+  'add.cylinder': { icon: 'cylinder', name: 'Cylinder', desc: 'Pillars, wheels, posts.', use: '' },
+  'add.cone': { icon: 'cone', name: 'Cone', desc: 'A cone.', use: '' },
+  'add.capsule': { icon: 'capsule', name: 'Capsule', desc: 'A rounded cylinder. Good for limbs.', use: '' },
+  'add.plane': { icon: 'plane', name: 'Plane', desc: 'A flat surface for ramps and platforms.', use: '' },
+  'add.roundedBox': { icon: 'cube', name: 'Rounded box', desc: 'A box with soft edges.', use: '' },
+  'add.obj': { icon: 'mesh', name: 'Import model…', desc: 'Import .obj, .glb or .gltf. Each part becomes its own object.', use: '' },
+  'add.agent': { icon: 'skeleton', name: 'New agent', desc: 'Start a new agent with a root body, then add joints with the Joint tool.', use: '' },
+  'add.sensor': { icon: 'sensor', name: 'Ray sensor', desc: 'Give the current agent a way to perceive the world.', use: '' },
+  'add.emitter': { icon: 'particles', name: 'Particle emitter', desc: 'Visual effects triggered by events (goal, crash, spawn…).', use: '' },
+  'add.light': { icon: 'light', name: 'Light', desc: 'Add a light source.', use: '' },
+  'add.camera': { icon: 'camera', name: 'Camera', desc: 'Add a camera viewpoint you can look through.', use: '' },
+};
+
+/** A tool button; a tool button with alternatives beside it; or a menu of commands (null draws a separator). */
+export type DockEntry = string | { primary: string; items: string[] } | { label: string; icon: string; items: (string | null)[] };
+
+const SELECT: DockEntry = { primary: 'tool.select', items: ['tool.select', 'tool.boxselect'] };
+const BASE: DockEntry[] = [SELECT, 'tool.move', 'tool.rotate', 'tool.scale'];
+const add = (...items: (string | null)[]): DockEntry => ({ label: 'Add', icon: 'plus', items });
+
+const DOCK: Record<AppMode, DockEntry[]> = {
+  project: [], analyze: [],
+  build: [...BASE,
+    add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.obj', null, 'add.light', 'add.camera', 'add.emitter'),
+    { label: 'Draw', icon: 'freehand', items: ['tool.points', 'tool.lines', 'tool.polygon', 'tool.freehand', null, 'tool.objective', null, 'tool.measure'] }],
+  rig: [...BASE, 'tool.joint', add('add.agent', null, 'add.cube', 'add.sphere', 'add.cylinder', 'add.capsule', null, 'add.obj')],
+  animate: BASE,
+  experiment: [...BASE, add('tool.objective', 'add.sensor', 'add.emitter')],
+  train: BASE,
+};
+
+export const entryItems = (e: DockEntry): string[] => (typeof e === 'string' ? [e] : (e.items as (string | null)[]).filter((x): x is string => !!x));
+
+/** The dock for a mode. A tool picked by shortcut that the mode does not list is added while it is active. */
+export function dockFor(mode: AppMode, active: string | null): DockEntry[] {
+  const d = DOCK[mode];
+  return active && d.length && !d.some(e => entryItems(e).includes(active)) ? [...d, active] : d;
+}
