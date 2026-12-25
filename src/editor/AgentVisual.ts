@@ -7,6 +7,17 @@ import { ctlColor, defaultPartFor, partGeometry } from './threeUtil';
 import { ordered } from '../skeleton/Skeleton';
 import type { Sel } from '../app/Store';
 
+/** A thin dark shell around a body part, so limbs that cross stay readable. */
+function outline(geo: THREE.BufferGeometry) {
+  geo.computeBoundingBox();
+  const size = geo.boundingBox!.getSize(new THREE.Vector3()), c = geo.boundingBox!.getCenter(new THREE.Vector3());
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x0b0d10, side: THREE.BackSide }));
+  m.scale.set(1 + 0.012 / Math.max(0.02, size.x), 1 + 0.012 / Math.max(0.02, size.y), 1 + 0.012 / Math.max(0.02, size.z));
+  m.position.set(c.x * (1 - m.scale.x), c.y * (1 - m.scale.y), c.z * (1 - m.scale.z));
+  m.raycast = () => {}; // never picked
+  return m;
+}
+
 export class AgentVisual {
   readonly group = new THREE.Group();
   readonly frames = new Map<string, THREE.Object3D>();
@@ -16,8 +27,8 @@ export class AgentVisual {
   private pivots = new Map<string, THREE.Vector3>(); // child-local pivot offset per joint
   readonly pickables: THREE.Object3D[] = [];
 
-  constructor(readonly agent: AgentDef, opts: { ghost?: number; pickable?: boolean; wire?: boolean } = {}) {
-    const op = opts.ghost ?? 1;
+  constructor(readonly agent: AgentDef, opts: { ghost?: number; pickable?: boolean; wire?: boolean; markers?: number } = {}) {
+    const op = opts.ghost ?? 1, mark = opts.markers ?? 1;
     for (const j of ordered(agent)) {
       const f = new THREE.Group(); f.name = j.name;
       this.frames.set(j.id, f); this.group.add(f);
@@ -28,6 +39,7 @@ export class AgentVisual {
         const m = new THREE.Mesh(partGeometry(pt), mat);
         m.position.set(...pt.offset); m.rotation.set(...(pt.rotation.map(d => (d * Math.PI) / 180) as Vec3));
         m.castShadow = op === 1;
+        if (op === 1 && !opts.wire) m.add(outline(m.geometry));
         if (opts.pickable) { m.userData.sel = { kind: 'part', id: pt.id, agentId: agent.id } satisfies Sel; this.pickables.push(m); }
         f.add(m);
       } else {
@@ -38,7 +50,7 @@ export class AgentVisual {
         f.add(m);
       }
       // marker shape tells the joint type apart without relying on colour: sphere hinge, octahedron ball, cube slider
-      const r = j.parentId ? 0.035 : 0.05;
+      const r = (j.parentId ? 0.035 : 0.05) * mark;
       const geo = j.kind === 'ball' ? new THREE.OctahedronGeometry(r * 1.5) : j.kind === 'slider' ? new THREE.BoxGeometry(r * 1.8, r * 1.8, r * 1.8) : new THREE.SphereGeometry(r, 12, 8);
       const mk = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: ctlColor[j.controlMode], depthTest: false, transparent: true, opacity: op }));
       if (j.parentId && j.pivot && j.kind !== 'slider') {

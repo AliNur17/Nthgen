@@ -14,12 +14,15 @@ export class ExperimentPanel {
   private pending = false;
   constructor(private sim: SimController, private insp: Inspector) {
     for (const t of ['project', 'selection'] as const) store.on(t, () => this.queue());
+    store.on('sim', () => { if (sim.kind !== this.shownKind) this.queue(); }); // “Run preview” or “Restart preview”
   }
+  private shownKind = '';
   private queue() { if (this.pending || !this.el.isConnected) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; this.render(); }); }
   private toggle(id: string) { this.open.has(id) ? this.open.delete(id) : this.open.add(id); this.render(); }
 
   render() {
     const scroll = this.el.parentElement?.scrollTop ?? 0;
+    this.shownKind = this.sim.kind;
     clear(this.el);
     const p = store.project, a = Ops.currentAgent();
     if (!a) { this.el.append(h('div', { class: 'empty' }, 'There is no agent yet. Create one in Rig mode (Joint tool) or start from a template.', h('br'), btn('Go to Rig mode', () => store.setMode('rig'), { cls: 'small' }))); return; }
@@ -73,8 +76,10 @@ export class ExperimentPanel {
 /** Floating panel over the viewport while a simulation preview / watch is active. */
 export class TestPanel {
   readonly el = h('div', { class: 'test-panel', style: 'display:none', role: 'region', 'aria-label': 'Simulation test panel' });
+  /** Large title over the scene: which brain is running and how it is doing. */
+  readonly caption = h('div', { class: 'caption', hidden: true }, h('b'), h('span'));
   private built = '';
-  private live = { sensors: h('div', { class: 'bars' }), actions: h('div', { class: 'bars' }), joints: h('div', { class: 'bars' }), breakdown: h('div', { class: 'breakdown' }), status: h('div', { style: 'font:11px var(--mono);color:var(--text-1);padding:4px 0' }) };
+  private live = { sensors: h('div', { class: 'bars' }), actions: h('div', { class: 'bars' }), joints: h('div', { class: 'bars' }), breakdown: h('div', { class: 'breakdown' }) };
   private last = 0;
   constructor(private sim: SimController) {
     store.on('sim', () => this.update());
@@ -90,7 +95,7 @@ export class TestPanel {
     const manual = s.brainLabel === 'Manual control';
     clear(this.el);
     this.el.append(
-      h('div', { class: 'panel-head' }, icon('play', 13), s.kind === 'watch' ? 'Watching' : 'Preview', h('span', { class: 'spacer' }), h('span', { style: 'text-transform:none;font-weight:400' }, s.brainLabel),
+      h('div', { class: 'panel-head' }, icon('play', 13), s.kind === 'watch' ? 'Watching' : 'Preview', h('span', { class: 'spacer' }),
         h('button', { class: 'node-btn on', title: 'Close (Esc)', 'aria-label': 'Close simulation', onclick: () => s.stop() }, icon('x', 13))),
       h('div', { style: 'padding:6px 10px;display:grid;gap:6px' },
         h('div', { class: 'btn-row' },
@@ -99,7 +104,6 @@ export class TestPanel {
           btn('', () => (s.kind === 'preview' ? s.restart() : s.nextWatchProvider && s.watch(s.nextWatchProvider() ?? [])), { icon: 'sync', iconOnly: true, title: 'Restart episode', cls: 'small' }),
           btn('', () => s.stop(), { icon: 'stop', iconOnly: true, title: 'Stop', cls: 'small' }),
           speed, s.kind === 'preview' ? brainSel : null),
-        this.live.status,
         s.sims.length === 1 ? h('div', {},
           h('div', { class: 'field-label', style: 'margin:4px 0 2px' }, 'Reward breakdown'), this.live.breakdown,
           h('div', { class: 'field-label', style: 'margin:8px 0 2px' }, manual ? 'Actions (drag to control)' : 'Actions (brain outputs)'), manual ? this.manualSliders() : this.live.actions,
@@ -155,8 +159,8 @@ export class TestPanel {
 
   update() {
     const s = this.sim;
-    if (!s.active || !s.primary) { this.el.style.display = 'none'; this.built = ''; return; }
-    this.el.style.display = '';
+    if (!s.active || !s.primary) { this.el.style.display = 'none'; this.caption.hidden = true; this.built = ''; return; }
+    this.el.style.display = ''; this.caption.hidden = false;
     const sim = s.primary;
     const key = `${s.kind}|${s.brainLabel}|${sim.sensorLabels.length}|${sim.actionLabels.length}|${s.sims.length}`;
     if (key !== this.built) this.build();
@@ -164,9 +168,10 @@ export class TestPanel {
     if (now - this.last < 80 && !s.paused) return; // ~12 Hz panel refresh keeps the viewport smooth
     this.last = now;
     const done = s.sims.filter(x => x.done).length;
-    this.live.status.textContent = s.sims.length > 1
-      ? `t ${sim.t.toFixed(2)}s · ${done}/${s.sims.length} finished · best ${Math.max(...s.sims.map(x => x.reward)).toFixed(2)}`
-      : `t ${sim.t.toFixed(2)} / ${sim.T}s · reward ${sim.reward.toFixed(2)}${sim.done ? ` · ${sim.outcome}` : s.paused ? ' · paused' : ''}`;
+    this.caption.children[0].textContent = s.brainLabel;
+    this.caption.children[1].textContent = s.sims.length > 1
+      ? `${sim.t.toFixed(1)} s · ${done} of ${s.sims.length} finished · best so far ${Math.max(...s.sims.map(x => x.reward)).toFixed(2)}`
+      : `${sim.t.toFixed(1)} of ${sim.T} s · reward ${sim.reward.toFixed(2)}${s.watchScore === null ? '' : ` (${s.watchScore.toFixed(2)} in training)`}${sim.done ? ` · ${sim.outcome}` : s.paused ? ' · paused' : ''}`;
     if (s.sims.length !== 1) return;
     const bd = Object.entries(sim.breakdown);
     clear(this.live.breakdown);

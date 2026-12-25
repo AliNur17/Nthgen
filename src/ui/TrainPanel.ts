@@ -45,11 +45,12 @@ export class TrainController {
   /** Individuals to watch, replaying the exact episode seed they were evaluated with. */
   watchItems(which: 'best' | 'random' | 'all' | 'champion'): WatchItem[] {
     const g = this.session.lastGeneration;
-    if (which === 'champion') { const c = this.session.champion; return c ? [{ genome: c.genome, seed: c.seed, label: `Champion (${c.result.fitness.toFixed(2)})` }] : []; }
+    const gen = this.session.stats.at(-1)?.gen ?? 0; // the generation these came from; session.gen is already the next one
+    const item = (x: Individual, label: string): WatchItem => ({ genome: x.genome, seed: x.seed, label, score: x.result.fitness, gen });
+    if (which === 'champion') { const c = this.session.champion; return c ? [item(c, 'Champion')] : []; }
     if (!g.length) return [];
-    const item = (x: Individual, label: string): WatchItem => ({ genome: x.genome, seed: x.seed, label });
-    if (which === 'best') { const b = g.reduce((m, x) => (x.result.fitness > m.result.fitness ? x : m)); return [item(b, `Best of generation ${this.session.gen} (${b.result.fitness.toFixed(2)})`)]; }
-    if (which === 'random') { const r = g[Math.floor(Math.random() * g.length)]; return [item(r, `Random individual (${r.result.fitness.toFixed(2)})`)]; }
+    if (which === 'best') { const b = g.reduce((m, x) => (x.result.fitness > m.result.fitness ? x : m)); return [item(b, `Generation ${gen} · best`)]; }
+    if (which === 'random') { const r = g[Math.floor(Math.random() * g.length)]; return [item(r, `Generation ${gen} · random`)]; }
     // shortcut: 'all' caps at 24 simultaneous sims to stay interactive; raise if rendering gets cheaper
     return g.slice(0, 24).map((x, i) => item(x, `#${i}`));
   }
@@ -118,7 +119,7 @@ export class TrainPanel {
           btn('Save run…', async () => { const n = await promptDialog('Save training run', 'Run name', `${store.project.meta.name} · gen ${s.gen}`); if (n) guard(() => this.tc.saveRun(n)); }, { cls: 'small', icon: 'save', disabled: !s.stats.length }),
           btn('Use champion brain', () => guard(() => this.tc.saveChampionToAgent()), { cls: 'small', icon: 'brain', disabled: !s.champion, title: 'Store the champion brain in the agent so previews and future runs use it.' }),
           btn('Analyze', () => store.setMode('analyze'), { cls: 'small', icon: 'chart', disabled: !s.stats.length && !store.project.runs.length })),
-        last ? this.metrics(last, s.gen) : h('p', { class: 'sec-help', style: 'padding:0' }, (running ? 'The first results appear after one generation. ' : 'Press Start. ') + 'Each generation, every brain in the population runs one episode and gets a fitness score; the best are kept and varied to form the next generation.'),
+        last ? this.metrics(last) : h('p', { class: 'sec-help', style: 'padding:0' }, (running ? 'The first results appear after one generation. ' : 'Press Start. ') + 'Each generation, every brain in the population runs one episode and gets a fitness score; the best are kept and varied to form the next generation.'),
         last && last.ms / Math.max(1, cfg.populationSize) > 400 ? note(`Each episode takes ~${(last.ms / cfg.populationSize / 1000 * Math.max(1, s.workerCount)).toFixed(1)}s of CPU. Shorter episodes, fewer rays or a lower physics rate will train faster.`, 'warn') : null,
         s.stats.length ? lineChart('Fitness', [{ name: 'Best', values: s.stats.map(x => x.best), slot: 0 }, { name: 'Average', values: s.stats.map(x => x.avg), slot: 1 }, { name: 'Worst', values: s.stats.map(x => x.worst), slot: 2 }], { xLabel: 'Generation', height: 140 }) : null,
         last ? this.failures(last) : null,
@@ -151,7 +152,7 @@ export class TrainPanel {
     if (sc && sc.scrollTop !== scroll) sc.scrollTop = scroll; // only when clamped: setting it cancels a scroll in progress
   }
 
-  private metrics(l: NonNullable<TrainController['session']['stats'][number]>, gen: number) {
+  private metrics(l: NonNullable<TrainController['session']['stats'][number]>) {
     const s = this.tc.session, prev = s.stats[s.stats.length - 2];
     const d = (a: number, b?: number) => (b === undefined ? '' : `${a - b >= 0 ? '+' : ''}${(a - b).toFixed(2)} vs prev`);
     const m = (k: string, v: string, sub = '', cls = '') => h('div', { class: 'metric' }, h('div', { class: 'k' }, k), h('div', { class: 'v ' + cls }, v), h('div', { class: 'd' }, sub));
@@ -161,7 +162,7 @@ export class TrainPanel {
       m('Champion', (s.champion?.result.fitness ?? 0).toFixed(2), s.champion ? s.champion.result.outcome : ''),
       m('Completion', `${Math.round(l.completion * 100)}%`, 'reached the goal', l.completion > 0 ? 'good' : ''),
       m('Survival', `${Math.round(l.survival * 100)}%`, 'did not fail', l.survival < 0.2 ? 'bad' : ''),
-      m('Gen time', `${(l.ms / 1000).toFixed(1)}s`, `generation ${gen}`),
+      m('Gen time', `${(l.ms / 1000).toFixed(1)}s`, `generation ${l.gen}`),
       m('Diversity', l.diversity.toFixed(2), l.species > 1 ? `${l.species} species` : ''),
     );
   }

@@ -72,7 +72,7 @@ export class App {
     const toolbar = new Toolbar(this.cmds, () => 'tool.' + this.tools.tool);
     const viewBtn = btn('View', () => popover(viewBtn, this.viewMenu(), { label: 'View options', right: true }), { icon: 'eye', cls: 'float', title: 'Snap, shading, overlays and statistics' });
     main.append(
-      h('div', { id: 'left' }, new Hierarchy().el, this.test.el), new AxisBall(this.vp).el, this.side,
+      h('div', { id: 'left' }, new Hierarchy().el, this.test.el), this.test.caption, new AxisBall(this.vp).el, this.side,
       h('div', { id: 'dock' }, this.guide, this.options, toolbar.el), h('div', { id: 'corner' }, this.alerts, viewBtn));
     this.root.append(this.topBar(), main, this.bottom);
     this.cmds.bindKeyboard();
@@ -100,7 +100,7 @@ export class App {
     this.tools.onChange = () => this.refreshChrome();
     this.tools.onContext = e => this.contextMenu(e);
     this.pm.onBeforeLoad = () => { this.sim.stop(); if (this.tc.session.running || this.tc.state === 'paused') this.tc.session.stop(); this.tools.setTool('select'); };
-    this.pm.onLoaded = () => { this.stepsHidden = false; this.vp.restoreCamera(); this.vp.sync(); if (store.dirty) this.vp.fitAll(true); };
+    this.pm.onLoaded = () => { this.stepsHidden = false; this.vp.restoreCamera(); this.vp.sync(); if (store.dirty) this.vp.frameAgents(true); };
     this.pm.onBeforeSave = () => this.vp.saveCamera();
     setInterval(() => this.refreshStatus(), 1000);
     this.applyPrefs();
@@ -212,6 +212,7 @@ export class App {
     return [
       h('div', { class: 'menu-split' }, check('Snap to grid', pr.snap, v => { pr.snap = v; store.savePrefs(); }), h('span', { class: 'with-unit' }, size, h('span', { class: 'unit' }, 'm'))),
       check('Orthographic', vp.isOrtho, v => { vp.setOrtho(v); }),
+      check('Follow the running agent', vp.follow, v => { vp.follow = v; }),
       h('div', { class: 'modes', role: 'group', 'aria-label': 'Shading' }, shade), menuSep(),
       h('div', { class: 'menu-grid' }, layers.map(([k, l]) => check(l, vp.overlays[k], v => { vp.overlays[k] = v; vp.sync(); vp.updateOverlays(); }))), menuSep(),
       menuItem('Frame selected', () => this.cmds.run('view.frame'), { icon: 'frame', keys: 'F' }), menuItem('Fit all', () => this.cmds.run('view.fit'), { icon: 'fit', keys: 'Home' }), menuSep(),
@@ -258,7 +259,7 @@ export class App {
       const steps = CHECKLIST.filter(([k]) => k in p.editor.checklist), done = steps.filter(([k]) => p.editor.checklist[k]).length, next = steps.find(([k]) => !p.editor.checklist[k]);
       const hints: Record<string, [string, () => void, string]> = {
         agent: ['Click the agent to see its joints.', () => { if (p.agents[0]) store.select({ kind: 'agent', id: p.agents[0].id }); }, 'Select it'],
-        objective: ['Select or draw an objective: the goal the agent should reach.', () => { const z = p.objects.find(o => o.zone); if (z) store.select({ kind: 'object', id: z.id }); else this.tools.setTool('objective'); }, 'Show it'],
+        objective: ['Select or draw an objective: the goal the agent should reach.', () => { const z = p.objects.find(o => o.zone); if (z) { store.select({ kind: 'object', id: z.id }); this.vp.frameSelected(); } else this.tools.setTool('objective'); }, 'Show it'],
         preview: ['Run a preview to watch the untrained agent.', () => { store.setMode('experiment'); this.sim.preview('auto'); }, 'Run preview'],
         changeObject: ['Move or change an object.', () => this.tools.setTool('move'), 'Move tool'],
         reward: ['Adjust a reward so the agent knows what “good” means.', () => store.setMode('experiment'), 'Open rewards'],

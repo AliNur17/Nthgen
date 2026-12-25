@@ -50,6 +50,11 @@ export class Viewport {
   private agentCache = new Map<string, { hash: string; vis: AgentVisual }>();
   private sims: SimView[] = [];
   private grid: THREE.Group;
+  /** Keep the running agent in view. The camera shifts along with it, so orbiting, panning and zooming still work. */
+  follow = true;
+  private followFrom: Vec3 = [0, 0, 0];
+  private followOff: Vec3 = [0, 0, 0];
+  private gridFade = [{ value: 0 }, { value: 0 }, { value: 0 }]; // distance at which each grid level has faded out
   private axes: THREE.AxesHelper;
   private ground: THREE.Mesh;
   private defaultLight: THREE.HemisphereLight;
@@ -78,7 +83,7 @@ export class Viewport {
     this.persp.position.set(...cam.p);
     this.controls = new OrbitControls(this.persp, this.renderer.domElement);
     this.controls.target.set(...cam.target);
-    this.controls.enableDamping = !store.prefs.reducedMotion;
+    this.controls.enableDamping = this.follow = !store.prefs.reducedMotion;
     this.controls.mouseButtons = { LEFT: null as unknown as THREE.MOUSE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
     this.controls.addEventListener('change', () => this.saveCamera());
     // The wheel is handled here, before OrbitControls sees it; OrbitControls keeps touch pinch.
@@ -88,11 +93,15 @@ export class Viewport {
     this.gizmo.addEventListener('dragging-changed', e => { this.controls.enabled = !(e as unknown as { value: boolean }).value; });
     this.scene.add(this.gizmo.getHelper(), this.gizmoProxy);
 
-    this.grid = new THREE.Group();
-    const g1 = new THREE.GridHelper(60, 240, 0x2c323b, 0x2a2f38), g2 = new THREE.GridHelper(60, 60, 0x5a6472, 0x3c434e);
-    (g1.material as THREE.Material).depthWrite = false; (g2.material as THREE.Material).depthWrite = false;
-    this.grid.add(g1, g2); this.grid.position.y = 0.001;
-    this.axes = new THREE.AxesHelper(1.2); (this.axes.material as THREE.Material).depthTest = false; this.axes.renderOrder = 5;
+    this.grid = new THREE.Group(); this.grid.position.y = 0.001;
+    this.grid.add(...([[240, 0x2c323b, 0x2a2f38], [60, 0x5a6472, 0x3c434e], [12, 0x5a6472, 0x4a5260]] as const).map(([n, axis, line], i) => {
+      const g = new THREE.GridHelper(60, n, axis, line), m = g.material as THREE.LineBasicMaterial, fade = this.gridFade[i];
+      m.depthWrite = false; m.transparent = true;
+      // each level fades out with distance instead of turning into stripes near the horizon
+      m.onBeforeCompile = sh => { sh.uniforms.fade = fade; sh.fragmentShader = `uniform float fade;\n${sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.a *= 1.0 - smoothstep(fade * 0.4, fade, vFogDepth);')}`; };
+      return g;
+    }));
+    this.axes = new THREE.AxesHelper(1.2); (this.axes.material as THREE.Material).depthTest = false; (this.axes.material as THREE.Material).transparent = true; this.axes.renderOrder = 5; // transparent: drawn after the grid
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.28 }));
     this.ground.rotation.x = -Math.PI / 2; this.ground.receiveShadow = true;
     this.defaultLight = new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 1.2);
@@ -151,6 +160,22 @@ export class Viewport {
   /** Back to the camera stored in the project. */
   restoreCamera() { this.flyTo(this.store.project.editor.camera, undefined, true); }
 
+  private followAgent(dt: number) {
+    const s = this.sims[0], want: Vec3 = s && this.follow ? v3.sub(s.sim.rootPos(), this.followFrom) : [0, 0, 0]; want[1] = 0;
+    const move = v3.mul(v3.sub(want, this.followOff), s ? 1 - Math.exp(-dt * 6) : 1); // back at once when the run stops
+    if (Math.hypot(...move) < 1e-5) return;
+    this.followOff = v3.add(this.followOff, move);
+    const d = v3t(move); this.camera.position.add(d); this.controls.target.add(d);
+    if (this.fly) for (const pose of [this.fly.a, this.fly.b]) { pose.p = v3.add(pose.p, move); pose.target = v3.add(pose.target, move); }
+  }
+
+  /** 0.25 m lines only up close, 1 m lines at working distance, 5 m lines for the wider scene. */
+  private updateGrid() {
+    const d = this.camera.position.distanceTo(this.controls.target), [quarter, metre] = this.grid.children;
+    [4 + d * 2.6, 9 + d * 3.2, 25 + d * 5].forEach((v, i) => { this.gridFade[i].value = v; });
+    quarter.visible = d < 9 && !this.sims.length; metre.visible = d < 30;
+  }
+
   private wheelZoom(e: WheelEvent) {
     const n = wheelNotches(e), pose = this.pose(), r = v3.dist(pose.p, pose.target);
     this.fly = null;
@@ -172,6 +197,12 @@ export class Viewport {
   private boxOf(sels: Sel[]) { const b = new THREE.Box3(); for (const o of this.objects3D(sels)) b.expandByObject(o); return b; }
   frameBox(box: THREE.Box3, instant?: boolean) { if (box.isEmpty()) return; const { c, r } = sphere(box); this.flyTo(framePose(this.pose(), c, r), undefined, instant); }
   frameSelected() { const box = this.boxOf(this.store.selection); this.frameBox(box); return !box.isEmpty(); }
+  /** Open on the agents themselves, with a little room around them; the whole scene when there are none. */
+  frameAgents(instant?: boolean) {
+    const b = new THREE.Box3();
+    for (const a of this.store.project.agents) { const e = this.agentCache.get(a.id); if (e && a.visible) b.expandByObject(e.vis.group); }
+    if (b.isEmpty()) this.fitAll(instant); else this.frameBox(b.expandByVector(b.getSize(new THREE.Vector3()).multiplyScalar(0.2)), instant);
+  }
   /** Show the whole scene. Lights are left out: they hang far above it. */
   fitAll(instant?: boolean) {
     const b = new THREE.Box3(), p = this.store.project;
@@ -180,7 +211,8 @@ export class Viewport {
     if (b.isEmpty()) b.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(6, 2, 6));
     this.frameBox(b, instant);
   }
-  saveCamera() { this.store.project.editor.camera = { p: this.camera.position.toArray() as Vec3, target: this.controls.target.toArray() as Vec3 }; }
+  /** Stored without the follow shift, so a project saved during a run opens where you left the view. */
+  saveCamera() { const { p, target } = this.pose(); this.store.project.editor.camera = { p: v3.sub(p, this.followOff), target: v3.sub(target, this.followOff) }; }
 
   // ---------------- sync ----------------
 
@@ -354,6 +386,10 @@ export class Viewport {
             for (let k = 0; k <= 24; k++) { const ang = (lo + ((hi - lo) * k) / 24) * DEG; pts.push(pivot.clone().add(ref.clone().applyAxisAngle(axis, ang))); }
             pts.push(pivot.clone());
             line(pts);
+            if (hi - lo > 0 && hi - lo < 355) { // the allowed swing as a filled wedge; a joint that spins freely has none
+              const fan = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(pts.slice(1, -1).flatMap((q, k, arc) => (k ? [pivot, arc[k - 1], q] : []))), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: (selJ.length ? 0.4 : 0.24) / (j.kind === 'ball' ? 2 : 1), depthTest: false, depthWrite: false }));
+              fan.renderOrder = 18; this.overlayRoot.add(fan);
+            }
             if (selJ.includes(j.id)) this.overlayRoot.add(new THREE.ArrowHelper(axis, pivot, 0.25, 0xffffff, 0.05, 0.03));
           }
         }
@@ -453,12 +489,13 @@ export class Viewport {
   setSims(sims: Sim[]) {
     for (const s of this.sims) { this.simRoot.remove(s.vis.group, s.trail, s.rays); disposeTree(s.vis.group); s.trail.geometry.dispose(); s.rays.geometry.dispose(); }
     this.sims = sims.map((sim, i) => {
-      const vis = new AgentVisual(sim.agent, { ghost: i === 0 ? 1 : 0.35 });
+      const vis = new AgentVisual(sim.agent, { ghost: i === 0 ? 1 : 0.2, markers: 0.55 });
       const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: i === 0 ? 0xf08c2e : 0x4c9aff, transparent: true, opacity: i === 0 ? 0.9 : 0.3 }));
       const rays = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85 }));
       this.simRoot.add(vis.group, trail, rays);
       return { sim, vis, trail, trailPts: [], rays };
     });
+    if (sims.length) this.followFrom = sims[0].rootPos(); else this.followAgent(0); // undo the shift now: a project opened next sets its own camera
     this.envOverride.clear();
     for (const a of this.agentCache.values()) a.vis.group.visible = !sims.length && a.vis.agent.visible;
     this.updateOverlays();
@@ -549,12 +586,14 @@ export class Viewport {
     this.last = now;
     this.frames++; this.fpsT += dt;
     if (this.fpsT >= 1) { this.fps = this.frames / this.fpsT; this.frames = 0; this.fpsT = 0; }
+    this.followAgent(dt);
     const fl = this.fly;
     if (!fl) this.controls.update();
     else if ((fl.t += dt / FLY_SECONDS) >= 1) fl.end();
     else this.place(flyPose(fl.a, fl.b, fl.t * fl.t * (3 - 2 * fl.t)));
     for (const f of this.onFrame) f(dt);
     if (this.isOrtho) { const d = this.camera.position.distanceTo(this.controls.target) * 0.45, a = this.persp.aspect; if (Math.abs(this.ortho.top - d) > 1e-3) { Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix(); } }
+    this.updateGrid();
     this.renderer.render(this.scene, this.camera);
   };
 }

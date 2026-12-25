@@ -31,7 +31,7 @@ kbd { font: 11px var(--mono); background: var(--bg-3); border: 1px solid var(--l
 #corner { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 6px; }
 #tree, .test-panel, #side, #toolbar, .tool-options, .guide { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow); }
 /* the home screen and Analyze have no 3D view to work on */
-#app[data-mode=project] :is(#left, #side, #dock, #corner, .axis-ball), #app[data-mode=analyze] :is(#left, #side, #dock, #corner, .axis-ball) { display: none; }
+#app:is([data-mode=project], [data-mode=analyze]) :is(#left, #side, #dock, #corner, .axis-ball, .caption) { display: none; }
 
 /* ---------- top bar ---------- */
 .top-group { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -172,6 +172,10 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .alerts { display: flex; gap: 6px; }
 .alert { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-l); color: var(--warn); }
 button.alert { cursor: pointer; } button.alert:hover { background: var(--bg-3); }
+.caption { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); display: grid; justify-items: center; gap: 2px; max-width: calc(100% - 660px); text-align: center; pointer-events: none; text-shadow: 0 1px 6px var(--bg-0), 0 0 2px var(--bg-0); }
+.caption b { font-size: 24px; line-height: 1.15; }
+.caption span { color: var(--text-1); font-variant-numeric: tabular-nums; }
+body:has(.caption:not([hidden])) .toasts { top: 124px; }
 .axis-ball { position: absolute; right: 12px; top: 10px; width: 84px; height: 84px; border-radius: 50%; cursor: grab; touch-action: none; user-select: none; }
 .axis-ball:hover { background: rgba(255, 255, 255, .06); }
 .axis-ball:active { cursor: grabbing; }

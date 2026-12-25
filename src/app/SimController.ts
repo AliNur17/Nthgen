@@ -19,7 +19,7 @@ import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 const EXHAUST = { rate: 140, speed: 3, spread: 12, gravity: 0, drag: 1.5, lifespan: 0.35, size: 0.12, sizeEnd: 0.02, maxParticles: 300 };
 
 export type BrainSource = 'auto' | 'random' | 'saved' | 'champion' | 'manual';
-export interface WatchItem { genome: Genome; seed: number; label: string }
+export interface WatchItem { genome: Genome; seed: number; label: string; score?: number; gen?: number }
 
 export class SimController {
   sims: Sim[] = [];
@@ -27,6 +27,8 @@ export class SimController {
   speed = 1;
   kind: 'none' | 'preview' | 'watch' = 'none';
   brainLabel = '';
+  /** The fitness the watched individual got in training; null for previews and groups. */
+  watchScore: number | null = null;
   lastOutcome = '';
   loopWatch = true;
   particlePreview = false;
@@ -66,6 +68,7 @@ export class SimController {
         if (!(this.kind === 'preview' && this.brainLabel === 'Manual control' && this.manual.length === sim.actionLabels.length)) this.manual = new Array(sim.actionLabels.length).fill(0);
         sim.manualActions = this.manual; sim.manualJoints = this.manualJoints;
       } else this.manualJoints = {};
+      this.watchScore = null;
       this.setSims([sim], 'preview');
       store.check('preview');
     } catch (e) { toast((e as Error).message, 'error'); }
@@ -78,7 +81,8 @@ export class SimController {
     if (!a || !items.length) { toast('Nothing to watch yet: train at least one generation.', 'info'); return; }
     try {
       const sims = items.map(it => new Sim(p, a.id, it.genome, { seed: it.seed, jitter: a.spawn.jitter || (p.training.randomizeSpawn ? 0.25 : 0) }));
-      this.brainLabel = items.length === 1 ? items[0].label : `${items.length} agents`;
+      this.brainLabel = items.length === 1 ? items[0].label : `${items[0].gen === undefined ? '' : `Generation ${items[0].gen} · `}${items.length} agents`;
+      this.watchScore = items.length === 1 ? items[0].score ?? null : null;
       this.setSims(sims, 'watch');
     } catch (e) { toast((e as Error).message, 'error'); }
   }
