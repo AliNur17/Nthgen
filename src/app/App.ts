@@ -4,7 +4,7 @@ import { Commands, type Command } from './Commands';
 import { ProjectManager, CHECKLIST } from './ProjectManager';
 import { SimController } from './SimController';
 import * as Ops from './Ops';
-import { h, clear, btn, icon, modal, toast, guard, checkField, numField, openSection } from '../ui/dom';
+import { h, clear, btn, icon, modal, toast, guard, checkField, selectField, numField, openSection } from '../ui/dom';
 import { menuItem, menuSep, popover, closeMenu } from '../ui/menu';
 import { Viewport, type DrawPlane, type Shading, type ViewName } from '../editor/Viewport';
 import { AxisBall } from '../editor/AxisBall';
@@ -18,6 +18,7 @@ import { TrainController, TrainPanel } from '../ui/TrainPanel';
 import { AnalyzePanel } from '../ui/AnalyzePanel';
 import { Home, newProjectWizard } from '../ui/Home';
 import { startTour } from '../ui/Onboarding';
+import { nextStep } from './guide';
 import { ops as meshOps, setSelectMode, toggleEditMode, exitEditMode } from '../editor/MeshEditOps';
 import { agentIssues } from '../agents/AgentIO';
 import { pickAnyFile } from '../persistence/ProjectStorage';
@@ -51,6 +52,7 @@ export class App {
   private sideTab: 'inspector' | 'mode' = 'inspector';
   private sideShown = '';
   private stepsHidden = false;
+  private marksBefore: { skeleton: boolean; limits: boolean } | null = null;
   private inspector!: Inspector; private exp!: ExperimentPanel; private train!: TrainPanel; private analyze!: AnalyzePanel; private home!: Home; private timeline!: TimelinePanel; private test!: TestPanel;
 
   mount(host: HTMLElement) {
@@ -91,9 +93,10 @@ export class App {
     });
     store.on('frame', () => { if (!this.sim.active) this.vp.updatePose(); });
     store.on('meshsel', () => { this.vp.updateMeshEdit(); this.tools.attachGizmo(); this.refreshChrome(); });
-    store.on('mode', () => { this.layout(); this.vp.updateOverlays(); });
+    store.on('mode', () => { this.layout(); this.vp.updatePose(); this.vp.updateOverlays(); });
     store.on('sim', () => this.refreshChrome());
-    store.on('training', () => this.refreshStatus());
+    let phase = '';
+    store.on('training', () => { this.refreshStatus(); const now = `${this.tc.state}|${this.tc.session.lastGeneration.length > 0}`; if (now !== phase) { phase = now; this.renderGuide(); } });
     store.on('saved', () => { this.refreshTop(); });
     store.on('prefs', () => this.applyPrefs());
     store.on('tool', () => this.refreshChrome());
@@ -108,7 +111,7 @@ export class App {
     this.vp.sync();
   }
 
-  tour() { if (store.mode === 'project') store.setMode('build'); setTimeout(() => startTour(), 50); }
+  tour() { if (store.mode === 'project') store.setMode('build'); setTimeout(() => { startTour(() => this.renderGuide()); this.renderGuide(); }, 50); }
 
   // ---------------- layout ----------------
   private layout() {
@@ -120,7 +123,11 @@ export class App {
     if (m === 'project') { this.vpWrap.append(this.home.el); this.home.render(); }
     if (m === 'analyze') { this.vpWrap.append(this.analyze.el); this.analyze.render(); }
     this.bottom.hidden = m !== 'animate';
-    if (m === 'rig') { this.vp.overlays.skeleton = true; this.vp.overlays.limits = true; }
+    // Train is for watching bodies move: joint markers and limits step aside there and come back on the way out
+    const o = this.vp.overlays;
+    if (m === 'train') { this.marksBefore ??= { skeleton: o.skeleton, limits: o.limits }; o.skeleton = o.limits = false; }
+    else if (this.marksBefore) { Object.assign(o, this.marksBefore); this.marksBefore = null; }
+    if (m === 'rig') { o.skeleton = true; o.limits = true; }
     if (m !== 'build' && store.meshSel) exitEditMode();
     this.sideTab = m === 'experiment' || m === 'train' ? 'mode' : 'inspector';
     this.layoutSide(true);
@@ -239,12 +246,13 @@ export class App {
     ], { label: 'Scene menu' });
   }
 
-  /** One line above the dock: how the current tool works, a problem to fix, or the next getting-started step. */
+  /** One line above the dock: how the current tool works, a problem to fix, or the next getting-started step. The tour replaces it. */
   private renderGuide() {
     const t = this.tools, p = store.project, a = Ops.currentAgent();
     let text = '', error = false, action: HTMLElement | null = null, progress: HTMLElement | null = null;
     const errs = store.mode !== 'project' && store.mode !== 'build' ? agentIssues(a).filter(i => i.level === 'error') : [];
-    if (store.meshSel) text = 'Editing points: click or drag a box to select, then use the panel on the right. Tab to finish.';
+    if (document.querySelector('.tour-card')) text = '';
+    else if (store.meshSel) text = 'Editing points: click or drag a box to select, then use the panel on the right. Tab to finish.';
     else if (t.isDrawing && t.draft.length) text = `${t.draft.length} point${t.draft.length > 1 ? 's' : ''}. Click the first point to close the shape, or Finish.`;
     else if (t.tool === 'points') text = 'Click to place points, or type exact coordinates.';
     else if (t.tool === 'lines') text = 'Click to place connected points.';
@@ -255,17 +263,20 @@ export class App {
     else if (t.tool === 'measure') text = 'Click two points to measure between them.';
     else if (this.sim.active) text = ''; // the preview panel says it all
     else if (errs.length) { text = errs[0].text; error = true; }
-    else if (!this.stepsHidden) {
-      const steps = CHECKLIST.filter(([k]) => k in p.editor.checklist), done = steps.filter(([k]) => p.editor.checklist[k]).length, next = steps.find(([k]) => !p.editor.checklist[k]);
+    else if (!this.stepsHidden && store.mode === 'train' && this.tc.session.lastGeneration.length) {
+      text = 'Watch the best agent of the last generation.'; action = btn('Watch best', () => this.tc.watch('best'), { cls: 'small primary', icon: 'eye' });
+    } else if (!this.stepsHidden) {
+      const steps = CHECKLIST.filter(([k]) => k in p.editor.checklist), done = steps.filter(([k]) => p.editor.checklist[k]).length, next = nextStep(store.mode, p.editor.checklist);
       const hints: Record<string, [string, () => void, string]> = {
         agent: ['Click the agent to see its joints.', () => { if (p.agents[0]) store.select({ kind: 'agent', id: p.agents[0].id }); }, 'Select it'],
         objective: ['Select or draw an objective: the goal the agent should reach.', () => { const z = p.objects.find(o => o.zone); if (z) { store.select({ kind: 'object', id: z.id }); this.vp.frameSelected(); } else this.tools.setTool('objective'); }, 'Show it'],
         preview: ['Run a preview to watch the untrained agent.', () => { store.setMode('experiment'); this.sim.preview('auto'); }, 'Run preview'],
         changeObject: ['Move or change an object.', () => this.tools.setTool('move'), 'Move tool'],
         reward: ['Adjust a reward so the agent knows what “good” means.', () => store.setMode('experiment'), 'Open rewards'],
-        training: ['Train for at least one generation.', () => store.setMode('train'), 'Go to Train'],
+        training: store.mode !== 'train' ? ['Train for at least one generation.', () => store.setMode('train'), 'Go to Train']
+          : this.tc.state === 'running' ? ['Training. The best agent appears here after the first generation.', () => {}, ''] : ['Press Start. The best agent appears here after the first generation.', () => guard(() => this.tc.start()), 'Start training'],
       };
-      if (next) { const [tx, fn, lbl] = hints[next[0]]; text = tx; action = btn(lbl, fn, { cls: 'small primary' }); progress = h('span', { class: 'guide-step', title: steps.map(([k, l]) => `${p.editor.checklist[k] ? '✓' : '○'} ${l}`).join('\n') }, `${done + 1}/${steps.length}`); }
+      if (next) { const [tx, fn, lbl] = hints[next]; text = tx; action = lbl ? btn(lbl, fn, { cls: 'small primary' }) : null; progress = h('span', { class: 'guide-step', title: steps.map(([k, l]) => `${p.editor.checklist[k] ? '✓' : '○'} ${l}`).join('\n') }, `${done + 1}/${steps.length}`); }
       else if (!p.agents.length) { text = 'Next, build an agent.'; action = btn('Joint tool', () => { store.setMode('rig'); this.tools.setTool('joint'); }, { cls: 'small' }); }
     }
     this.guide.className = 'guide' + (error ? ' error' : '');
@@ -293,6 +304,7 @@ export class App {
   }
 
   private applyPrefs() {
+    document.documentElement.style.setProperty('--ui', String(store.prefs.uiScale)); // every text and control size is a multiple of it
     document.body.classList.toggle('high-contrast', store.prefs.highContrast);
     document.body.classList.toggle('reduced-motion', store.prefs.reducedMotion);
     if (this.vp) this.vp.controls.enableDamping = !store.prefs.reducedMotion;
@@ -302,9 +314,11 @@ export class App {
   private prefsDialog() {
     const pr = store.prefs, save = () => store.savePrefs();
     modal('Preferences', [
+      selectField('Interface size', String(pr.uiScale), [['1', 'Normal'], ['1.15', 'Large'], ['1.3', 'Larger']], v => { pr.uiScale = +v; save(); this.timeline.draw(); }, { help: 'Makes text, buttons and panels bigger. The 3D view stays the same.' }),
       checkField('High contrast', pr.highContrast, v => { pr.highContrast = v; save(); }, { help: 'Stronger borders and text for readability.' }),
       checkField('Reduce motion', pr.reducedMotion, v => { pr.reducedMotion = v; save(); }, { help: 'Turns off camera easing and animated signal flow.' }),
-      checkField('Show tool tips', pr.showTips, v => { pr.showTips = v; save(); }),
+      checkField('Show tooltips', pr.showTips, v => { pr.showTips = v; save(); }),
+      checkField('Watch the best', pr.autoWatch, v => { pr.autoWatch = v; save(); }, { help: 'In Train mode, replay the best agent as soon as the first generation is done. Turn this off if training or the picture is slow on your computer.' }),
       checkField('Snap to grid', pr.snap, v => { pr.snap = v; save(); }),
       numField('Grid size', pr.gridSize, v => { if (v > 0) { pr.gridSize = v; save(); } }, { step: 0.05, unit: 'm' }),
       numField('Max particles', pr.maxParticles, v => { pr.maxParticles = Math.max(100, Math.min(20000, Math.round(v))); save(); }, { step: 500, help: 'Global cap on live particles for performance.' }),

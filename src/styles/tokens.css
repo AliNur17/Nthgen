@@ -1,4 +1,5 @@
 :root {
+  --ui: 1;              /* interface size (Preferences); every text and control size below is a multiple of it */
   --bg-0: #121418;      /* app background */
   --bg-1: #191c21;      /* panels */
   --bg-2: #20242b;      /* inputs, cards */
@@ -8,10 +9,11 @@
   --line-strong: #434a57;
   --text-0: #e9edf2;
   --text-1: #b4bcc8;
-  --text-2: #7f8896;
-  --accent: #4c9aff;    /* primary actions, AI */
+  --text-2: #8b95a4;
+  --accent: #4c9aff;    /* actions and focus, AI */
+  --accent-fill: #1f6fd6; --accent-fill-hover: #1a5fb8; /* behind white text: 4.9:1 and more */
   --accent-soft: rgba(76, 154, 255, .2); --accent-text: #cfe3ff; --err-text: #ff8a8d;
-  --select: #f08c2e;    /* selection */
+  --select: #f08c2e;    /* selection, and nothing else */
   --ok: #3ecf6e;
   --warn: #e8c547;
   --err: #e5484d;
@@ -26,12 +28,15 @@
   --chart-4: #d28e05;
   --chart-5: #e24d8b;
   --chart-6: #0aac23;
+  --neg: #e66767;       /* values below zero, in every chart, bar and brain view */
   --radius: 6px; --radius-l: 10px;
   --shadow: 0 4px 16px rgba(0, 0, 0, .3);
-  --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
-  --fs: 12px;
-  --row: 26px;
+  --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
+  /* five text sizes; nothing is smaller than 12px */
+  --fs-s: calc(12px * var(--ui)); --fs: calc(13px * var(--ui)); --fs-l: calc(14px * var(--ui)); --fs-xl: calc(18px * var(--ui)); --fs-2xl: calc(24px * var(--ui));
+  --ctl: calc(28px * var(--ui)); --ctl-s: calc(26px * var(--ui)); --row: var(--ctl); /* control heights */
+  --left-w: calc(256px * var(--ui)); --side-w: calc(316px * var(--ui));
   color-scheme: dark;
 }
 body.high-contrast {
@@ -39,5 +44,5 @@ body.high-contrast {
   --bg-0: #000; --bg-1: #0b0b0b; --bg-2: #141414; --bg-3: #262626;
   --line: #6b6b6b; --line-strong: #a0a0a0;
   --text-0: #fff; --text-1: #f0f0f0; --text-2: #cfcfcf;
-  --accent: #66b2ff; --select: #ffa040;
+  --accent: #66b2ff; --accent-fill: #1f6fd6; --select: #ffa040; --neg: #ff8a8d;
 }

@@ -26,7 +26,7 @@ export class Toolbar {
     if (typeof e === 'string') return [this.tool(e)];
     const cur = entryItems(e).find(c => c === this.active());
     const caret = (cls: string, label: string, ...kids: (Node | string)[]) => {
-      const b = h('button', { class: cls, 'aria-label': label, 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: () => { this.hideTip(); popover(b, e.items.map(c => (c ? this.item(c) : menuSep())), { label }); } }, ...kids, icon('down', 10));
+      const b = h('button', { class: cls, 'aria-label': label, 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: () => { this.hideTip(); popover(b, e.items.map(c => (c ? this.item(c) : menuSep())), { label }); } }, ...kids, icon('down', 12));
       return b;
     };
     if ('primary' in e) return [this.tool(cur ?? e.primary), caret('tool caret', 'More selection tools')];
@@ -43,7 +43,7 @@ export class Toolbar {
       class: 'tool' + (on ? ' active' : ''), 'aria-label': t.name + (c?.keys ? ` (${c.keys})` : ''), 'aria-pressed': String(on), disabled: !!c?.enabled && !c.enabled(),
       onclick: () => { this.hideTip(); this.cmds.run(cmd); },
       onmouseenter: () => this.showTip(b, cmd), onmouseleave: () => this.hideTip(), onfocus: () => { if (b.matches(':focus-visible')) this.showTip(b, cmd); }, onblur: () => this.hideTip(),
-    }, icon(t.icon, 18));
+    }, icon(t.icon, 18), h('span', { class: 'tool-label' }, t.name));
     return b;
   }
   private showTip(b: HTMLElement, cmd: string) {

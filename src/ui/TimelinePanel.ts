@@ -9,7 +9,7 @@ import { jointById } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
 import type { SimController } from '../app/SimController';
 
-const RULER = 20, RANGE_ROW = 18, ROW = 20;
+const RULER = 20, RANGE_ROW = 20, ROW = 22; // ROW matches .tl-track-row in app.css
 
 /** Insert keyframes for whatever is selected (object transform or joint angle) at the current frame. */
 export function keySelection() {
@@ -110,7 +110,7 @@ export class TimelinePanel {
         h('span', { class: 'name', title: describeTarget(p, t.target) }, describeTarget(p, t.target)),
         h('button', { class: 'node-btn on', title: t.locked ? 'Unlock track' : 'Lock track', 'aria-label': t.locked ? 'Unlock track' : 'Lock track', onclick: () => store.commit(t.locked ? 'Unlock track' : 'Lock track', () => { t.locked = !t.locked; }) }, icon(t.locked ? 'lock' : 'unlock', 12)),
         h('button', { class: 'node-btn on', title: 'Delete track', 'aria-label': 'Delete track', onclick: () => guard(() => { if (t.locked) throw new Error('This track is locked. Unlock it first.'); store.commit('Delete track', pr => { pr.animation.tracks = pr.animation.tracks.filter(x => x !== t); }); }) }, icon('trash', 12))))),
-      ...(ts.length ? [] : [h('div', { class: 'tl-track-row', style: 'color:var(--text-2);height:auto;white-space:normal;padding:6px' }, store.project.animation.tracks.length ? 'No tracks match the filter.' : 'No keyframes yet. Select an object or joint and press K (or Key) to animate it.')]),
+      ...(ts.length ? [] : [h('div', { class: 'tl-track-row', style: 'color:var(--text-2);height:auto;line-height:1.45;white-space:normal;padding:6px' }, store.project.animation.tracks.length ? 'No tracks match the filter.' : 'No keyframes yet. Select an object or joint and press K (or Key) to animate it.')]),
     );
   }
 
@@ -282,7 +282,7 @@ export class TimelinePanel {
     // ruler ticks
     const stepChoices = [1, 2, 5, 10, 20, 50, 100, 200, 500];
     const step = stepChoices.find(s => s * this.ppf >= 46) ?? 1000;
-    g.font = '10px ' + col('--mono'); g.textBaseline = 'middle';
+    g.font = `${12 * (parseFloat(col('--ui')) || 1)}px ${col('--mono')}`; g.textBaseline = 'middle';
     g.strokeStyle = '#262a31'; g.fillStyle = col('--text-2');
     const first = Math.floor(this.view0 / step) * step;
     for (let f = first; this.fx(f) < W; f += step) {

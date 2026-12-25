@@ -2,8 +2,11 @@
 import { h, icon, clear, guard } from './dom';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
-import type { AgentDef, SceneObject } from '../model/types';
-import { ctlColor } from '../editor/threeUtil';
+import type { AgentDef, ControlMode, SceneObject } from '../model/types';
+import { ctlColor, CTL_LETTER } from '../editor/threeUtil';
+
+/** A joint's control mode as a coloured badge with its letter; the root has no mode, so its badge is empty. */
+export const ctlDot = (m: ControlMode | null) => h('span', { class: 'ctl-dot', 'aria-hidden': 'true', style: `background:#${ctlColor[m ?? 'free'].toString(16).padStart(6, '0')}` }, m ? CTL_LETTER[m] : '');
 
 const typeIcon: Record<string, string> = { mesh: 'cube', zone: 'flag', emitter: 'particles', light: 'light', camera: 'camera', group: 'folder' };
 
@@ -72,10 +75,10 @@ export class Hierarchy {
     if (!p.objects.length && !p.agents.length) this.body.append(h('div', { class: 'empty' }, 'The scene is empty.', h('br'), 'Use Add below, or start from a template.'));
   }
 
-  private row(sel: Sel, name: string, depth: number, opts: { icon?: string; color?: number; hasKids?: boolean; key?: string; limb?: boolean; title?: string; visible?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string }) {
+  private row(sel: Sel, name: string, depth: number, opts: { icon?: string; mode?: ControlMode | null; hasKids?: boolean; key?: string; limb?: boolean; title?: string; visible?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string }) {
     const key = opts.key ?? sel.id, set = opts.limb ? this.limbs : this.collapsed, closed = set.has(key) !== !!opts.limb;
     const isSel = store.isSelected(sel.kind, sel.id), isAct = store.active?.id === sel.id;
-    const nameEl = this.renaming === sel.id ? this.renameInput(sel, name) : h('span', { class: 'node-name' }, name, opts.meta ? h('span', { style: 'color:var(--text-2);margin-left:6px;font-size:10.5px' }, opts.meta) : null);
+    const nameEl = this.renaming === sel.id ? this.renameInput(sel, name) : h('span', { class: 'node-name' }, name, opts.meta ? h('span', { style: 'color:var(--text-2);margin-left:6px;font-size:var(--fs-s)' }, opts.meta) : null);
     const r = h('div', {
       class: 'node' + (isSel ? ' sel' : '') + (isAct ? ' active' : '') + (opts.visible === false ? ' hidden-obj' : ''), role: 'treeitem', 'aria-selected': String(isSel), tabIndex: 0, title: opts.title,
       style: `padding-left:${6 + depth * 14}px`, draggable: opts.drag ? 'true' : undefined,
@@ -88,7 +91,7 @@ export class Hierarchy {
       ondrop: (e: DragEvent) => { e.preventDefault(); e.stopPropagation(); r.classList.remove('drop-target'); if (this.drag) guard(() => Ops.setParent(this.drag!, sel)); this.drag = null; },
     },
       opts.hasKids ? h('button', { class: 'node-twist', 'aria-label': closed ? 'Expand' : 'Collapse', onclick: (e: Event) => { e.stopPropagation(); set.has(key) ? set.delete(key) : set.add(key); this.render(); } }, icon(closed ? 'chevron' : 'down', 12)) : h('span', { class: 'node-twist' }),
-      opts.color !== undefined ? h('span', { class: 'ctl-dot', style: `background:#${opts.color.toString(16).padStart(6, '0')}` }) : opts.icon ? icon(opts.icon, 14) : null,
+      opts.mode !== undefined ? ctlDot(opts.mode) : opts.icon ? icon(opts.icon, 14) : null,
       nameEl,
       opts.onVis ? h('button', { class: 'node-btn' + (opts.visible === false ? ' on' : ''), title: opts.visible === false ? 'Show' : 'Hide', 'aria-label': opts.visible === false ? 'Show' : 'Hide', onclick: (e: Event) => { e.stopPropagation(); opts.onVis!(); } }, icon(opts.visible === false ? 'eyeoff' : 'eye', 13)) : null,
       opts.onLock ? h('button', { class: 'node-btn' + (opts.locked ? ' on' : ''), title: opts.locked ? 'Unlock' : 'Lock (prevents selection in the viewport and editing)', 'aria-label': opts.locked ? 'Unlock' : 'Lock', onclick: (e: Event) => { e.stopPropagation(); opts.onLock!(); } }, icon(opts.locked ? 'lock' : 'unlock', 13)) : null,
@@ -130,7 +133,7 @@ export class Hierarchy {
     const walk = (pid: string | null, depth: number) => {
       for (const j of a.joints.filter(x => x.parentId === pid)) {
         const kids = a.joints.some(x => x.parentId === j.id) || a.parts.some(x => x.jointId === j.id);
-        if (match(j.name) || !searching) this.body.append(this.row({ kind: 'joint', id: j.id, agentId: a.id }, j.name, depth, { color: ctlColor[j.controlMode], hasKids: kids, drag: true, limb: !!j.parentId, title: j.parentId ? `${j.kind} joint, ${j.controlMode === 'ai' ? 'AI' : j.controlMode === 'free' ? 'passive' : j.controlMode}` : 'root joint', meta: j.parentId ? undefined : 'root' }));
+        if (match(j.name) || !searching) this.body.append(this.row({ kind: 'joint', id: j.id, agentId: a.id }, j.name, depth, { mode: j.parentId ? j.controlMode : null, hasKids: kids, drag: true, limb: !!j.parentId, title: j.parentId ? `${j.kind} joint, ${j.controlMode === 'ai' ? 'AI' : j.controlMode === 'free' ? 'passive' : j.controlMode}` : 'root joint', meta: j.parentId ? undefined : 'root' }));
         if (searching || (j.parentId ? this.limbs.has(j.id) : !this.collapsed.has(j.id))) {
           for (const pt of a.parts.filter(x => x.jointId === j.id)) if (match(pt.name) || !searching) this.body.append(this.row({ kind: 'part', id: pt.id, agentId: a.id }, pt.name, depth + 1, { icon: 'cube' }));
           walk(j.id, depth + 1);

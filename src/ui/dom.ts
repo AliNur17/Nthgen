@@ -64,7 +64,24 @@ export function btn(label: string, onClick: () => void, opts: { icon?: string; t
 
 // ---------- fields ----------
 export interface FieldOpts { help?: string; disabled?: boolean }
-const row = (label: string, ctl: Node, o: FieldOpts = {}) => h('label', { class: 'field', title: o.help ?? '' }, h('span', { class: 'field-label' }, label, o.help ? h('span', { class: 'help-dot', 'aria-hidden': 'true' }, '?') : null), ctl, o.help ? h('span', { class: 'sr-only' }, o.help) : null);
+const helpOpen = new Set<string>(); // panels are redrawn on every change, so an opened explanation is remembered here
+let ids = 0;
+/** The “?” beside a label and the text it opens. Hover shows the same text as a tooltip. */
+export function help(label: string, text: string): [HTMLButtonElement, HTMLElement] {
+  const body = h('span', { class: 'help-text', id: `help${++ids}`, hidden: !helpOpen.has(text) }, text);
+  const b = h('button', {
+    type: 'button', class: 'help-dot', 'aria-label': `Help: ${label}`, 'aria-expanded': String(!body.hidden), 'aria-controls': body.id,
+    // it sits inside a label or a summary: opening help must not also press the field or fold the section
+    onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); body.hidden = !body.hidden; body.hidden ? helpOpen.delete(text) : helpOpen.add(text); b.setAttribute('aria-expanded', String(!body.hidden)); },
+  }, '?');
+  return [b, body];
+}
+const row = (label: string, ctl: HTMLElement, o: FieldOpts = {}) => {
+  const [dot, text] = o.help ? help(label, o.help) : [null, null];
+  const input = ctl.matches('input, select') ? ctl : ctl.querySelector('input, select');
+  if (input) { input.id ||= `f${++ids}`; if (text) input.setAttribute('aria-describedby', text.id); }
+  return h('label', { class: 'field', title: o.help ?? '', htmlFor: input?.id }, h('span', { class: 'field-label' }, h('span', { class: 'field-name' }, label), dot), ctl, text);
+};
 
 export function numField(label: string, value: number, onChange: (v: number) => void, o: FieldOpts & { step?: number; min?: number; max?: number; unit?: string } = {}) {
   const inp = h('input', { type: 'number', value: String(round(value)), step: String(o.step ?? 0.1), min: o.min, max: o.max, disabled: o.disabled, 'aria-label': label });
@@ -111,12 +128,13 @@ export const round = (v: number) => Math.round(v * 1000) / 1000;
 const sectionKey = (id: string) => 'nthgen.sec.' + id;
 /** Make a section start open the next time it is drawn. */
 export const openSection = (id: string) => sessionStorage.setItem(sectionKey(id), '1');
-/** A collapsible block. Its open state is remembered for the session; `help` shows on hover. */
+/** A collapsible block. Its open state is remembered for the session; `help` sits behind its “?”. */
 export function section(title: string, body: Child[], opts: { open?: boolean; help?: string; id?: string } = {}) {
   const key = sectionKey(opts.id ?? title);
   const stored = sessionStorage.getItem(key);
+  const [dot, text] = opts.help ? help(title, opts.help) : [null, null];
   const d = h('details', { class: 'section', open: stored === null ? opts.open !== false : stored === '1' },
-    h('summary', { title: opts.help ?? '' }, h('span', { class: 'sec-title' }, title, opts.help ? h('span', { class: 'help-dot', 'aria-hidden': 'true' }, '?') : null), opts.help ? h('span', { class: 'sr-only' }, opts.help) : null), body);
+    h('summary', { title: opts.help ?? '' }, h('span', { class: 'sec-title' }, title, dot), text), body);
   d.addEventListener('toggle', () => sessionStorage.setItem(key, d.open ? '1' : '0'));
   return d;
 }

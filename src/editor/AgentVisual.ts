@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { AgentDef, Vec3 } from '../model/types';
 import type { Quat } from '../util/math';
-import { ctlColor, defaultPartFor, partGeometry } from './threeUtil';
+import { ctlColor, CTL_LETTER, defaultPartFor, partGeometry } from './threeUtil';
 import { ordered } from '../skeleton/Skeleton';
 import type { Sel } from '../app/Store';
 
@@ -16,6 +16,20 @@ function outline(geo: THREE.BufferGeometry) {
   m.position.set(c.x * (1 - m.scale.x), c.y * (1 - m.scale.y), c.z * (1 - m.scale.z));
   m.raycast = () => {}; // never picked
   return m;
+}
+
+const letters = new Map<string, THREE.Texture>();
+/** A joint's control-mode letter, drawn on its marker in Rig mode. */
+function letter(ch: string, size: number) {
+  let map = letters.get(ch);
+  if (!map) {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d')!; g.font = '700 58px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#0b0d10'; g.fillText(ch, 32, 35);
+    letters.set(ch, map = new THREE.CanvasTexture(c));
+  }
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false }));
+  s.scale.setScalar(size); s.renderOrder = 22; s.visible = false; s.raycast = () => {};
+  return s;
 }
 
 export class AgentVisual {
@@ -63,6 +77,7 @@ export class AgentVisual {
       }
       mk.renderOrder = 20;
       if (opts.pickable) { mk.userData.sel = { kind: 'joint', id: j.id, agentId: agent.id } satisfies Sel; this.pickables.push(mk); }
+      if (opts.pickable && j.parentId) mk.add(letter(CTL_LETTER[j.controlMode], r * 1.9));
       this.markers.set(j.id, mk); f.add(mk);
     }
     const pos = new Float32Array(Math.max(1, this.parentOf.size) * 12);
@@ -91,5 +106,5 @@ export class AgentVisual {
     }
   }
 
-  showSkeleton(on: boolean) { this.bones.visible = on; for (const m of this.markers.values()) m.visible = on; for (const f of this.frames.values()) { const pv = f.getObjectByName('pivot'); if (pv) pv.visible = on; } }
+  showSkeleton(on: boolean, modes = false) { this.bones.visible = on; for (const m of this.markers.values()) { m.visible = on; for (const l of m.children) l.visible = modes; } for (const f of this.frames.values()) { const pv = f.getObjectByName('pivot'); if (pv) pv.visible = on; } }
 }

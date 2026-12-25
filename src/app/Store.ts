@@ -9,9 +9,9 @@ export type Topic = 'project' | 'selection' | 'mode' | 'frame' | 'sim' | 'traini
 
 export interface MeshSel { objectId: string; mode: 'vertex' | 'edge' | 'face'; verts: Set<number> }
 
-export interface Prefs { highContrast: boolean; reducedMotion: boolean; snap: boolean; gridSize: number; showTips: boolean; tutorialDone: boolean; maxParticles: number; autosave: boolean }
+export interface Prefs { highContrast: boolean; reducedMotion: boolean; snap: boolean; gridSize: number; showTips: boolean; tutorialDone: boolean; maxParticles: number; autosave: boolean; /** Replay the best agent as soon as training has one. */ autoWatch: boolean; /** Text and control size: 1, 1.15 or 1.3. */ uiScale: number }
 const PREFS_KEY = 'nthgen.prefs';
-const defaultPrefs = (): Prefs => ({ highContrast: false, reducedMotion: matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, snap: true, gridSize: 0.25, showTips: true, tutorialDone: false, maxParticles: 20000, autosave: true });
+const defaultPrefs = (): Prefs => ({ highContrast: false, reducedMotion: matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, snap: true, gridSize: 0.25, showTips: true, tutorialDone: false, maxParticles: 20000, autosave: true, autoWatch: true, uiScale: 1 });
 
 const snap = (p: Project) => JSON.stringify({ ...p, runs: undefined });
 

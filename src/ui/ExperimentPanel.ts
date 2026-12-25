@@ -3,6 +3,7 @@ import { h, clear, section, btn, note, guard, selectField, numField, checkField,
 import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
 import { sensorCard, actionCard, rewardCard, SENSOR_HELP, ACTION_HELP, REWARD_HELP } from './Cards';
+import { channelName } from './chartMath';
 import { agentIssues, brainShape, dofCount, dofLabel, jointDofs, undrivenDofs } from '../agents/AgentIO';
 import type { SimController, BrainSource } from '../app/SimController';
 import type { Inspector } from './Inspector';
@@ -121,7 +122,7 @@ export class TestPanel {
       const r = h('input', { type: 'range', min: '-1', max: '1', step: '0.01', value: String(s.manual[i] ?? 0), 'aria-label': l });
       r.addEventListener('input', () => { s.manual[i] = +r.value; });
       r.addEventListener('dblclick', () => { s.manual[i] = 0; r.value = '0'; });
-      return h('label', { class: 'field', style: 'grid-template-columns:110px 1fr' }, h('span', { class: 'field-label', title: l }, l), r);
+      return h('label', { class: 'field', style: 'grid-template-columns:110px 1fr' }, h('span', { class: 'field-label', title: l }, channelName(l, 'out')), r);
     }));
   }
 
@@ -143,10 +144,10 @@ export class TestPanel {
     }));
   }
 
-  private bars(el: HTMLElement, labels: string[], values: number[], signed = true, fmt = (v: number, _i: number) => v.toFixed(2), max = 1) {
+  private bars(el: HTMLElement, labels: string[], values: number[], signed = true, fmt = (v: number, _i: number) => v.toFixed(2), max = 1, name = (raw: string) => channelName(raw, 'out')) {
     if (el.childElementCount !== labels.length * 3) {
       clear(el);
-      labels.forEach(l => el.append(h('span', { class: 'bl', title: l }, l), h('span', { class: 'bar' + (signed ? ' signed' : '') }, h('i')), h('span', { class: 'bv' })));
+      labels.forEach(raw => { const l = name(raw); el.append(h('span', { class: 'bl', title: l }, l), h('span', { class: 'bar' + (signed ? ' signed' : '') }, h('i')), h('span', { class: 'bv' })); });
     }
     for (let i = 0; i < labels.length; i++) {
       const v = values[i] ?? 0, bar = el.children[i * 3 + 1] as HTMLElement, fill = bar.firstChild as HTMLElement, val = el.children[i * 3 + 2] as HTMLElement;
@@ -179,7 +180,7 @@ export class TestPanel {
     for (const [k, v] of bd) this.live.breakdown.append(h('div', {}, h('span', {}, k), h('span', { class: v >= 0 ? 'pos' : 'neg' }, (v >= 0 ? '+' : '') + v.toFixed(2))));
     this.live.breakdown.append(h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {}, sim.reward.toFixed(2))));
     if (s.brainLabel !== 'Manual control') this.bars(this.live.actions, sim.actionLabels, sim.actionValues);
-    this.bars(this.live.sensors, sim.sensorLabels, sim.sensorValues);
+    this.bars(this.live.sensors, sim.sensorLabels, sim.sensorValues, true, undefined, 1, channelName);
     const ds = jointDofs(sim.agent.joints.filter(j => j.parentId));
     // bars scale to ±180° (or ±1 m for sliders); the value text carries the unit
     this.bars(this.live.joints, ds.map(({ j, dof }) => dofLabel(j, dof)), ds.map(({ j, dof }) => { const v = sim.jointAngle(j.id, dof); return j.kind === 'slider' ? v * 180 : v; }), true, (v, i) => (ds[i].j.kind === 'slider' ? `${(v / 180).toFixed(2)}m` : `${v.toFixed(0)}°`), 180);

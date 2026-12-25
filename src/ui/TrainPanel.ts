@@ -21,7 +21,7 @@ export class TrainController {
   private lastGen = -1;
   constructor(private sim: SimController) {
     this.session.onUpdate = () => {
-      if (this.session.gen !== this.lastGen) { this.lastGen = this.session.gen; if (this.session.gen > 0) { this.sim.generationBurst(); if (this.session.gen === 1) store.check('training'); } }
+      if (this.session.gen !== this.lastGen) { this.lastGen = this.session.gen; if (this.session.gen > 0) { this.sim.generationBurst(); if (this.session.gen === 1) { store.check('training'); this.autoWatch(); } } }
       if (this.session.state === 'error') toast('Training stopped: ' + this.session.error, 'error', 8000);
       store.emit('training');
     };
@@ -54,6 +54,8 @@ export class TrainController {
     // shortcut: 'all' caps at 24 simultaneous sims to stay interactive; raise if rendering gets cheaper
     return g.slice(0, 24).map((x, i) => item(x, `#${i}`));
   }
+  /** The first generation is in: show its best agent, unless something else is running or the person turned this off. */
+  private autoWatch() { if (store.prefs.autoWatch && store.mode === 'train' && !this.sim.active) this.watch('best'); }
   watch(which: 'best' | 'random' | 'all' | 'champion') {
     const items = this.watchItems(which);
     this.sim.nextWatchProvider = which === 'champion' ? null : () => (this.session.state === 'running' ? this.watchItems(which) : null);
@@ -134,6 +136,7 @@ export class TrainPanel {
         cfg.populationSize > 300 ? note('Large populations are slow on ordinary laptops.', 'warn') : null,
         numField('Generations', cfg.generations, v => upd('Generations', () => { cfg.generations = Math.max(0, Math.round(v)); }), { min: 0, step: 10, help: '0 = keep going until you stop.' }),
         numField('Episode length', cfg.episodeSeconds, v => upd('Episode length', () => { if (!(v > 0)) throw new Error('Episode length must be positive.'); cfg.episodeSeconds = v; }), { min: 0.5, step: 0.5, unit: 's' }),
+        checkField('Watch the best', store.prefs.autoWatch, v => { store.prefs.autoWatch = v; store.savePrefs(); }, { help: 'Replay the best agent as soon as the first generation is done. Turn this off if training or the picture is slow on your computer.' }),
       ], { open: !running && !s.gen }),
       section('Advanced', [
         numField(cfg.algorithm === 'es' ? 'Learning rate' : 'Mutation rate', cfg.mutationRate, v => upd('Mutation rate', () => { cfg.mutationRate = v; }), { min: 0, max: 1, step: 0.01, help: cfg.algorithm === 'es' ? 'How far the mean brain moves each generation.' : 'Chance each weight is changed.' }),
@@ -170,7 +173,7 @@ export class TrainPanel {
     const entries = Object.entries(l.failures).sort((a, b) => b[1] - a[1]);
     const n = entries.reduce((a, [, v]) => a + v, 0) || 1;
     return h('div', {}, h('div', { class: 'field-label', style: 'margin-bottom:4px' }, 'How episodes ended (last generation)'),
-      h('div', { class: 'failures' }, entries.map(([k, v]) => h('div', {}, h('span', {}, k), h('span', { class: 'bar' }, h('i', { style: `width:${(v / n) * 100}%;background:${/goal|finish|reached/i.test(k) ? 'var(--ok)' : /timed/i.test(k) ? 'var(--text-2)' : 'var(--err)'}` })), h('span', { style: 'font:10.5px var(--mono);text-align:right' }, String(v))))));
+      h('div', { class: 'failures' }, entries.map(([k, v]) => h('div', {}, h('span', {}, k), h('span', { class: 'bar' }, h('i', { style: `width:${(v / n) * 100}%;background:${/goal|finish|reached/i.test(k) ? 'var(--ok)' : /timed/i.test(k) ? 'var(--text-2)' : 'var(--err)'}` })), h('span', { style: 'font:var(--fs-s) var(--mono);text-align:right' }, String(v))))));
   }
 }
 

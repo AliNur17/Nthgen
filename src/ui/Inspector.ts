@@ -13,7 +13,7 @@ import { sensorCard, actionCard, rewardCard } from './Cards';
 import { agentIssues, brainShape, dofCount, dofUnit, jointPose, undrivenDofs } from '../agents/AgentIO';
 import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 import { quat } from '../util/math';
-import { ctlColor } from '../editor/threeUtil';
+import { ctlDot } from './Hierarchy';
 import type { SimController } from '../app/SimController';
 import type { Viewport } from '../editor/Viewport';
 
@@ -316,7 +316,7 @@ export class Inspector {
     // selecting the pivot (not the node) puts the move handle on it
     const editPivot = () => store.select({ kind: 'joint', id: j.id, agentId: a.id, pivot: true });
     const reset = () => { a.savedBrain = null; };
-    const modeBtn = (m: ControlMode, label: string) => h('button', { class: 'btn small' + (j.controlMode === m ? ' on' : ''), 'aria-pressed': String(j.controlMode === m), onclick: () => upd('Control mode', () => { j.controlMode = m; reset(); }), title: CONTROL_HELP[m] }, h('span', { class: 'ctl-dot', style: `background:#${ctlColor[m].toString(16).padStart(6, '0')}` }), label);
+    const modeBtn = (m: ControlMode, label: string) => h('button', { class: 'btn small' + (j.controlMode === m ? ' on' : ''), 'aria-pressed': String(j.controlMode === m), onclick: () => upd('Control mode', () => { j.controlMode = m; reset(); }), title: CONTROL_HELP[m] }, ctlDot(m), label);
     const hasAction = !undrivenDofs(a).some(d => d.j.id === j.id);
     const KIND_HELP: Record<JointDef['kind'], string> = { hinge: 'Rotates about one axis, like a knee or a wheel.', ball: 'Rotates about all three axes (the parent’s X, Y and Z), like a hip or shoulder. The brain gets one action per axis.', slider: 'Moves along one axis without rotating, like a piston. Limits are in metres.' };
     const setKind = (k: JointDef['kind']) => upd('Joint type', () => {

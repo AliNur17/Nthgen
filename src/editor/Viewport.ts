@@ -325,7 +325,7 @@ export class Viewport {
       const sel = new Set(this.store.selection.filter(s => s.kind === 'joint' && s.agentId === a.id).map(s => s.id));
       const invalid = new Set(a.joints.filter(j => j.minAngle > j.maxAngle || (j.parentId && !jointById(a, j.parentId))).map(j => j.id));
       vis.setJointColors(sel, invalid);
-      vis.showSkeleton(this.overlays.skeleton);
+      vis.showSkeleton(this.overlays.skeleton, this.store.mode === 'rig');
     }
     // animated objects follow their tracks while scrubbing
     for (const o of p.objects) {
@@ -490,7 +490,7 @@ export class Viewport {
     for (const s of this.sims) { this.simRoot.remove(s.vis.group, s.trail, s.rays); disposeTree(s.vis.group); s.trail.geometry.dispose(); s.rays.geometry.dispose(); }
     this.sims = sims.map((sim, i) => {
       const vis = new AgentVisual(sim.agent, { ghost: i === 0 ? 1 : 0.2, markers: 0.55 });
-      const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: i === 0 ? 0xf08c2e : 0x4c9aff, transparent: true, opacity: i === 0 ? 0.9 : 0.3 }));
+      const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: i === 0 ? 0xe9edf2 : 0x4c9aff, transparent: true, opacity: i === 0 ? 0.9 : 0.3 }));
       const rays = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85 }));
       this.simRoot.add(vis.group, trail, rays);
       return { sim, vis, trail, trailPts: [], rays };

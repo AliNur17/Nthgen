@@ -1,7 +1,8 @@
 // Analyze mode: dashboard over the live session or saved runs, run comparison, and the brain viewer/editor.
 import { h, btn, guard, toast, confirmDialog, promptDialog, note, numField } from './dom';
 import { store } from '../app/Store';
-import { lineChart, barChart } from './Charts';
+import { lineChart, barChart, DASH } from './Charts';
+import { barScale, binRanges, channelName } from './chartMath';
 import { downloadText } from '../persistence/ProjectStorage';
 import { brainShape } from '../agents/AgentIO';
 import type { GenerationStats, SavedRun } from '../model/types';
@@ -70,17 +71,20 @@ export class AnalyzePanel {
     const panel = (cls: string, ...kids: (Node | null)[]) => h('div', { class: 'panel ' + cls }, ...kids);
     const fit = stats.map(s => s.best);
     const improving = fit.length > 5 ? fit[fit.length - 1] - fit[Math.max(0, fit.length - 11)] : 0;
+    // the average and the best individual are compared rule by rule, so both charts use one scale and one zero
+    const rewards = barScale(Object.values(g.breakdown), Object.values(g.bestBreakdown)), bins = binRanges(g.worst, g.best, g.histogram.length);
+    const sameScale = () => h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Average and best use the same scale, so bar lengths can be compared.');
     out.append(h('div', { class: 'dash' },
-      panel('span2', lineChart('Fitness per generation', [{ name: 'Best', values: fit, slot: 0 }, { name: 'Average', values: stats.map(s => s.avg), slot: 1 }, { name: 'Median', values: stats.map(s => s.median), slot: 3, dashed: true }, { name: 'Worst', values: stats.map(s => s.worst), slot: 2 }], { xLabel: 'Generation', height: 190, marker: gi }),
+      panel('span2', lineChart('Fitness per generation', [{ name: 'Best', values: fit, slot: 0 }, { name: 'Average', values: stats.map(s => s.avg), slot: 1 }, { name: 'Median', values: stats.map(s => s.median), slot: 3, color: 'var(--text-1)', dash: '4 3' }, { name: 'Worst', values: stats.map(s => s.worst), slot: 2 }], { xLabel: 'Generation', height: 190, marker: gi }),
         fit.length > 15 && Math.abs(improving) < 1e-3 * Math.max(1, Math.abs(fit[fit.length - 1])) ? note('Best fitness has not improved for 10 generations. Try a larger mutation amount, a different reward, or a new seed.', 'warn') : null),
       panel('', lineChart('Success rates (%)', [{ name: 'Survival', values: stats.map(s => s.survival * 100), slot: 0 }, { name: 'Goal reached', values: stats.map(s => s.completion * 100), slot: 1 }], { xLabel: 'Generation', marker: gi })),
-      panel('', barChart(`Fitness distribution (gen ${g.gen})`, g.histogram.map((v, i) => ({ label: i === 0 ? 'lowest' : i === 9 ? 'highest' : `bin ${i + 1}`, value: v, fmt: String(v) }))),
-        h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, `${g.worst.toFixed(2)} … ${g.best.toFixed(2)} in 10 equal bins. Counts of individuals.`)),
-      panel('', barChart(`Average reward by rule (gen ${g.gen})`, Object.entries(g.breakdown).map(([k, v]) => ({ label: k, value: v })))),
-      panel('', barChart(`Best individual’s rewards (gen ${g.gen})`, Object.entries(g.bestBreakdown).map(([k, v]) => ({ label: k, value: v })))),
+      panel('', barChart(`Fitness distribution (gen ${g.gen})`, bins.map((label, i) => ({ label, value: g.histogram[i], fmt: String(g.histogram[i]) }))),
+        h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'How many individuals scored in each range.')),
+      panel('', barChart(`Average reward by rule (gen ${g.gen})`, Object.entries(g.breakdown).map(([k, v]) => ({ label: k, value: v })), { scale: rewards }), sameScale()),
+      panel('', barChart(`Best individual’s rewards (gen ${g.gen})`, Object.entries(g.bestBreakdown).map(([k, v]) => ({ label: k, value: v })), { scale: rewards }), sameScale()),
       panel('', barChart(`How episodes ended (gen ${g.gen})`, Object.entries(g.failures).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v, fmt: String(v) })))),
-      panel('', barChart(`Action usage (gen ${g.gen})`, g.actionActivity.map((v, i) => ({ label: shape?.outputs[i] ?? `out ${i}`, value: v }))), h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Mean |output| per action. Near-zero bars are actions the population ignores.')),
-      panel('', barChart(`Sensor activity (gen ${g.gen})`, g.sensorActivity.map((v, i) => ({ label: shape?.inputs[i] ?? `in ${i}`, value: v }))), h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Mean |reading|. A flat zero means the sensor never sees anything.')),
+      panel('', barChart(`Action usage (gen ${g.gen})`, g.actionActivity.map((v, i) => ({ label: shape?.outputs[i] ? channelName(shape.outputs[i], 'out') : `Output ${i + 1}`, value: v }))), h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Mean |output| per action. Near-zero bars are actions the population ignores.')),
+      panel('', barChart(`Sensor activity (gen ${g.gen})`, g.sensorActivity.map((v, i) => ({ label: shape?.inputs[i] ? channelName(shape.inputs[i]) : `Input ${i + 1}`, value: v }))), h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Mean |reading|. A flat zero means the sensor never sees anything.')),
       panel('', lineChart('Population diversity', [{ name: 'Diversity', values: stats.map(s => s.diversity), slot: 0 }], { xLabel: 'Generation', marker: gi }), stats.some(s => s.species > 1) ? lineChart('Species', [{ name: 'Species', values: stats.map(s => s.species), slot: 1 }], { xLabel: 'Generation', height: 100 }) : null),
       panel('', lineChart('Generation time (s)', [{ name: 'Seconds', values: stats.map(s => s.ms / 1000), slot: 0 }], { xLabel: 'Generation', marker: gi }), lineChart('Average episode length (s)', [{ name: 'Seconds', values: stats.map(s => s.avgDuration), slot: 2 }], { xLabel: 'Generation', height: 100 })),
       panel('span2', this.nn.render(cur.champion, cur.name)),
@@ -94,7 +98,7 @@ export class AnalyzePanel {
     if (runs.length < 1) return h('div', { class: 'panel' }, h('div', { class: 'chart-title' }, h('h4', {}, 'Compare runs')), h('p', { class: 'sec-help', style: 'padding:0' }, 'Tick two or more saved runs below to overlay their best fitness.'));
     // color follows the run's position in the project's run list, so toggling others never repaints it
     const all = store.project.runs;
-    return h('div', { class: 'panel span2' }, lineChart('Best fitness: run comparison', runs.slice(0, 6).map(r => ({ name: r.name, values: r.stats.map(s => s.best), slot: all.indexOf(r) % 6 })), { xLabel: 'Generation', height: 180 }),
+    return h('div', { class: 'panel span2' }, lineChart('Best fitness: run comparison', runs.slice(0, 6).map(r => ({ name: r.name, values: r.stats.map(s => s.best), slot: all.indexOf(r) % 6, dash: DASH[all.indexOf(r) % 6] })), { xLabel: 'Generation', height: 180 }),
       runs.length > 6 ? note('Only the first six selected runs are drawn.', 'info') : null);
   }
 
@@ -140,7 +144,7 @@ class NNView {
     const chosen = srcs.find(s => s[1]) ?? srcs[0];
     const key = chosen[0] + (chosen[1] ? chosen[1].conns.length + ':' + chosen[1].nodes.length + ':' + chosen[1].conns.reduce((a, c) => a + c.w, 0).toFixed(4) : '');
     if (key !== this.sourceKey && !this.dirty) { this.sourceKey = key; this.edited = chosen[1] ? cloneGenome(chosen[1]) : null; this.selConn = -1; }
-    const wrap = h('div', {}, h('div', { class: 'chart-title' }, h('h4', {}, 'Brain'), h('span', { class: 'legend' }, h('span', {}, h('i', { style: 'background:var(--chart-1)' }), 'positive weight'), h('span', {}, h('i', { style: 'background:var(--chart-2)' }), 'negative weight'), h('span', {}, 'dashed = disabled'))));
+    const wrap = h('div', {}, h('div', { class: 'chart-title' }, h('h4', {}, 'Brain'), h('span', { class: 'legend' }, h('span', {}, h('i', { style: 'background:var(--chart-1)' }), 'positive weight'), h('span', {}, h('i', { style: 'background:var(--neg)' }), 'negative weight'), h('span', {}, 'dashed = disabled'))));
     const g = this.edited;
     if (!g) { wrap.append(h('p', { class: 'sec-help', style: 'padding:0' }, 'No brain to show yet: train a generation or save a brain into the agent.')); return wrap; }
     wrap.append(h('p', { class: 'sec-help', style: 'padding:0 0 6px' }, `${this.dirty ? 'Edited copy of ' : ''}${chosen[0]}: ${g.nodes.length} neurons, ${g.conns.filter(c => c.on).length}/${g.conns.length} active connections. Click a connection to inspect, disable or re-weight it. Edits change the real brain once saved.`));
@@ -148,14 +152,14 @@ class NNView {
     const layers = [...new Set(g.nodes.map(n => n.layer))].sort((a, b) => a - b);
     const cols = layers.map(l => g.nodes.filter(n => n.layer === l));
     const maxRows = Math.max(...cols.map(c => c.length));
-    const W = 760, H = Math.max(160, Math.min(900, maxRows * 18 + 30)), padL = 150, padR = 120;
+    const W = 760, H = Math.max(160, Math.min(900, maxRows * 18 + 30)), padL = 200, padR = 150;
     const pos = new Map<number, [number, number]>();
     cols.forEach((c, ci) => c.forEach((n, ri) => pos.set(n.id, [padL + (cols.length === 1 ? 0 : (ci / (cols.length - 1)) * (W - padL - padR)), 15 + ((ri + 0.5) / c.length) * (H - 30)])));
     const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Neural network diagram' });
     const maxW = Math.max(1e-6, ...g.conns.map(c => Math.abs(c.w)));
     g.conns.forEach((c, i) => {
       const a = pos.get(c.from), b = pos.get(c.to); if (!a || !b) return;
-      const line = sv('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: c.w >= 0 ? 'var(--chart-1)' : 'var(--chart-2)', 'stroke-width': i === this.selConn ? 3.5 : 0.6 + 2.4 * Math.abs(c.w) / maxW, 'stroke-opacity': i === this.selConn ? 1 : 0.25 + 0.6 * Math.abs(c.w) / maxW, class: 'conn' + (c.on ? '' : ' off') });
+      const line = sv('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: c.w >= 0 ? 'var(--chart-1)' : 'var(--neg)', 'stroke-width': i === this.selConn ? 3.5 : 0.6 + 2.4 * Math.abs(c.w) / maxW, 'stroke-opacity': i === this.selConn ? 1 : 0.25 + 0.6 * Math.abs(c.w) / maxW, class: 'conn' + (c.on ? '' : ' off') });
       const hit = sv('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: 'transparent', 'stroke-width': 7, class: 'conn' });
       const t = sv('title', {}); t.textContent = `${g.nodes.find(n => n.id === c.from)?.label} → ${g.nodes.find(n => n.id === c.to)?.label}: ${c.w.toFixed(3)}${c.on ? '' : ' (disabled)'}`; hit.append(t);
       hit.addEventListener('click', () => { this.selConn = i; store.emit('project'); });
@@ -166,9 +170,9 @@ class NNView {
       const [x, y] = pos.get(n.id)!;
       const c = sv('circle', { cx: x, cy: y, r: 5, fill: n.kind === 'in' ? 'var(--bg-3)' : n.kind === 'out' ? 'var(--bg-3)' : n.kind === 'bias' ? 'var(--line-strong)' : 'var(--bg-2)', stroke: n.kind === 'out' ? 'var(--accent)' : 'var(--text-2)', 'stroke-width': 1.2, class: 'node-c' });
       circles.set(n.id, c);
-      const tt = sv('title', {}); tt.textContent = `${n.label} (${n.kind})`; c.append(tt);
+      const tt = sv('title', {}); const name = n.kind === 'in' || n.kind === 'out' ? channelName(n.label, n.kind) : n.label; tt.textContent = `${name} (${n.kind})`; c.append(tt);
       svg.append(c);
-      if (n.kind === 'in' || n.kind === 'bias' || n.kind === 'out') { const tx = sv('text', { x: n.kind === 'out' ? x + 9 : x - 9, y: y + 3, 'text-anchor': n.kind === 'out' ? 'start' : 'end' }); tx.textContent = n.label.length > 22 ? n.label.slice(0, 21) + '…' : n.label; svg.append(tx); }
+      if (n.kind === 'in' || n.kind === 'bias' || n.kind === 'out') { const tx = sv('text', { x: n.kind === 'out' ? x + 9 : x - 9, y: y + 4, 'text-anchor': n.kind === 'out' ? 'start' : 'end' }); const room = n.kind === 'out' ? 21 : 30; tx.textContent = name.length > room ? name.slice(0, room - 1) + '…' : name; svg.append(tx); }
     }
     svgWrap.append(svg);
     wrap.append(svgWrap);
@@ -178,7 +182,7 @@ class NNView {
       if (!svg.isConnected) { clearInterval(this.timer); return; }
       const br = this.sim.primary?.brain;
       if (!br || br.genome.nodes.length !== g.nodes.length) { circles.forEach(c => c.setAttribute('fill-opacity', '1')); return; }
-      br.genome.nodes.forEach((n, i) => { const c = circles.get(n.id); if (!c) return; const v = Math.max(-1, Math.min(1, br.values[i])); c.setAttribute('fill', v >= 0 ? 'var(--chart-1)' : 'var(--chart-2)'); c.setAttribute('fill-opacity', String(0.15 + 0.85 * Math.abs(v))); });
+      br.genome.nodes.forEach((n, i) => { const c = circles.get(n.id); if (!c) return; const v = Math.max(-1, Math.min(1, br.values[i])); c.setAttribute('fill', v >= 0 ? 'var(--chart-1)' : 'var(--neg)'); c.setAttribute('fill-opacity', String(0.15 + 0.85 * Math.abs(v))); });
     }, 150);
     const info = h('div', { class: 'nn-info' });
     const sc = g.conns[this.selConn];

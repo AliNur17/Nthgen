@@ -39,7 +39,7 @@ function legPair(a: AgentDef, root: JointDef, x: number, z: number, y: number, t
 function quadruped(): AgentDef {
   const a = newAgent('Quadruped', [0, 0.66, 0]);
   const root = J(a, 'Torso', null, [0, 0, 0]);
-  a.parts.push(Object.assign(newPart(root.id, 'box', [1.0, 0.18, 0.5], [0, 0, 0], '#f08c2e'), { name: 'Torso', density: 0.1 }));
+  a.parts.push(Object.assign(newPart(root.id, 'box', [1.0, 0.18, 0.5], [0, 0, 0], '#7d8ea3'), { name: 'Torso', density: 0.1 }));
   legPair(a, root, 0.4, 0.25, 0, 0.3, 0.36, 'Front');
   legPair(a, root, -0.4, 0.25, 0, 0.3, 0.36, 'Back');
   const ai = a.joints.filter(j => j.parentId);
@@ -183,7 +183,7 @@ export const TEMPLATES: TemplateInfo[] = [
       const root = J(a, 'Cart', null, [0, 0, 0]);
       a.parts.push(Object.assign(newPart(root.id, 'box', [0.6, 0.2, 0.5], [0, 0, 0], '#617d98'), { name: 'Cart', friction: 0.02, density: 0.2 }));
       const pole = J(a, 'Pole', root, [0, 0.12, 0], { controlMode: 'free', axis: [0, 0, 1], minAngle: -90, maxAngle: 90, restAngle: 4, damping: 0.5 });
-      a.parts.push(Object.assign(newPart(pole.id, 'capsule', [0.06, 1.0, 0.06], [0, 0.5, 0], '#f08c2e'), { name: 'Pole', density: 0.4 }));
+      a.parts.push(Object.assign(newPart(pole.id, 'capsule', [0.06, 1.0, 0.06], [0, 0.5, 0], '#d9e2ec'), { name: 'Pole', density: 0.4 }));
       a.actions = [Object.assign(newAction('moveForward', [], 'Push cart'), { scale: 1.5 })];
       a.sensors = [newSensor('jointAngle', 'Pole angle'), newSensor('jointVelocity', 'Pole speed'), Object.assign(newSensor('position', 'Cart position'), { range: 3 }), newSensor('velocity', 'Cart velocity')];
       a.failure = { ...a.failure, maxTilt: 50, tiltJointId: pole.id };

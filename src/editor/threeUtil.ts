@@ -24,6 +24,9 @@ export const ctlColor: Record<ControlMode | 'selected' | 'invalid', number> = {
   stiff: 0x8a94a6, free: 0xd0d6de, ai: 0x4c9aff, timeline: 0xe8c547, hybrid: 0x3ecf6e, selected: 0xf08c2e, invalid: 0xe5484d,
 };
 
+/** Each control mode's letter, so the modes can be told apart without seeing colour. */
+export const CTL_LETTER: Record<ControlMode, string> = { ai: 'A', timeline: 'T', hybrid: 'H', free: 'P', stiff: 'S' };
+
 export function partGeometry(pt: BodyPart): THREE.BufferGeometry {
   const [x, y, z] = pt.size;
   switch (pt.shape) {

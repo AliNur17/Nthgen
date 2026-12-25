@@ -31,7 +31,7 @@ export function newPrimitive(kind: PrimitiveKind, p: Vec3 = [0, 0.5, 0], size: V
 }
 
 export const zoneColors: Record<ZoneRole, string> = {
-  goal: '#3ecf6e', hazard: '#e5484d', reward: '#46a7f5', penalty: '#f08c2e', spawn: '#b18cff', boundary: '#e8d44d', path: '#38d1c4', finish: '#ffffff',
+  goal: '#3ecf6e', hazard: '#e5484d', reward: '#46a7f5', penalty: '#d86aa4', spawn: '#b18cff', boundary: '#e8d44d', path: '#38d1c4', finish: '#ffffff',
 };
 
 export function newZone(role: ZoneRole, p: Vec3 = [0, 0, 0], shape: ZoneProps['shape'] = 'box', points: Vec3[] = []): SceneObject {
