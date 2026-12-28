@@ -126,7 +126,7 @@ export const ballAngles = (q: Quat): number[] => { const sg = q[3] < 0 ? -1 : 1;
 
 /** World centre of mass of a scene mesh (uniform density). */
 export function objectCenter(p: Project, o: SceneObject): Vec3 {
-  if (!o.mesh?.V.length) throw new SkeletonError(`“${o.name}” has no geometry, so it has no centre of mass.`);
+  if (!o.mesh?.V.length) throw new SkeletonError(`“${o.name}” has no geometry, so it has no center of mass.`);
   return toWorld(worldTransform(p, o), centerOfMass(o.mesh));
 }
 

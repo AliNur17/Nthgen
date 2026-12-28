@@ -54,7 +54,7 @@ export class ExperimentPanel {
         ...p.rewards.map(r => rewardCard(r, this.open.has(r.id), () => this.toggle(r.id))),
         !p.rewards.length && !p.objects.some(o => o.zone && ['goal', 'finish', 'reward', 'path'].includes(o.zone.role)) ? note('No reward rules and no goal zones: every agent will score 0 and nothing can be learned.', 'warn') : null,
         h('div', { class: 'btn-row' }, addMenu<RewardRule['type']>('+ Add reward rule…', REWARD_HELP, t => { const r = Ops.addReward(t); if (r) this.open.add(r.id); store.check('reward'); })),
-      ], { id: 'rewards', help: 'Fitness = the sum of these rules (plus the values of zones the agent triggers). Training maximises it.' }),
+      ], { id: 'rewards', help: 'Fitness = the sum of these rules (plus the values of zones the agent triggers). Training maximizes it.' }),
       section('Failure conditions', [
         numField('Fall height', a.failure.fallHeight, v => guard(() => store.commit('Fall height', () => { a.failure.fallHeight = v; })), { min: 0, step: 0.05, unit: 'm', help: 'Ends the episode (“Fell over”) when the root body drops below this height. 0 = off.' }),
         numField('Max tilt', a.failure.maxTilt, v => guard(() => store.commit('Max tilt', () => { a.failure.maxTilt = v; })), { min: 0, max: 180, step: 5, unit: '°', help: 'Ends the episode when the body tilts more than this. 0 = off.' }),

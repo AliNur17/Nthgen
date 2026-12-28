@@ -34,7 +34,7 @@ The workflow in `.github/workflows/pages.yml` tests, builds and publishes `dist/
 3. Watch **Actions → Deploy to GitHub Pages**. When it finishes, the site is at `https://<user>.github.io/<repo>/` (the link also shows on the run and under Settings → Pages). If the first run failed because Pages was not enabled yet, enable it (step 1) and press **Re-run all jobs**.
 4. Each later push to `main` republishes. A failing test stops the publish, and the last good build stays live. You can also publish by hand from **Actions → Deploy to GitHub Pages → Run workflow**.
 
-Visitors' projects stay in their own browser (localStorage); nothing is sent to GitHub.
+Visitors' projects stay in their own browser (IndexedDB); nothing is sent to GitHub.
 
 ## Using it
 
@@ -127,7 +127,7 @@ src/
 
 ## Known limitations
 
-- Reinforcement learning is **not implemented**: it is listed but refused at start.
+- Reinforcement learning is **not implemented**: it is not offered, and an older project that uses it is refused at start.
 - Particle collision is against the ground plane only.
 - Ball-joint limits are enforced through motor targets (Rapier's JS API has no per-axis spherical limits), so a hard push can briefly exceed them.
 - Motor gains use the inertia of the built pose, so poses that swing a lot of mass outward respond more slowly.

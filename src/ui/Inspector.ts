@@ -154,7 +154,7 @@ export class Inspector {
       numField('Brightness', L.intensity, set('intensity', 'Light brightness'), { min: 0, step: 0.1 }),
       k === 'ground' ? numField('Radius', v.radius, set('radius', 'Light radius'), { min: 0.1, max: 50, step: 0.1, unit: 'm' }) : null,
       k === 'spot' ? numField('Beam angle', v.angle, set('angle', 'Beam angle'), { min: 2, max: 170, step: 1, unit: '°' }) : null,
-      k === 'spot' ? numField('Edge softness', v.softness, set('softness', 'Edge softness'), { min: 0, max: 1, step: 0.05, help: '0 gives a hard edge, 1 fades from the centre of the beam.' }) : null,
+      k === 'spot' ? numField('Edge softness', v.softness, set('softness', 'Edge softness'), { min: 0, max: 1, step: 0.05, help: '0 gives a hard edge, 1 fades from the center of the beam.' }) : null,
       beam ? numField('Range', v.range, set('range', 'Light range'), { min: 0.5, step: 0.5, unit: 'm', help: 'The light has faded out completely at this distance.' }) : null,
       k === 'spot' ? checkField('Casts shadows', v.shadows, set('shadows', 'Light shadows'), { help: `Only the first ${MAX_SPOT_SHADOWS} spotlights that cast shadows do so, to stay within what graphics cards support.` }) : null,
       k === 'spot' && agent && !o.parentId ? btn('Aim at the agent', () => upd('Aim light', () => { o.transform.r = aimRotation(o.transform.p, agent.spawn.p); }), { icon: 'light' }) : null,
@@ -179,10 +179,10 @@ export class Inspector {
     const issues = validate(m);
     const regen = (fn: () => void) => upd('Edit primitive', () => { fn(); o.mesh = primitiveMesh(o.primitive!); });
     const useAs: HTMLButtonElement = btn('Use as…', () => popover(useAs, [
-      m.F.length ? menuItem('New body', () => guard(() => { Ops.bodyFromObject(o.id); store.check('agent'); }), { icon: 'joint', title: 'Start a new agent with this object as its first body. Its node sits at the object’s centre of mass.' }) : null,
-      m.F.length && store.project.agents.length ? menuItem('Body joined to another…', () => guard(() => this.connectToBody(o)), { icon: 'joint', title: 'Joint this object to an existing body, centre to centre. It becomes a new body you can move with a hinge, ball or slider joint.' }) : null,
+      m.F.length ? menuItem('New body', () => guard(() => { Ops.bodyFromObject(o.id); store.check('agent'); }), { icon: 'joint', title: 'Start a new agent with this object as its first body. Its node sits at the object’s center of mass.' }) : null,
+      m.F.length && store.project.agents.length ? menuItem('Body joined to another…', () => guard(() => this.connectToBody(o)), { icon: 'joint', title: 'Joint this object to an existing body, center to center. It becomes a new body you can move with a hinge, ball or slider joint.' }) : null,
       menuItem('Part of a body…', () => guard(() => this.attachToJoint(o)), { icon: 'joint', title: 'Weld this object rigidly onto an existing body (no new joint).' }),
-      menuItem('Hazard', () => guard(() => { const z = Ops.hazardFromObject(o.id); toast(`Added “${z.name}”: touching it costs ${z.zone!.value} and ends the episode. It sticks out 0.2 m because zones check each body’s centre.`, 'success'); }), { icon: 'flag', title: 'Add a hazard zone over this object, slightly larger so bodies touching it trigger it.' }),
+      menuItem('Hazard', () => guard(() => { const z = Ops.hazardFromObject(o.id); toast(`Added “${z.name}”: touching it costs ${z.zone!.value} and ends the episode. It sticks out 0.2 m because zones check each body’s center.`, 'success'); }), { icon: 'flag', title: 'Add a hazard zone over this object, slightly larger so bodies touching it trigger it.' }),
       !m.F.length && m.E.length ? menuItem('Skeleton', () => guard(() => this.convertToSkeleton(o)), { icon: 'skeleton', title: 'Turn this line structure into an agent skeleton (each point becomes a joint).' }) : null,
     ], { label: 'Use this object as' }), { title: 'Make a body, a hazard or part of an agent from this object' });
     return section('Geometry', [
@@ -210,7 +210,7 @@ export class Inspector {
     const opts = store.project.agents.flatMap(a => a.joints.map(j => ({ a, j })));
     if (!opts.length) throw new Error('There is no body to connect to. Use another object as a new body first.');
     const sel = h('select', { 'aria-label': 'Body to connect to' }, opts.map((x, i) => h('option', { value: String(i), selected: store.active?.kind === 'joint' && store.active.id === x.j.id }, `${x.a.name} / ${x.j.name}`)));
-    modal('Connect to body', [h('p', {}, `“${o.name}” becomes a new body. Its node sits at its centre of mass, jointed to the chosen body; the pivot starts where the two meet. Pick the joint type (hinge, ball or slider) afterwards.`), sel], [{ label: 'Cancel' }, { label: 'Connect', cls: 'primary', onClick: () => {
+    modal('Connect to body', [h('p', {}, `“${o.name}” becomes a new body. Its node sits at its center of mass, jointed to the chosen body; the pivot starts where the two meet. Pick the joint type (hinge, ball or slider) afterwards.`), sel], [{ label: 'Cancel' }, { label: 'Connect', cls: 'primary', onClick: () => {
       const { a, j } = opts[+sel.value];
       guard(() => { Ops.connectObject(o.id, a.id, j.id); store.check('agent'); });
     } }]);
@@ -303,7 +303,7 @@ export class Inspector {
       section('Spawn', [
         vecField('Position', a.spawn.p, v => upd('Spawn position', () => { a.spawn.p = v; })),
         vecField('Rotation', a.spawn.r, v => upd('Spawn rotation', () => { a.spawn.r = v; }), { step: 5 }),
-        numField('Random offset', a.spawn.jitter, v => upd('Spawn jitter', () => { a.spawn.jitter = v; }), { min: 0, step: 0.05, unit: 'm', help: 'Randomises spawn position (and heading) per episode so the agent cannot memorise one start.' }),
+        numField('Random offset', a.spawn.jitter, v => upd('Spawn jitter', () => { a.spawn.jitter = v; }), { min: 0, step: 0.05, unit: 'm', help: 'Randomizes spawn position (and heading) per episode so the agent cannot memorize one start.' }),
         checkField('Anchor root', a.rootFixed, v => upd('Anchor root', () => { a.rootFixed = v; }), { help: 'Fix the root body to the world (robot arms, reachers).' }),
       ]),
       section('Brain', [
@@ -335,7 +335,7 @@ export class Inspector {
     const reset = () => { a.savedBrain = null; };
     const modeBtn = (m: ControlMode, label: string) => h('button', { class: 'btn small' + (j.controlMode === m ? ' on' : ''), 'aria-pressed': String(j.controlMode === m), onclick: () => upd('Control mode', () => { j.controlMode = m; reset(); }), title: CONTROL_HELP[m] }, ctlDot(m), label);
     const hasAction = !undrivenDofs(a).some(d => d.j.id === j.id);
-    const KIND_HELP: Record<JointDef['kind'], string> = { hinge: 'Rotates about one axis, like a knee or a wheel.', ball: 'Rotates about all three axes (the parent’s X, Y and Z), like a hip or shoulder. The brain gets one action per axis.', slider: 'Moves along one axis without rotating, like a piston. Limits are in metres.' };
+    const KIND_HELP: Record<JointDef['kind'], string> = { hinge: 'Rotates about one axis, like a knee or a wheel.', ball: 'Rotates about all three axes (the parent’s X, Y and Z), like a hip or shoulder. The brain gets one action per axis.', slider: 'Moves along one axis without rotating, like a piston. Limits are in meters.' };
     const setKind = (k: JointDef['kind']) => upd('Joint type', () => {
       if ((k === 'slider') !== (j.kind === 'slider')) { [j.minAngle, j.maxAngle, j.restAngle] = k === 'slider' ? [-0.1, 0.1, 0] : [-60, 60, 0]; }
       j.kind = k; reset();
@@ -344,11 +344,11 @@ export class Inspector {
       section('Joint', [
         isRoot ? h('div', { class: 'sec-help', style: 'padding:0' }, 'The root joint carries the main body. Moving it moves the spawn point.') :
           selectField('Parent', j.parentId ?? '', a.joints.filter(x => x.id !== j.id).map(x => [x.id, x.name] as [string, string]), v => guard(() => Ops.setParent({ kind: 'joint', id: j.id, agentId: a.id }, { kind: 'joint', id: v, agentId: a.id }))),
-        !isRoot ? vecField('Position', j.position, v => upd('Joint position', () => { j.position = v; }), { help: 'The body’s node (agent space). For a body made from an object this is its centre of mass.' }) : null,
+        !isRoot ? vecField('Position', j.position, v => upd('Joint position', () => { j.position = v; }), { help: 'The body’s node (agent space). For a body made from an object this is its center of mass.' }) : null,
         !isRoot ? selectField('Joint type', j.kind, [['hinge', 'Hinge (1 axis)'], ['ball', 'Ball (3 axes)'], ['slider', 'Slider (linear)']], v => setKind(v as JointDef['kind']), { help: KIND_HELP[j.kind] }) : null,
         !isRoot && !lin ? (j.pivot
           ? h('div', {}, vecField('Pivot', j.pivot, v => upd('Joint pivot', () => { j.pivot = v; }), { help: 'Where the joint rotates (agent space). Click the white dot in the viewport to drag it. Bodies connected from objects start with the pivot where the two objects meet.' }),
-              h('div', { class: 'btn-row' }, btn('Drag in viewport', editPivot, { cls: 'small', title: 'Show a move handle on the pivot.' }), btn('Pivot at node', () => upd('Joint pivot', () => { j.pivot = null; }), { cls: 'small', title: 'Rotate about the body’s own node (its centre), e.g. for wheels.' })))
+              h('div', { class: 'btn-row' }, btn('Drag in viewport', editPivot, { cls: 'small', title: 'Show a move handle on the pivot.' }), btn('Pivot at node', () => upd('Joint pivot', () => { j.pivot = null; }), { cls: 'small', title: 'Rotate about the body’s own node (its center), e.g. for wheels.' })))
           : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Pivot'), h('div', { class: 'btn-row' }, h('span', { style: 'color:var(--text-2)' }, 'At the node'), btn('Move pivot…', () => { upd('Joint pivot', () => { j.pivot = [...j.position]; }); editPivot(); }, { cls: 'small', title: 'Rotate about another point, e.g. an elbow between two parts.' })))) : null,
       ]),
       !isRoot ? section('Control', [
@@ -362,7 +362,7 @@ export class Inspector {
         j.kind !== 'ball' ? vecField('Axis', j.axis, v => upd('Joint axis', () => { if (v.every(x => x === 0)) throw new Error('The joint axis cannot be zero.'); j.axis = v; }), { help: lin ? 'The body slides along this direction (agent space).' : 'The hinge rotates around this direction (agent space).' })
           : h('p', { class: 'sec-help', style: 'padding:0' }, 'A ball joint rotates about the parent’s X, Y and Z axes. The limits below apply to each axis.'),
         numField(lin ? 'Min travel' : 'Min angle', j.minAngle, v => upd('Joint limit', () => { j.minAngle = v; }), { step: lin ? 0.01 : 5, unit }),
-        numField(lin ? 'Max travel' : 'Max angle', j.maxAngle, v => upd('Joint limit', () => { j.maxAngle = v; }), { step: lin ? 0.01 : 5, unit, help: lin ? 'How far the body may slide from its node, in metres.' : j.kind === 'ball' ? 'Ball limits are enforced through the motor targets, so a strong push can briefly exceed them.' : 'Joint limits prevent unrealistic rotation. ±180° or wider spins freely (wheels).' }),
+        numField(lin ? 'Max travel' : 'Max angle', j.maxAngle, v => upd('Joint limit', () => { j.maxAngle = v; }), { step: lin ? 0.01 : 5, unit, help: lin ? 'How far the body may slide from its node, in meters.' : j.kind === 'ball' ? 'Ball limits are enforced through the motor targets, so a strong push can briefly exceed them.' : 'Joint limits prevent unrealistic rotation. ±180° or wider spins freely (wheels).' }),
         j.minAngle > j.maxAngle ? note('The minimum is above the maximum: this joint is invalid.', 'error') : null,
         j.kind !== 'ball' ? numField(lin ? 'Rest position' : 'Rest angle', j.restAngle, v => upd('Rest angle', () => { j.restAngle = v; }), { step: lin ? 0.01 : 5, unit, help: 'Starting pose, and where stiff / un-driven joints hold.' }) : null,
       ]) : null,
@@ -453,7 +453,7 @@ export class Inspector {
     const opBtn = (k: keyof typeof meshOps) => btn(meshOps[k].label, () => guard(meshOps[k].run), { cls: 'small', title: meshOps[k].help, shortcut: meshOps[k].keys });
     return h('div', {}, h('div', { class: 'panel-head', style: 'color:var(--select)' }, icon('edit', 14), 'Edit mode', h('span', { class: 'spacer' }), btn('Done', () => guard(toggleEditMode), { cls: 'small', shortcut: 'Tab' })),
       section('Mesh editing', [
-        h('p', { class: 'sec-help', style: 'padding:0' }, `${o?.name ?? ''}: ${ms.verts.size} point(s) selected. Click to select, Shift+click to add, drag for box select. Use the Move/Rotate/Scale tools to transform the selection.`),
+        h('p', { class: 'sec-help', style: 'padding:0' }, `${o?.name ?? ''}: ${ms.verts.size} ${ms.verts.size === 1 ? 'vertex' : 'vertices'} selected. Click to select, Shift+click to add, drag for box select. Use the Move/Rotate/Scale tools to transform the selection.`),
         h('div', { class: 'btn-row' }, (['vertex', 'edge', 'face'] as const).map((m, i) => btn(m[0].toUpperCase() + m.slice(1), () => setSelectMode(m), { cls: 'small' + (ms.mode === m ? ' on' : ''), shortcut: String(i + 1) }))),
         h('div', { class: 'btn-row' }, opBtn('selectAll'), opBtn('selectLinked'), opBtn('invert')),
         h('div', { class: 'btn-row' }, opBtn('extrude'), opBtn('inset'), opBtn('fill'), opBtn('connect')),

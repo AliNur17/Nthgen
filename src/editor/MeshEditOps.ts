@@ -45,7 +45,7 @@ export const ops: Record<string, { label: string; keys?: string; help: string; r
   fill: { label: 'Fill', keys: 'F', help: 'Make a face from a closed loop of selected points.', run: () => edit('Fill', (m, s) => { const fi = M.fill(m, s); return m.F[fi]; }) },
   connect: { label: 'Connect', keys: 'J', help: 'Connect two selected points with an edge (splits a face they share).', run: () => edit('Connect', (m, s) => { need(s, 2, 'Select exactly two points to connect.'); M.connect(m, s[0], s[1]); return s; }) },
   subdivide: { label: 'Subdivide', help: 'Split selected faces (or all faces if none are selected) into smaller faces.', run: () => edit('Subdivide', (m, s) => { M.subdivide(m, s.length ? s : null); }) },
-  merge: { label: 'Merge', keys: 'M', help: 'Merge the selected points into one at their centre.', run: () => edit('Merge', (m, s) => { M.merge(m, s); return []; }) },
+  merge: { label: 'Merge', keys: 'M', help: 'Merge the selected points into one at their center.', run: () => edit('Merge', (m, s) => { M.merge(m, s); return []; }) },
   mergeDist: { label: 'Merge by distance', help: 'Weld points closer than 1 mm.', run: () => edit('Merge by distance', m => { M.mergeByDistance(m, 0.001); return []; }) },
   delete: { label: 'Delete', keys: 'X / Delete', help: 'Delete selected points and the faces that use them.', run: () => edit('Delete geometry', (m, s) => { need(s, 1, 'Select geometry to delete.'); M.deleteVerts(m, s); return []; }) },
   deleteFaces: { label: 'Delete faces', help: 'Delete selected faces only, keeping their outline.', run: () => edit('Delete faces', (m, s) => { const f = M.facesInside(m, s); if (!f.length) throw new M.MeshError('Select whole faces to delete them.'); M.deleteFaces(m, f); return []; }) },

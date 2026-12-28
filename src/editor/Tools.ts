@@ -162,8 +162,8 @@ export class Tools {
   /** Clicking an object with the Joint tool: connect it, centre to centre, to the selected body; or make it the first body. */
   private jointOnObject(id: string) {
     const s = store.active, name = Ops.objectOf(id)?.name;
-    if (s?.kind === 'joint' && s.agentId) { Ops.connectObject(id, s.agentId, s.id); toast(`Connected “${name}” centre to centre. Set its joint type and pivot in the inspector.`, 'success'); }
-    else { Ops.bodyFromObject(id); toast(`“${name}” is now a body with a node at its centre of mass. Click another object to connect it.`, 'success'); }
+    if (s?.kind === 'joint' && s.agentId) { Ops.connectObject(id, s.agentId, s.id); toast(`Connected “${name}” center to center. Set its joint type and pivot in the inspector.`, 'success'); }
+    else { Ops.bodyFromObject(id); toast(`“${name}” is now a body with a node at its center of mass. Click another object to connect it.`, 'success'); }
     store.check('agent'); this.attachGizmo();
   }
 
@@ -282,7 +282,7 @@ export class Tools {
     const closed = pts.length >= 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][2] - pts[pts.length - 1][2]) < 0.6;
     if (closed) pts.pop();
     const choices = closed
-      ? [{ value: 'zone', label: 'Filled zone (goal)', desc: 'A goal region agents should reach.' }, { value: 'wall', label: 'Physical wall', desc: 'A solid wall along the outline.' }, { value: 'trigger', label: 'Trigger volume', desc: 'An invisible volume you can attach rules to.' }, { value: 'path', label: 'Navigation path', desc: 'A loop path with progress rewards.' }, { value: 'hazard', label: 'Hazard region', desc: 'Touching it penalises or ends the episode.' }, { value: 'reward', label: 'Reward region', desc: 'Gives reward every second an agent is inside.' }, { value: 'boundary', label: 'Boundary', desc: 'Leaving it fails the episode.' }]
+      ? [{ value: 'zone', label: 'Filled zone (goal)', desc: 'A goal region agents should reach.' }, { value: 'wall', label: 'Physical wall', desc: 'A solid wall along the outline.' }, { value: 'trigger', label: 'Trigger volume', desc: 'An invisible volume you can attach rules to.' }, { value: 'path', label: 'Navigation path', desc: 'A loop path with progress rewards.' }, { value: 'hazard', label: 'Hazard region', desc: 'Touching it penalizes or ends the episode.' }, { value: 'reward', label: 'Reward region', desc: 'Gives reward every second an agent is inside.' }, { value: 'boundary', label: 'Boundary', desc: 'Leaving it fails the episode.' }]
       : [{ value: 'wall', label: 'Physical wall', desc: 'A solid wall along the stroke.' }, { value: 'path', label: 'Navigation path', desc: 'Reward progress along this line.' }];
     const kind = await choiceDialog(closed ? 'Closed stroke' : 'Open stroke', closed ? 'What should this outline become?' : 'This stroke is open. Close it near its start for zones and boundaries.', choices);
     if (kind) guard(() => Ops.addStrokeResult(kind as Parameters<typeof Ops.addStrokeResult>[0], pts, closed));
