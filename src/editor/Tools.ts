@@ -9,7 +9,7 @@ import { h, guard, toast, choiceDialog } from '../ui/dom';
 import { simplifyStroke, centroid, edges as meshEdges } from '../geometry/MeshData';
 import { forwardKinematics, jointById, toBodySpace } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
-import { quat, v3 } from '../util/math';
+import { evenScale, quat, v3 } from '../util/math';
 import { worldTransform } from '../scene/SceneUtil';
 
 export type ToolId = 'select' | 'boxselect' | 'move' | 'rotate' | 'scale' | 'measure' | 'points' | 'lines' | 'polygon' | 'freehand' | 'objective' | 'joint';
@@ -41,7 +41,10 @@ export class Tools {
       this.orbiting = e.button === 0 && (e.altKey || this.dragOrbits());
       this.press = { x: e.clientX, y: e.clientY, button: e.button, rotates: this.orbiting || e.button === 1 };
       vp.controls.mouseButtons.LEFT = (this.orbiting ? THREE.MOUSE.ROTATE : null) as unknown as THREE.MOUSE;
+      this.setSnap(e);
     }, true);
+    // also before the gizmo sees the move, so pressing or releasing Ctrl takes effect during the drag
+    vp.host.addEventListener('pointermove', e => { if (this.gizmoStart) this.setSnap(e); }, true);
     el.addEventListener('pointermove', e => { const p = this.press; if (p?.rotates && Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3) { p.rotates = false; vp.leaveAxisView(); } });
     el.addEventListener('pointerup', e => { const p = this.press; this.press = null; if (p?.button === 2 && e.button === 2 && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= 5) this.onContext(e); });
     el.addEventListener('pointerdown', e => this.onDown(e));
@@ -335,10 +338,17 @@ export class Tools {
     return { j, pj, par: forwardKinematics(a, pose).get(pj.id)! };
   }
 
+  /** Steps for the handles: the visible world grid for moving and sizing, 15° for turning. Ctrl (or Cmd) does the opposite of the Snap setting. */
+  private setSnap(e: PointerEvent) {
+    const g = store.prefs.snap !== (e.ctrlKey || e.metaKey) ? store.prefs.gridSize || 0.25 : null, z = this.vp.gizmo as typeof this.vp.gizmo & { axis: string | null };
+    this.snapStep = g;
+    z.setTranslationSnap(g); z.setRotationSnap(g && Math.PI / 12);
+    z.setScaleSnap(z.axis === 'XYZ' ? null : g); // the centre handle keeps the proportions: see gizmoLive
+  }
+  private snapStep: number | null = null;
+
   private gizmoBegin() {
     const proxy = this.vp.gizmoProxy;
-    // the pivot handle snaps the dragged axes to the visible world grid; read at drag start so the Snap toggle applies at once
-    this.vp.gizmo.setTranslationSnap(store.active?.pivot && !store.meshSel && store.prefs.snap ? store.prefs.gridSize || 0.25 : null);
     const start = { p: proxy.position.clone(), q: proxy.quaternion.clone(), s: proxy.scale.clone() };
     const ms = store.meshSel;
     if (ms) { const o = Ops.objectOf(ms.objectId)!; this.gizmoStart = { kind: 'mesh', data: { start, V: o.mesh!.V.map(v => [...v]) } }; return; }
@@ -349,7 +359,11 @@ export class Tools {
 
   private gizmoLive() {
     const gs = this.gizmoStart; if (!gs) return;
-    const proxy = this.vp.gizmoProxy, s = store.active;
+    const proxy = this.vp.gizmoProxy, s = store.active, z = this.vp.gizmo as unknown as { axis: string | null; mode: string };
+    if (z.mode === 'scale' && z.axis === 'XYZ' && this.snapStep) {
+      const from = (gs.data as { start: { s: THREE.Vector3 } }).start.s, f = evenScale(Math.max(...from.toArray().map(Math.abs)), proxy.scale.x / from.x, this.snapStep);
+      proxy.scale.copy(from).multiplyScalar(f);
+    }
     if (gs.kind === 'mesh') { this.applyMeshDelta(false); return; }
     if (gs.kind === 'pivot') { const t = s && this.pivotFrame(s); if (t) { t.j.pivot = toBodySpace(t.pj, t.par, proxy.position.toArray() as Vec3); this.vp.sync(); } return; }
     if (s?.kind === 'object') { const n = this.vp.objectNode(s.id); if (n) { n.position.copy(proxy.position); n.quaternion.copy(proxy.quaternion); n.scale.copy(proxy.scale); } }

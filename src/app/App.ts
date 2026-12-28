@@ -82,7 +82,7 @@ export class App {
     // viewport <-> store
     store.on('project', () => { this.vp.sync(); this.tools.attachGizmo(); this.refreshChrome(); });
     store.on('selection', () => {
-      this.vp.updateSelection(); this.tools.attachGizmo();
+      this.vp.updateSelection(); this.vp.updateOverlays(); this.tools.attachGizmo();
       const k = store.active?.kind;
       if (k === 'agent' || k === 'joint' || k === 'part') store.check('agent');
       if (k === 'object' && Ops.objectOf(store.active!.id)?.zone) store.check('objective');
@@ -176,6 +176,7 @@ export class App {
   private refreshTop() {
     const p = store.project, live = (this.sim.active && !this.sim.paused) || !!store.playing;
     this.nameEl.replaceChildren(h('span', {}, p.meta.name), icon('down', 12));
+    document.title = store.mode === 'project' ? 'Nthgen Lab' : `${p.meta.name} · Nthgen Lab`;
     this.modesEl.querySelectorAll('button').forEach(b => { const on = b.dataset.mode === store.mode; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); });
     this.saveBtn.hidden = !store.dirty;
     this.undoBtn.disabled = !store.canUndo(); this.undoBtn.title = store.canUndo() ? `Undo ${store.undoLabel()} (Ctrl+Z)` : 'Nothing to undo';
@@ -332,7 +333,7 @@ export class App {
       h('p', {}, 'Nthgen Lab lets you build an environment and an agent, give it sensors, actions and rewards, then evolve a neural network brain. Work left to right through the modes in the top bar.'),
       h('div', { class: 'btn-row', style: 'margin-bottom:12px' }, btn('Take the tour', () => { document.querySelector('.modal-back')?.remove(); this.tour(); }, { icon: 'help', cls: 'primary' }), btn('Command palette', () => { document.querySelector('.modal-back')?.remove(); this.cmds.palette(); }, { icon: 'cmd' })),
       h('h3', { style: 'margin:8px 0 4px' }, 'Mouse'),
-      h('table', { class: 'data-table' }, h('tbody', {}, [['Left click', 'Select (Shift adds to selection)'], ['Left drag / middle drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom toward the cursor'], ['Double-click', 'Fly to an object, or to a spot on the ground'], ['Right-click', 'Menu: focus, views, duplicate, hide, delete'], ['Axis ball', 'Drag to orbit; click an axis to look along it, again for the other side'], ['Left drag (Box select tool, mesh edit mode)', 'Box select'], ['Alt + left drag', 'Orbit in any tool'], ['Timeline: Ctrl + wheel', 'Zoom time; Shift + wheel scrolls']].map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))),
+      h('table', { class: 'data-table' }, h('tbody', {}, [['Left click', 'Select (Shift adds to selection)'], ['Left drag / middle drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom toward the cursor'], ['Double-click', 'Fly to an object, or to a spot on the ground'], ['Right-click', 'Menu: focus, views, duplicate, hide, delete'], ['Axis ball', 'Drag to orbit; click an axis to look along it, again for the other side'], ['Left drag (Box select tool, mesh edit mode)', 'Box select'], ['Alt + left drag', 'Orbit in any tool'], ['Ctrl while dragging a handle', 'Turns Snap off, or on if it is off'], ['Timeline: Ctrl + wheel', 'Zoom time; Shift + wheel scrolls']].map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))),
       ...[...groups].map(([g, cs]) => h('div', {}, h('h3', { style: 'margin:12px 0 4px' }, g), h('table', { class: 'data-table' }, h('tbody', {}, cs.map(c => h('tr', {}, h('td', {}, c.label), h('td', {}, h('kbd', {}, c.keys!)))))))),
       h('p', { style: 'margin-top:12px;color:var(--text-2)' }, `Nthgen Lab · project schema v${SCHEMA_VERSION} · projects are stored in this browser (IndexedDB). Export files to back them up or move them.`),
     ], [{ label: 'Close', cls: 'primary' }], { wide: true });

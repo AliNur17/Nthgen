@@ -7,9 +7,10 @@
   --panel: rgba(25, 28, 33, .95); /* panels floating over the 3D view */
   --line: #2b3039;
   --line-strong: #434a57;
+  --line-field: #707a8b; /* edges of inputs: 3:1 or more on every background above */
   --text-0: #e9edf2;
   --text-1: #b4bcc8;
-  --text-2: #8b95a4;
+  --text-2: #939dac;    /* 4.9:1 on the lightest background */
   --accent: #4c9aff;    /* actions and focus, AI */
   --accent-fill: #1f6fd6; --accent-fill-hover: #1a5fb8; /* behind white text: 4.9:1 and more */
   --accent-soft: rgba(76, 154, 255, .2); --accent-text: #cfe3ff; --err-text: #ff8a8d;
@@ -17,11 +18,7 @@
   --ok: #3ecf6e;
   --warn: #e8c547;
   --err: #e5484d;
-  --ctl-stiff: #8a94a6;
-  --ctl-free: #d0d6de;
-  --ctl-ai: #4c9aff;
   --ctl-timeline: #e8c547;
-  --ctl-hybrid: #3ecf6e;
   --chart-1: #338ced;   /* validated dark categorical slots (dataviz palette), in fixed order */
   --chart-2: #e76624;
   --chart-3: #00a888;
@@ -42,7 +39,7 @@
 body.high-contrast {
   --panel: #0b0b0b; --accent-text: #fff;
   --bg-0: #000; --bg-1: #0b0b0b; --bg-2: #141414; --bg-3: #262626;
-  --line: #6b6b6b; --line-strong: #a0a0a0;
+  --line: #6b6b6b; --line-strong: #a0a0a0; --line-field: #c0c0c0;
   --text-0: #fff; --text-1: #f0f0f0; --text-2: #cfcfcf;
   --accent: #66b2ff; --accent-fill: #1f6fd6; --select: #ffa040; --neg: #ff8a8d;
 }

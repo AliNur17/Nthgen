@@ -29,7 +29,7 @@
 .analyze-head select { width: auto; }
 .dash { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; }
 .dash .panel { background: var(--bg-1); border: 1px solid var(--line); border-radius: 6px; padding: 10px; min-width: 0; }
-.dash .panel.span2 { grid-column: span 2; }
+.dash .panel.span2 { grid-column: span 2; } .dash .panel.short { align-self: start; }
 .nn-wrap { position: relative; }
 .nn-wrap svg { width: 100%; display: block; background: #0f1114; border-radius: 4px; }
 .nn-wrap .conn { cursor: pointer; }

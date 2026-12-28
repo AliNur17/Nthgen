@@ -3,6 +3,8 @@ import type { Vec3 } from '../model/types';
 export const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export const DEG = Math.PI / 180;
+/** The factor nearest to `f` that puts the longest side on a grid of `step`, never zero. A press exactly on the centre gives no usable factor: no change. */
+export const evenScale = (longest: number, f: number, step: number) => (Number.isFinite(f) ? (Math.max(1, Math.round((longest * f) / step)) * step) / longest : 1);
 
 export const v3 = {
   add: (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],

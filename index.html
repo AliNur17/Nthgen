@@ -5,10 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="Nthgen Lab: a visual laboratory for building, simulating and evolving agents in 3D." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M2 3h4v1.6C6.9 3.4 8.2 2.7 9.9 2.7c2.8 0 4.3 1.8 4.3 4.8V14h-4V8.2c0-1.4-.6-2.1-1.8-2.1S6 6.9 6 8.4V14H2z%22 fill=%22%234c9aff%22/%3E%3C/svg%3E" />
+  <meta name="theme-color" content="#191c21" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Nthgen Lab" />
+  <meta property="og:title" content="Nthgen Lab" />
+  <meta property="og:description" content="Build a creature or machine, give it senses and goals, and watch it learn by evolution, all in your browser." />
+  <meta name="twitter:card" content="summary" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icon-180.png" />
   <title>Nthgen Lab</title>
+  <style>
+    /* shown until the app has loaded, so it cannot depend on the app's own files */
+    html, body { background: #121418; }
+    #boot { padding: 30vh 24px 0; text-align: center; color: #b4bcc8; font: 14px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif; }
+    #boot b { display: block; color: #e9edf2; font-size: 24px; }
+    #boot i { display: block; width: 160px; height: 3px; margin: 14px auto 0; border-radius: 2px; background: linear-gradient(90deg, #2a2f38 35%, #4c9aff 50%, #2a2f38 65%) 100% 0 / 300% 100%; animation: boot 1.6s linear infinite; }
+    @keyframes boot { to { background-position: 0 0; } }
+    @media (prefers-reduced-motion: reduce) { #boot i { animation: none; } }
+  </style>
 </head>
 <body>
-  <div id="root"></div>
+  <div id="root"><div id="boot" role="status"><b>Nthgen Lab</b><span>Loading…</span><i></i></div></div>
   <noscript>Nthgen Lab needs JavaScript to run.</noscript>
   <script type="module" src="/src/main.ts"></script>
 </body>

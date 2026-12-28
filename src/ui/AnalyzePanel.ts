@@ -95,7 +95,7 @@ export class AnalyzePanel {
 
   private compareChart() {
     const runs = store.project.runs.filter(r => this.compare.has(r.id));
-    if (runs.length < 1) return h('div', { class: 'panel' }, h('div', { class: 'chart-title' }, h('h4', {}, 'Compare runs')), h('p', { class: 'sec-help', style: 'padding:0' }, 'Tick two or more saved runs below to overlay their best fitness.'));
+    if (runs.length < 1) return h('div', { class: 'panel short' }, h('div', { class: 'chart-title' }, h('h4', {}, 'Compare runs')), h('p', { class: 'sec-help', style: 'padding:0' }, 'Tick two or more saved runs below to overlay their best fitness.'));
     // color follows the run's position in the project's run list, so toggling others never repaints it
     const all = store.project.runs;
     return h('div', { class: 'panel span2' }, lineChart('Best fitness: run comparison', runs.slice(0, 6).map(r => ({ name: r.name, values: r.stats.map(s => s.best), slot: all.indexOf(r) % 6, dash: DASH[all.indexOf(r) % 6] })), { xLabel: 'Generation', height: 180 }),

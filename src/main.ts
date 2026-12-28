@@ -14,12 +14,11 @@ window.addEventListener('unhandledrejection', e => toast(`Unexpected error: ${(e
 
 async function boot() {
   const root = document.getElementById('root')!;
-  const loading = h('div', { class: 'empty', style: 'padding-top:30vh' }, 'Loading physics engine…');
-  root.append(loading);
+  const loading = document.getElementById('boot')!, say = (text: string) => loading.replaceChildren(h('b', {}, 'Nthgen Lab'), h('span', {}, text)); // the page itself shows it from the first moment
   try { await initPhysics(); }
-  catch (e) { loading.textContent = `The physics engine could not start (${(e as Error).message}). Nthgen Lab needs WebAssembly support in a recent browser.`; return; }
+  catch (e) { say(`The physics engine could not start (${(e as Error).message}). Nthgen Lab needs WebAssembly support in a recent browser.`); return; }
   try { document.createElement('canvas').getContext('webgl2') ?? (() => { throw new Error('WebGL2 is unavailable'); })(); }
-  catch (e) { loading.textContent = `3D graphics are not available (${(e as Error).message}). Enable hardware acceleration or try another browser.`; return; }
+  catch (e) { say(`3D graphics are not available (${(e as Error).message}). Enable hardware acceleration or try another browser.`); return; }
   loading.remove();
 
   const app = new App();
