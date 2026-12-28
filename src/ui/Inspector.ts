@@ -6,7 +6,7 @@ import * as Ops from '../app/Ops';
 import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
 import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
 import { forwardKinematics, jointById, meshToSkeleton, validateSkeleton } from '../skeleton/Skeleton';
-import { aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
+import { LIMITS, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
 import { setKey, rangeMembers } from '../animation/Timeline';
 import { ops as meshOps, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
 import { sensorCard, actionCard, rewardCard } from './Cards';
@@ -76,7 +76,7 @@ export class Inspector {
   projectFields() {
     const p = store.project;
     return [
-      textField('Name', p.meta.name, v => upd('Rename project', () => { p.meta.name = v; })),
+      textField('Name', p.meta.name, v => upd('Rename project', () => { p.meta.name = v; }), { required: true }),
       textField('Description', p.meta.description, v => upd('Project description', () => { p.meta.description = v; })),
       h('h3', { class: 'form-title', title: 'These settings affect every simulation and training run.' }, 'World physics'),
       ...this.physicsFields(),
@@ -87,8 +87,8 @@ export class Inspector {
     const s = store.project.settings;
     return [
       numField('Gravity', s.gravity, v => upd('Gravity', () => { s.gravity = v; }), { step: 0.1, unit: 'm/s²', help: 'Downward acceleration. Earth is 9.81. Set 0 for space.' }),
-      numField('Physics rate', s.physicsHz, v => upd('Physics rate', () => { s.physicsHz = Math.max(20, Math.min(240, Math.round(v))); }), { step: 10, unit: 'Hz', help: 'Simulation steps per second. Higher is more accurate but slower to train.' }),
-      numField('Solver iterations', s.solverIterations, v => upd('Solver iterations', () => { s.solverIterations = Math.max(1, Math.min(20, Math.round(v))); }), { step: 1, help: 'More iterations make joints stiffer and contacts more stable, at a cost.' }),
+      numField('Physics rate', s.physicsHz, v => upd('Physics rate', () => { s.physicsHz = v; }), { min: LIMITS.physicsHz[0], max: LIMITS.physicsHz[1], int: true, step: 10, unit: 'Hz', help: 'Simulation steps per second. Higher is more accurate but slower to train.' }),
+      numField('Solver iterations', s.solverIterations, v => upd('Solver iterations', () => { s.solverIterations = v; }), { min: LIMITS.solver[0], max: LIMITS.solver[1], int: true, help: 'More iterations make joints stiffer and contacts more stable, at a cost.' }),
       checkField('Ground plane', s.ground, v => upd('Ground', () => { s.ground = v; })),
       numField('Ground friction', s.groundFriction, v => upd('Ground friction', () => { s.groundFriction = v; }), { min: 0, step: 0.05 }),
     ];
@@ -130,8 +130,8 @@ export class Inspector {
       numField('Friction', ph.friction, v => upd('Friction', () => { ph.friction = v; }), { min: 0, step: 0.05 }),
       numField('Bounciness', ph.restitution, v => upd('Bounciness', () => { ph.restitution = v; }), { min: 0, max: 1, step: 0.05 }),
       numField('Damping', ph.damping, v => upd('Damping', () => { ph.damping = v; }), { min: 0, step: 0.05, help: 'Slows moving bodies over time (air resistance).' }),
-      numField('Layer', ph.layer, v => upd('Collision layer', () => { ph.layer = Math.max(0, Math.min(14, Math.round(v))); }), { step: 1, help: 'Collision layer 0–14 (layer 15 is reserved for agents).' }),
-      textField('Collides with', maskToText(ph.mask), v => upd('Collision mask', () => { ph.mask = textToMask(v); }), { help: 'Comma-separated layers this object collides with, e.g. "0,1,15". 15 = agents. "all" = everything.' }),
+      numField('Layer', ph.layer, v => upd('Collision layer', () => { ph.layer = v; }), { min: 0, max: 14, int: true, help: 'Collision layer 0–14 (layer 15 is reserved for agents).' }),
+      textField('Collides with', maskToText(ph.mask), v => upd('Collision mask', () => { ph.mask = textToMask(v); }), { required: true, help: 'Comma-separated layers this object collides with, e.g. "0,1,15". 15 = agents. "all" = everything.' }),
     ], { open: false });
   }
   private animation(o: SceneObject) {
@@ -186,9 +186,9 @@ export class Inspector {
       !m.F.length && m.E.length ? menuItem('Skeleton', () => guard(() => this.convertToSkeleton(o)), { icon: 'skeleton', title: 'Turn this line structure into an agent skeleton (each point becomes a joint).' }) : null,
     ], { label: 'Use this object as' }), { title: 'Make a body, a hazard or part of an agent from this object' });
     return section('Geometry', [
-      pr ? selectField('Shape', pr.kind, ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as PrimitiveKind[], v => regen(() => { pr.kind = v; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
-      pr ? vecField('Dimensions', pr.size, v => regen(() => { pr.size = v.map(x => Math.max(0, x)) as Vec3; }), { help: 'Width, height, depth (radius = width / 2 for round shapes).' }) : null,
-      pr && pr.kind !== 'cube' && pr.kind !== 'plane' ? numField('Segments', pr.segments, v => regen(() => { pr.segments = Math.max(3, Math.min(64, Math.round(v))); }), { step: 1 }) : null,
+      pr ? selectField('Shape', pr.kind, ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as PrimitiveKind[], v => regen(() => { pr.kind = v; pr.size = pr.size.map(x => x || 1) as Vec3; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
+      pr ? vecField('Dimensions', pr.size, v => regen(() => { if (v.some((x, i) => !(x > 0) && !(pr.kind === 'plane' && i === 1))) throw new Error('Every dimension must be greater than 0.'); pr.size = v; }), { help: 'Width, height, depth (radius = width / 2 for round shapes).' }) : null,
+      pr && pr.kind !== 'cube' && pr.kind !== 'plane' ? numField('Segments', pr.segments, v => regen(() => { pr.segments = v; }), { min: LIMITS.segments[0], max: LIMITS.segments[1], int: true }) : null,
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Topology'), h('span', { style: 'color:var(--text-2)' }, `${m.V.length} points · ${m.F.length} faces · ${m.E.length} loose edges`)),
       ...issues.map(i => note(i, 'warn')),
       h('div', { class: 'btn-row' },
@@ -268,8 +268,8 @@ export class Inspector {
       e.attach.kind !== 'none' ? selectField('Target', curTarget, [['', '— choose —'], ...attachTargets], v => upd('Emitter target', () => { if (e.attach.kind === 'joint') { const [aid, jid] = v.split('|'); e.attach = { kind: 'joint', id: jid, agentId: aid }; } else e.attach = { ...e.attach, id: v }; })) : null,
       e.attach.kind === 'vertex' || e.attach.kind === 'face' ? numField(e.attach.kind === 'vertex' ? 'Point index' : 'Face index', e.attach.index ?? 0, v => upd('Emitter index', () => { e.attach.index = Math.max(0, Math.round(v)); }), { step: 1 }) : null,
       numField('Emission rate', e.rate, v => upd('Emission rate', () => { e.rate = v; }), { min: 0, step: 5, unit: '/s' }),
-      numField('Burst count', e.burst, v => upd('Burst count', () => { e.burst = Math.round(v); }), { min: 0, step: 5 }),
-      numField('Max particles', e.maxParticles, v => upd('Max particles', () => { e.maxParticles = Math.max(1, Math.min(20000, Math.round(v))); }), { step: 50 }),
+      numField('Burst count', e.burst, v => upd('Burst count', () => { e.burst = v; }), { min: 0, int: true, step: 5 }),
+      numField('Max particles', e.maxParticles, v => upd('Max particles', () => { e.maxParticles = v; }), { min: LIMITS.particles[0], max: LIMITS.particles[1], int: true, step: 50 }),
       numField('Speed', e.speed, v => upd('Speed', () => { e.speed = v; }), { step: 0.1, unit: 'm/s' }),
       numField('Spread', e.spread, v => upd('Spread', () => { e.spread = v; }), { min: 0, max: 180, step: 5, unit: '°' }),
       vecField('Direction', e.direction, v => upd('Direction', () => { e.direction = v; })),
@@ -367,8 +367,8 @@ export class Inspector {
         j.kind !== 'ball' ? numField(lin ? 'Rest position' : 'Rest angle', j.restAngle, v => upd('Rest angle', () => { j.restAngle = v; }), { step: lin ? 0.01 : 5, unit, help: 'Starting pose, and where stiff / un-driven joints hold.' }) : null,
       ]) : null,
       !isRoot && j.controlMode !== 'stiff' && j.controlMode !== 'free' ? section('Motor', [
-        numField('Strength', j.motorStrength, v => upd('Motor strength', () => { j.motorStrength = Math.max(0, v); }), { step: 10, help: 'How hard the motor pulls toward its target (acceleration per radian of error). Weight-bearing joints need more.' }),
-        numField('Damping', j.damping, v => upd('Motor damping', () => { j.damping = Math.max(0, v); }), { step: 1, help: 'Resists fast motion; prevents overshoot and jitter.' }),
+        numField('Strength', j.motorStrength, v => upd('Motor strength', () => { j.motorStrength = v; }), { min: 0, step: 10, help: 'How hard the motor pulls toward its target (acceleration per radian of error). Weight-bearing joints need more.' }),
+        numField('Damping', j.damping, v => upd('Motor damping', () => { j.damping = v; }), { min: 0, step: 1, help: 'Resists fast motion; prevents overshoot and jitter.' }),
       ], { open: false }) : null,
       store.mode === 'animate' && !isRoot ? section('Pose', [
         ...Array.from({ length: dofCount(j) }, (_, d) => rangeField(j.kind === 'ball' ? `Angle ${'XYZ'[d]}` : lin ? 'Position' : 'Angle', lin ? pose[d] : Math.round(pose[d]), lin ? j.minAngle : Math.max(-180, j.minAngle), lin ? j.maxAngle : Math.min(180, j.maxAngle), () => {},
@@ -438,8 +438,8 @@ export class Inspector {
     const members = rangeMembers(store.project, r.id);
     return [this.head('loop', 'time range', r.name, v => upd('Rename range', () => { r.name = v; })),
       h('div', { class: 'pad' },
-        numField('Start frame', r.start, v => upd('Range start', () => { r.start = Math.round(Math.min(v, r.end)); }), { step: 1 }),
-        numField('End frame', r.end, v => upd('Range end', () => { r.end = Math.round(Math.max(v, r.start)); }), { step: 1 }),
+        numField('Start frame', r.start, v => upd('Range start', () => { r.start = v; }), { max: r.end, int: true }),
+        numField('End frame', r.end, v => upd('Range end', () => { r.end = v; }), { min: r.start, int: true }),
         colorField('Color', r.color, v => upd('Range color', () => { r.color = v; })),
         checkField('Active', r.active, v => upd('Range active', () => { r.active = v; }), { help: 'Inactive ranges never activate their items.' }),
         h('div', { class: 'field col' }, h('span', { class: 'field-label' }, `Associated items (${members.length})`), members.length ? h('ul', { style: 'margin:0;padding-left:16px;color:var(--text-1)' }, members.map(m => h('li', {}, m))) : h('span', { style: 'color:var(--text-2)' }, 'Nothing uses this range yet. Choose it under “Active during” on an object, joint, emitter or reward rule.')),
@@ -464,15 +464,18 @@ export class Inspector {
         h('div', { class: 'btn-row' }, opBtn('mirrorX'), opBtn('mirrorY'), opBtn('mirrorZ')),
         h('div', { class: 'btn-row' }, opBtn('spin'), opBtn('flip'), opBtn('recalc')),
         selectField('Spin axis', String(meshParams.spinAxis) as '0' | '1' | '2', [['0', 'X'], ['1', 'Y'], ['2', 'Z']], v => { meshParams.spinAxis = +v as 0 | 1 | 2; }),
-        numField('Spin steps', meshParams.spinSteps, v => { meshParams.spinSteps = Math.round(v); }, { min: 3, step: 1 }),
+        numField('Spin steps', meshParams.spinSteps, v => { meshParams.spinSteps = v; }, { min: 3, int: true }),
         numField('Spin angle', meshParams.spinAngle, v => { meshParams.spinAngle = v; }, { step: 15, unit: '°' }),
         h('p', { class: 'sec-help', style: 'padding:0' }, 'Add points with the Draw tools while in edit mode to extend this mesh.'),
       ]));
   }
 }
 
-function maskToText(m: number) { if ((m & 0xffff) === 0xffff) return 'all'; const out: number[] = []; for (let i = 0; i < 16; i++) if (m & (1 << i)) out.push(i); return out.join(','); }
-function textToMask(t: string) { if (t.trim().toLowerCase() === 'all') return 0xffff; let m = 0; for (const x of t.split(/[,\s]+/)) { const n = parseInt(x, 10); if (n >= 0 && n < 16) m |= 1 << n; } return m; }
+function maskToText(m: number) { if ((m & 0xffff) === 0xffff) return 'all'; if (!(m & 0xffff)) return 'none'; const out: number[] = []; for (let i = 0; i < 16; i++) if (m & (1 << i)) out.push(i); return out.join(','); }
+function textToMask(t: string) {
+  const w = t.trim().toLowerCase(); if (w === 'all') return 0xffff; if (w === 'none') return 0;
+  return w.split(/[,\s]+/).filter(Boolean).reduce((m, x) => { if (!/^\d+$/.test(x) || +x > 15) throw new Error(`“${x}” is not a layer. Use layer numbers from 0 to 15 with commas between them, or “all” or “none”.`); return m | (1 << +x); }, 0);
+}
 
 function outsidePlayable(o: SceneObject) {
   const p = store.project;

@@ -1,9 +1,9 @@
 // Bottom timeline: ruler + markers, time ranges (first-class, draggable), keyframe tracks.
-import { h, icon, btn, guard, toast, promptDialog } from './dom';
+import { h, icon, btn, guard, toast, promptDialog, numInput, type NumOpts } from './dom';
 import { menuItem, menuSep, popover } from './menu';
 import { store } from '../app/Store';
 import { setKey, deleteKeys, shiftKeys, scaleKeys, copyKeys, pasteKeys, describeTarget, type KeyRef, type Clipboard } from '../animation/Timeline';
-import { newRange, uid } from '../model/defaults';
+import { LIMITS, newRange, uid } from '../model/defaults';
 import { objectOf, agentOf } from '../app/Ops';
 import { jointById } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
@@ -64,11 +64,10 @@ export class TimelinePanel {
 
   private bar() {
     const a = () => store.project.animation;
-    const num = (label: string, get: () => number, set: (v: number) => void, title: string) => {
-      const inp = h('input', { type: 'number', value: String(get()), title, 'aria-label': title });
-      store.on('project', () => { if (document.activeElement !== inp) inp.value = String(get()); });
-      inp.addEventListener('change', () => guard(() => { const v = Math.round(+inp.value); if (!Number.isFinite(v)) throw new Error('Enter a number.'); store.commit(title, () => set(v)); }));
-      return [h('span', { class: 'lbl' }, label), inp];
+    const num = (label: string, title: string, get: () => number, set: (v: number) => void, limits: () => NumOpts) => {
+      const cell = h('span', {}), draw = () => cell.replaceChildren(numInput(title, get(), v => store.commit(title, () => set(v)), { ...limits(), int: true, title }));
+      draw(); store.on('project', () => { if (!cell.contains(document.activeElement)) draw(); });
+      return [h('span', { class: 'lbl' }, label), cell];
     };
     const play = (dir: number) => { if (this.sim.active) { this.sim.togglePause(); return; } store.playing = store.playing === dir ? 0 : dir; store.emit('sim'); };
     const loopBtn = btn('', () => store.commit('Toggle loop', () => { a().loop = !a().loop; }), { icon: 'loop', iconOnly: true, title: 'Loop playback', cls: 'small' });
@@ -80,9 +79,9 @@ export class TimelinePanel {
     speed.addEventListener('change', () => { this.sim.speed = +speed.value; });
     store.on('sim', () => { playBtn.querySelector('svg')!.replaceWith(icon((this.sim.active && !this.sim.paused) || store.playing > 0 ? 'pause' : 'play')); speed.value = String(this.sim.speed); });
     const settings = h('div', { class: 'menu-fields' },
-      ...num('Frame rate', () => a().fps, v => { if (v < 1 || v > 240) throw new Error('FPS must be between 1 and 240.'); a().fps = v; }, 'Frames per second'),
-      ...num('Start', () => a().start, v => { if (v >= a().end) throw new Error('Start must be before end.'); a().start = v; }, 'Start frame'),
-      ...num('End', () => a().end, v => { if (v <= a().start) throw new Error('End must be after start.'); a().end = v; }, 'End frame'));
+      ...num('Frame rate', 'Frames per second', () => a().fps, v => { a().fps = v; }, () => ({ min: LIMITS.fps[0], max: LIMITS.fps[1] })),
+      ...num('Start', 'Start frame', () => a().start, v => { a().start = v; }, () => ({ max: a().end - 1 })),
+      ...num('End', 'End frame', () => a().end, v => { a().end = v; }, () => ({ min: a().start + 1 })));
     const more: HTMLButtonElement = btn('', () => popover(more, [settings, menuSep(), menuItem('Scale selected keys…', () => { this.scaleSel(); }, { title: 'Scale the timing of selected keys around the current frame' })], { label: 'Timeline settings', right: true }), { icon: 'dots', iconOnly: true, title: 'Frame rate, start, end and key scaling', cls: 'small' });
     return h('div', { class: 'tl-bar' },
       collapse,

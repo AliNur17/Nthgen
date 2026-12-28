@@ -129,19 +129,38 @@ export class ProjectManager {
   async importFile() {
     const text = await pickFile('.json,.nthgen,application/json');
     if (text === null) return;
+    const repairs: string[] = [];
     let p: Project;
-    try { p = deserialize(text); }
+    try { p = deserialize(text, repairs); }
     catch (e) { toast(`This file could not be imported: ${(e as Error).message}`, 'error', 8000); return; }
     if (!(await this.confirmDiscard())) return;
     p.id = uid(); // never overwrite a stored project on import
     this.load(p, 'new');
     toast(`Imported “${p.meta.name}”. Save to keep it in this browser.`, 'success');
+    this.tellRepairs(repairs);
+  }
+
+  /** Open a stored project. False when it could not be opened; the reason has then been shown. */
+  async openStored(id: string): Promise<boolean> {
+    const repairs: string[] = [];
+    try { this.load(await loadProject(id, repairs)); } catch (e) { toast((e as Error).message, 'error'); return false; }
+    if (repairs.length) store.markUnsaved();
+    this.tellRepairs(repairs);
+    return true;
+  }
+  private tellRepairs(repairs: string[]) {
+    if (!repairs.length) return;
+    const shown = repairs.slice(0, 12), more = repairs.length - shown.length;
+    modal('Project repaired', [
+      h('p', {}, `Parts of “${store.project.meta.name}” were damaged. They were set to usable values, or left out where that was not possible. Save to keep the repaired version.`),
+      h('ul', { class: 'repairs' }, shown.map(r => h('li', {}, r)), more ? h('li', {}, `and ${more} more`) : null),
+    ], [{ label: 'OK', cls: 'primary' }]);
   }
 
   async openLast(): Promise<boolean> {
     const id = local.get(LAST);
-    if (!id) return false;
-    try { this.load(await loadProject(id)); return true; } catch { return false; }
+    if (!id || !(await listProjects()).some(x => x.id === id)) return false; // deleted since: nothing to report
+    return this.openStored(id);
   }
 
   /** Offer what earlier tabs left unsaved, newest first, until one is recovered. The rest is offered next time. */
@@ -168,6 +187,7 @@ export class ProjectManager {
     let missing = false;
     if (c.noRuns) try { c.project.runs = (await loadProject(c.project.id)).runs; } catch { missing = true; }
     this.load(c.project, 'new', c.base);
+    this.tellRepairs(c.repairs);
     dropRecovery(c.key); this.keepCopy(); // moves the copy to this tab; there may not be room for both at once
     toast(missing ? 'Recovered, but its saved runs had not fitted into the recovery copy and are gone. Save to keep the rest.' : 'Recovered. Save to keep these changes.', missing ? 'warn' : 'success', missing ? 9000 : undefined);
   }
@@ -187,7 +207,7 @@ export class ProjectManager {
     };
     const open = async (id: string) => {
       if (!(await this.confirmDiscard())) return;
-      try { this.load(await loadProject(id)); m.close(); } catch (e) { toast((e as Error).message, 'error'); }
+      m.close(); if (!(await this.openStored(id))) this.browser();
     };
     const duplicate = async (id: string) => {
       try { const p = await loadProject(id); p.id = uid(); p.meta.name += ' copy'; p.meta.created = Date.now(); await saveProject(p); toast(`Duplicated as “${p.meta.name}”.`, 'success'); refresh(); } catch (e) { toast((e as Error).message, 'error'); }

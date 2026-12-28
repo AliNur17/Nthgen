@@ -4,7 +4,7 @@ import { store } from '../app/Store';
 import { TrainingSession, type Individual } from '../training/TrainingSession';
 import { lineChart, barChart } from './Charts';
 import { agentIssues, brainShape } from '../agents/AgentIO';
-import { uid } from '../model/defaults';
+import { LIMITS, uid } from '../model/defaults';
 import type { SimController, WatchItem } from '../app/SimController';
 import type { Algorithm, SavedRun } from '../model/types';
 import { rng } from '../util/math';
@@ -142,22 +142,22 @@ export class TrainPanel {
         running ? note('Changes apply the next time you start training.', 'info') : null,
         selectField('Algorithm', cfg.algorithm, [['ga', 'Genetic algorithm'], ['es', 'Evolution strategy'], ['neat', 'NEAT-style'], ...(cfg.algorithm === 'rl' ? [['rl', 'Reinforcement learning (not implemented)'] as [Algorithm, string]] : [])], v => upd('Algorithm', () => { cfg.algorithm = v; }), { help: ALGO_HELP[cfg.algorithm] }),
         cfg.algorithm === 'rl' ? note('Reinforcement learning is planned but not implemented. Training will refuse to start with this choice.', 'warn') : null,
-        numField('Population', cfg.populationSize, v => upd('Population size', () => { cfg.populationSize = Math.round(v); }), { min: 2, max: 1000, step: 4, help: 'Brains evaluated per generation. More explores better but each generation takes longer.' }),
+        numField('Population', cfg.populationSize, v => upd('Population size', () => { cfg.populationSize = v; }), { min: LIMITS.population[0], max: LIMITS.population[1], int: true, step: 4, help: 'Brains evaluated per generation. More explores better but each generation takes longer.' }),
         cfg.populationSize < 2 ? note('Training cannot begin until a population size of at least 2 is set.', 'error') : null,
         cfg.populationSize > 300 ? note('Large populations are slow on ordinary laptops.', 'warn') : null,
-        numField('Generations', cfg.generations, v => upd('Generations', () => { cfg.generations = Math.max(0, Math.round(v)); }), { min: 0, step: 10, help: '0 = keep going until you stop.' }),
-        numField('Episode length', cfg.episodeSeconds, v => upd('Episode length', () => { if (!(v > 0)) throw new Error('Episode length must be positive.'); cfg.episodeSeconds = v; }), { min: 0.5, step: 0.5, unit: 's' }),
+        numField('Generations', cfg.generations, v => upd('Generations', () => { cfg.generations = v; }), { min: 0, int: true, step: 10, help: '0 = keep going until you stop.' }),
+        numField('Episode length', cfg.episodeSeconds, v => upd('Episode length', () => { cfg.episodeSeconds = v; }), { min: LIMITS.episode[0], max: LIMITS.episode[1], step: 0.5, unit: 's' }),
         checkField('Watch the best', store.prefs.autoWatch, v => { store.prefs.autoWatch = v; store.savePrefs(); }, { help: 'Replay the best agent as soon as the first generation is done. Turn this off if training or the picture is slow on your computer.' }),
       ], { open: !running && !s.gen }),
       section('Advanced', [
         numField(cfg.algorithm === 'es' ? 'Learning rate' : 'Mutation rate', cfg.mutationRate, v => upd('Mutation rate', () => { cfg.mutationRate = v; }), { min: 0, max: 1, step: 0.01, help: cfg.algorithm === 'es' ? 'How far the mean brain moves each generation.' : 'Chance each weight is changed.' }),
         numField(cfg.algorithm === 'es' ? 'Noise (σ)' : 'Mutation amount', cfg.mutationAmount, v => upd('Mutation amount', () => { cfg.mutationAmount = v; }), { min: 0, step: 0.05, help: 'Size of random weight changes.' }),
         cfg.algorithm !== 'es' ? numField('Crossover', cfg.crossover, v => upd('Crossover', () => { cfg.crossover = v; }), { min: 0, max: 1, step: 0.05, help: 'Chance a child mixes two parents instead of copying one.' }) : null,
-        cfg.algorithm !== 'es' ? numField('Elitism', cfg.elitism, v => upd('Elitism', () => { cfg.elitism = Math.max(0, Math.round(v)); }), { min: 0, step: 1, help: 'Best brains copied unchanged to the next generation.' }) : null,
+        cfg.algorithm !== 'es' ? numField('Elitism', cfg.elitism, v => upd('Elitism', () => { cfg.elitism = v; }), { min: 0, int: true, help: 'Best brains copied unchanged to the next generation.' }) : null,
         cfg.algorithm === 'ga' ? selectField('Selection', cfg.selection, [['tournament', 'Tournament'], ['roulette', 'Roulette (fitness-proportional)'], ['rank', 'Rank']], v => upd('Selection', () => { cfg.selection = v; })) : null,
-        numField('Random seed', cfg.seed, v => upd('Seed', () => { cfg.seed = Math.round(v); }), { step: 1, help: 'Same seed + same settings = reproducible run.' }),
+        numField('Random seed', cfg.seed, v => upd('Seed', () => { cfg.seed = v; }), { int: true, help: 'Same seed + same settings = reproducible run.' }),
         h('div', { class: 'btn-row' }, btn('New seed', () => upd('Seed', () => { cfg.seed = Math.floor(rng(Date.now()).next() * 1e6); }), { cls: 'small' })),
-        numField('Workers', cfg.workers, v => upd('Workers', () => { cfg.workers = Math.max(0, Math.min(16, Math.round(v))); }), { min: 0, max: 16, step: 1, help: 'Parallel evaluation threads. 0 = automatic (CPU cores − 1).' }),
+        numField('Workers', cfg.workers, v => upd('Workers', () => { cfg.workers = v; }), { min: LIMITS.workers[0], max: LIMITS.workers[1], int: true, help: 'Parallel evaluation threads. 0 = automatic (CPU cores − 1).' }),
         checkField('Keep champion', cfg.preserveChampion, v => upd('Keep champion', () => { cfg.preserveChampion = v; }), { help: 'The champion is the best brain across all generations, not just the latest.' }),
         checkField('Vary spawn each generation', cfg.randomizeSpawn, v => upd('Randomize spawn', () => { cfg.randomizeSpawn = v; })),
       ], { id: 'train.advanced', open: false }),

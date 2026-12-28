@@ -2,10 +2,10 @@
 import { h, clear, btn, modal, icon, toast, guard } from './dom';
 import { store } from '../app/Store';
 import { TEMPLATES, templateById, type TemplateInfo } from '../templates/templates';
-import { listProjects, loadProject } from '../persistence/ProjectStorage';
+import { listProjects } from '../persistence/ProjectStorage';
 import { forwardKinematics } from '../skeleton/Skeleton';
 import { worldTransform } from '../scene/SceneUtil';
-import { zoneColors } from '../model/defaults';
+import { LIMITS, zoneColors } from '../model/defaults';
 import type { ProjectManager } from '../app/ProjectManager';
 import { CHECKLIST } from '../app/ProjectManager';
 import type { Algorithm, BodyPart, Project, Vec3 } from '../model/types';
@@ -70,7 +70,6 @@ export function newProjectWizard(pm: ProjectManager, initial = 'quadruped') {
   const name = h('input', { type: 'text', value: sel.name, 'aria-label': 'Project name' });
   const desc = h('textarea', { rows: 2, 'aria-label': 'Description', placeholder: 'What should the agent learn?' });
   const seed = h('input', { type: 'number', value: '1', 'aria-label': 'Random seed' });
-  const units = h('select', { 'aria-label': 'Units' }, h('option', { value: 'm' }, 'Meters'), h('option', { value: 'cm' }, 'Centimeters (display only)'));
   const fps = h('input', { type: 'number', value: '30', min: '1', max: '240', 'aria-label': 'Frame rate' });
   const algo = h('select', { 'aria-label': 'Algorithm' }, h('option', { value: '' }, 'Template default'), h('option', { value: 'ga' }, 'Genetic algorithm'), h('option', { value: 'es' }, 'Evolution strategy'), h('option', { value: 'neat' }, 'NEAT-style'));
   const pop = h('input', { type: 'number', value: '', placeholder: 'template default', min: '2', 'aria-label': 'Population size' });
@@ -88,7 +87,6 @@ export function newProjectWizard(pm: ProjectManager, initial = 'quadruped') {
       h('label', { class: 'field col' }, h('span', { class: 'field-label' }, 'Description'), desc),
       h('details', {}, h('summary', {}, 'More settings'),
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Random seed'), seed),
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Units'), units),
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Frame rate'), fps),
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Algorithm'), algo),
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Population'), pop),
@@ -107,11 +105,11 @@ export function newProjectWizard(pm: ProjectManager, initial = 'quadruped') {
     const p = sel.build(n);
     p.meta.description = desc.value.trim();
     const sd = parseInt(seed.value, 10); if (Number.isFinite(sd)) { p.settings.seed = sd; p.training.seed = sd; }
-    p.settings.units = units.value as 'm' | 'cm';
-    const f = parseInt(fps.value, 10); if (!(f >= 1 && f <= 240)) throw new Error('Frame rate must be between 1 and 240.'); p.animation.fps = f;
+    const within = (what: string, text: string, [min, max]: readonly [number, number]) => { const v = parseFloat(text); if (!(v >= min && v <= max)) throw new Error(`${what} must be between ${min} and ${max}.`); return v; };
+    p.animation.fps = Math.round(within('Frame rate', fps.value, LIMITS.fps));
     if (algo.value) p.training.algorithm = algo.value as Algorithm;
-    if (pop.value) { const v = parseInt(pop.value, 10); if (!(v >= 2)) throw new Error('Training cannot begin until a population size of at least 2 is set.'); p.training.populationSize = v; }
-    if (ep.value) { const v = parseFloat(ep.value); if (!(v > 0)) throw new Error('Episode length must be positive.'); p.training.episodeSeconds = v; }
+    if (pop.value) p.training.populationSize = Math.round(within('Population', pop.value, LIMITS.population));
+    if (ep.value) p.training.episodeSeconds = within('Episode length', ep.value, LIMITS.episode);
     if (sel.id !== 'blank') p.editor.checklist = Object.fromEntries(CHECKLIST.map(([k]) => [k, false]));
     pm.confirmDiscard().then(ok => { if (!ok) return; m.close(); pm.load(p, 'new'); toast(`Created “${n}”. Follow the hints above the tools to get started.`, 'success'); });
     return false;
@@ -146,6 +144,6 @@ export class Home {
   private async open(id: string) {
     if (id === store.project.id) { store.setMode('build'); return; }
     if (!(await this.pm.confirmDiscard())) return;
-    try { this.pm.load(await loadProject(id)); } catch (e) { toast((e as Error).message, 'error'); }
+    await this.pm.openStored(id);
   }
 }

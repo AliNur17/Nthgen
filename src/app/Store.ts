@@ -10,15 +10,17 @@ export type Topic = 'project' | 'selection' | 'mode' | 'frame' | 'sim' | 'traini
 
 export interface MeshSel { objectId: string; mode: 'vertex' | 'edge' | 'face'; verts: Set<number> }
 
-export interface Prefs { highContrast: boolean; reducedMotion: boolean; snap: boolean; gridSize: number; showTips: boolean; tutorialDone: boolean; maxParticles: number; autosave: boolean; /** Replay the best agent as soon as training has one. */ autoWatch: boolean; /** Text and control size: 1, 1.15 or 1.3. */ uiScale: number }
+export interface Prefs { highContrast: boolean; /** Animation: as the system asks, or a choice of the person's own. */ motion: 'system' | 'full' | 'reduced'; snap: boolean; gridSize: number; showTips: boolean; tutorialDone: boolean; maxParticles: number; autosave: boolean; /** Replay the best agent as soon as training has one. */ autoWatch: boolean; /** Text and control size: 1, 1.15 or 1.3. */ uiScale: number }
 const PREFS_KEY = 'nthgen.prefs';
-const defaultPrefs = (): Prefs => ({ highContrast: false, reducedMotion: matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, snap: true, gridSize: 0.25, showTips: true, tutorialDone: false, maxParticles: 20000, autosave: true, autoWatch: true, uiScale: 1 });
+const defaultPrefs = (): Prefs => ({ highContrast: false, motion: 'system', snap: true, gridSize: 0.25, showTips: true, tutorialDone: false, maxParticles: 20000, autosave: true, autoWatch: true, uiScale: 1 });
 
 /** Stored preferences over the defaults; anything damaged or of the wrong kind falls back to its default. */
 function readPrefs(): Prefs {
   const d = defaultPrefs() as unknown as Record<string, unknown>;
   let s: Record<string, unknown> | null = null;
   try { s = JSON.parse(local.get(PREFS_KEY) ?? '{}'); } catch { /* damaged */ }
+  // older versions stored on or off without saying who chose it: on is kept, off follows the system
+  if (s && s.motion === undefined && s.reducedMotion === true) s.motion = 'reduced';
   return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof s?.[k] === typeof v ? s![k] : v])) as unknown as Prefs;
 }
 
@@ -36,11 +38,14 @@ export class Store {
   dirty = false;
   meshSel: MeshSel | null = null;
   prefs: Prefs = readPrefs();
+  private systemMotion = matchMedia?.('(prefers-reduced-motion: reduce)') as MediaQueryList | undefined;
+  get reducedMotion() { return this.prefs.motion === 'system' ? !!this.systemMotion?.matches : this.prefs.motion === 'reduced'; }
   /** Counts changes, so a save can tell whether the project changed while it was being written. */
   rev = 0;
   private undoStack: Step[] = [];
   private redoStack: Step[] = [];
   private listeners = new Map<Topic, Set<() => void>>();
+  constructor() { this.systemMotion?.addEventListener?.('change', () => this.emit('prefs')); }
 
   on(t: Topic, fn: () => void) { (this.listeners.get(t) ?? this.listeners.set(t, new Set()).get(t)!).add(fn); return () => this.listeners.get(t)!.delete(fn); }
   emit(t: Topic) { for (const fn of this.listeners.get(t) ?? []) fn(); }

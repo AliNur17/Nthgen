@@ -61,12 +61,13 @@ export async function saveProject(p: Project, base?: number, replace = false): P
   return at;
 }
 
-export async function loadProject(id: string): Promise<Project> {
+/** Read a stored project. What had to be repaired in it is added to `repairs`. */
+export async function loadProject(id: string, repairs?: string[]): Promise<Project> {
   let inDb: string | undefined;
   try { inDb = await inTx<string | undefined>('readonly', (s, result) => { const q = s.get(id); q.onsuccess = () => result(q.result); }); } catch { /* the other store may have it */ }
   const s = newest([inDb, local.get(lsKey(id))]);
   if (!s) throw new Error('That project no longer exists in this browser.');
-  return deserialize(s.text);
+  return deserialize(s.text, repairs);
 }
 
 export async function deleteProject(id: string) {
@@ -92,7 +93,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 // Each tab keeps one copy of its unsaved work under its own key, so tabs never overwrite each other's.
 // A tab holds a lock while it is open: a copy whose lock is gone was left behind by a reload, close or crash.
 
-export interface RecoveryCopy { key: string; /** When it was written. */ at: number; /** The save it was based on. */ base?: number; project: Project; /** Saved runs did not fit. */ noRuns: boolean }
+export interface RecoveryCopy { key: string; /** When it was written. */ at: number; /** The save it was based on. */ base?: number; project: Project; /** Saved runs did not fit. */ noRuns: boolean; repairs: string[] }
 const TAB = Math.random().toString(36).slice(2, 10), MINE = `${RECOVERY}.${TAB}`;
 
 /** Mark this tab as open. The lock ends with the page, also after a crash. */
@@ -117,8 +118,8 @@ export async function leftRecoveries(): Promise<RecoveryCopy[]> {
     try {
       const x = JSON.parse(local.get(key)!);
       // older versions kept one copy for all tabs: the bare project, with the time of the save it was based on
-      const old = !x.project, project = migrate(old ? x : x.project);
-      out.push({ key, project, at: old ? project.meta.modified : x.at, base: old ? project.meta.modified : x.base, noRuns: !!x.noRuns });
+      const old = !x.project, repairs: string[] = [], project = migrate(old ? x : x.project, repairs);
+      out.push({ key, project, at: old ? project.meta.modified : x.at, base: old ? project.meta.modified : x.base, noRuns: !!x.noRuns, repairs });
     } catch { /* unreadable: leave it */ }
   }
   return out.sort((a, b) => b.at - a.at);

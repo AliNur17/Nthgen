@@ -282,7 +282,7 @@ export interface Project {
   schemaVersion: number;
   id: ID;
   meta: { name: string; description: string; created: number; modified: number; template: string };
-  settings: { seed: number; units: 'm' | 'cm'; gravity: number; physicsHz: number; solverIterations: number; groundFriction: number; ground: boolean };
+  settings: { seed: number; gravity: number; physicsHz: number; solverIterations: number; groundFriction: number; ground: boolean };
   objects: SceneObject[];
   agents: AgentDef[];
   rewards: RewardRule[];

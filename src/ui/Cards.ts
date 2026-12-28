@@ -1,6 +1,7 @@
 // Editors for sensors, actions and reward rules. Each field change is one undo step.
 import { h, numField, selectField, textField, checkField, vecField, icon, guard, note, btn } from './dom';
 import { store } from '../app/Store';
+import { LIMITS } from '../model/defaults';
 import type { ActionDef, AgentDef, RewardRule, SensorDef } from '../model/types';
 import { sensorChannels } from '../agents/AgentIO';
 import { compileExpr, FORMULA_VARS } from '../rewards/Expr';
@@ -71,14 +72,14 @@ export function sensorCard(a: AgentDef, s: SensorDef, open: boolean, onOpen: () 
     head(s.name, `${prettyType(s.type)} · ${ch} input${ch === 1 ? '' : 's'}`, s.enabled, v => upd('Toggle sensor', () => { s.enabled = v; }, a), () => upd('Delete sensor', () => { a.sensors = a.sensors.filter(x => x !== s); }, a), open, onOpen));
   if (!open) return card;
   const body = h('div', { class: 'card-body' }, h('div', { class: 'explain' }, SENSOR_HELP[s.type]),
-    textField('Name', s.name, v => upd('Rename sensor', () => { s.name = v; })),
+    textField('Name', s.name, v => upd('Rename sensor', () => { s.name = v; }), { required: true }),
     selectField('Type', s.type, Object.keys(SENSOR_HELP).map(k => [k, prettyType(k)] as [SensorDef['type'], string]), v => upd('Change sensor type', () => { s.type = v; if (v === 'raycast') { s.range = 6; s.angle = 90; s.resolution = 5; } if (v === 'clock') s.range = 1; }, a)),
     selectField('Origin', s.jointId ?? '', jointOptions(a, ['jointAngle', 'jointVelocity'].includes(s.type) ? 'All controllable joints' : s.type === 'groundContact' ? 'All feet (leaf joints)' : 'Root body'), v => upd('Sensor origin', () => { s.jointId = v || null; }, a), { help: 'The body this sensor is mounted on.' }),
     ['targetDistance', 'objectProximity'].includes(s.type) ? selectField('Target', s.targetId ?? '', targetOptions(), v => upd('Sensor target', () => { s.targetId = v || null; })) : null,
     s.type === 'raycast' ? vecField('Direction', s.direction, v => upd('Ray direction', () => { s.direction = v; }), { help: 'Center ray direction in the body’s frame (+X is forward).' }) : null,
     numField(s.type === 'clock' ? 'Period' : 'Range', s.range, v => upd('Sensor range', () => { s.range = v; }), { min: 0.01, step: 0.1, unit: s.type === 'clock' ? 's' : 'm', help: s.type === 'clock' ? 'Seconds per rhythm cycle.' : 'Distance that maps to a full reading.' }),
     s.type === 'raycast' ? numField('Fan angle', s.angle, v => upd('Ray fan angle', () => { s.angle = v; }), { min: 0, max: 360, step: 5, unit: '°' }) : null,
-    s.type === 'raycast' ? numField('Rays', s.resolution, v => upd('Ray count', () => { s.resolution = Math.max(1, Math.round(v)); }, a), { min: 1, max: 32, step: 1, help: 'Number of rays; each is one brain input.' }) : null,
+    s.type === 'raycast' ? numField('Rays', s.resolution, v => upd('Ray count', () => { s.resolution = v; }, a), { min: LIMITS.rays[0], max: LIMITS.rays[1], int: true, help: 'Number of rays; each is one brain input.' }) : null,
     numField('Update rate', s.frequency, v => upd('Sensor rate', () => { s.frequency = v; }), { min: 0, step: 1, unit: 'Hz', help: '0 = every physics step. Lower rates hold the last reading.' }),
     numField('Noise', s.noise, v => upd('Sensor noise', () => { s.noise = v; }), { min: 0, step: 0.01, help: 'Random noise added to each reading; makes learned behavior more robust.' }),
     checkField('Normalize', s.normalize, v => upd('Sensor normalization', () => { s.normalize = v; }), { help: 'Scale readings to roughly −1…1. Strongly recommended.' }),
@@ -96,7 +97,7 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
   if (!open) return card;
   const jointPicker = h('div', { class: 'btn-row', style: 'margin:4px 0' }, a.joints.filter(j => j.parentId && j.controlMode !== 'stiff').map(j => h('button', { class: 'btn small' + (x.jointIds.includes(j.id) ? ' on' : ''), 'aria-pressed': String(x.jointIds.includes(j.id)), onclick: () => upd('Action joints', () => { x.jointIds = x.jointIds.includes(j.id) ? x.jointIds.filter(k => k !== j.id) : [...x.jointIds, j.id]; }) }, j.name)));
   card.append(h('div', { class: 'card-body' }, h('div', { class: 'explain' }, ACTION_HELP[x.type]),
-    textField('Name', x.name, v => upd('Rename action', () => { x.name = v; })),
+    textField('Name', x.name, v => upd('Rename action', () => { x.name = v; }), { required: true }),
     selectField('Type', x.type, Object.keys(ACTION_HELP).map(k => [k, prettyType(k)] as [ActionDef['type'], string]), v => upd('Change action type', () => { x.type = v; })),
     needsJoints ? h('div', {}, h('span', { class: 'field-label' }, 'Target joints'), jointPicker, !x.jointIds.length ? note('Pick at least one joint for this action to move anything.', 'warn') : null) : null,
     needsJoints && x.jointIds.some(id => a.joints.find(j => j.id === id)?.kind === 'ball') ? selectField('Ball axis', String(x.dof), [['0', 'X'], ['1', 'Y'], ['2', 'Z']], v => upd('Action axis', () => { x.dof = +v; }, a), { help: 'Which of the ball joint’s three axes this action moves. Hinges and sliders ignore it.' }) : null,
@@ -124,7 +125,7 @@ export function rewardCard(r: RewardRule, open: boolean, onOpen: () => void) {
   let formulaErr: HTMLElement | null = null;
   if (r.type === 'formula') { try { compileExpr(r.formula, new Set(FORMULA_VARS)); } catch (e) { formulaErr = note((e as Error).message, 'error'); } }
   card.append(h('div', { class: 'card-body' }, h('div', { class: 'explain' }, REWARD_HELP[r.type]),
-    textField('Name', r.name, v => upd('Rename rule', () => { r.name = v; })),
+    textField('Name', r.name, v => upd('Rename rule', () => { r.name = v; }), { required: true }),
     selectField('Type', r.type, Object.keys(REWARD_HELP).map(k => [k, prettyType(k)] as [RewardRule['type'], string]), v => upd('Change rule type', () => { r.type = v; })),
     numField('Value', r.value, v => { upd('Rule value', () => { r.value = v; }); store.check('reward'); }, { step: 0.1, help: 'Weight of this rule. Negative values are penalties.' }),
     r.type === 'velocity' ? selectField('Axis', r.axis, [['x', 'X (world)'], ['y', 'Y (up)'], ['z', 'Z (world)'], ['forward', 'Agent forward']], v => upd('Rule axis', () => { r.axis = v; })) : null,

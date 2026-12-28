@@ -85,7 +85,7 @@ export class Viewport {
     this.persp.position.set(...cam.p);
     this.controls = new OrbitControls(this.persp, this.renderer.domElement);
     this.controls.target.set(...cam.target);
-    this.controls.enableDamping = this.follow = !store.prefs.reducedMotion;
+    this.controls.enableDamping = this.follow = !store.reducedMotion;
     this.controls.mouseButtons = { LEFT: null as unknown as THREE.MOUSE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
     this.controls.addEventListener('change', () => this.saveCamera());
     // The wheel is handled here, before OrbitControls sees it; OrbitControls keeps touch pinch.
@@ -163,7 +163,7 @@ export class Viewport {
   private pose(): Pose { return { p: this.camera.position.toArray() as Vec3, target: this.controls.target.toArray() as Vec3 }; }
   private place({ p, target }: Pose) { this.camera.position.set(...p); this.controls.target.set(...target); this.camera.lookAt(this.controls.target); }
   /** Move the camera smoothly; any press or wheel movement stops it. */
-  flyTo(b: Pose, done: () => void = () => {}, instant = this.store.prefs.reducedMotion) {
+  flyTo(b: Pose, done: () => void = () => {}, instant = this.store.reducedMotion) {
     // drop leftover orbit damping, which would push the camera off the view it flies to
     const a = this.pose(), damping = this.controls.enableDamping;
     this.controls.enableDamping = false; this.controls.update(); this.controls.enableDamping = damping; this.place(a);

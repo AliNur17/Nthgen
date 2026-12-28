@@ -84,32 +84,46 @@ const row = (label: string, ctl: HTMLElement, o: FieldOpts = {}) => {
   return h('label', { class: 'field', title: o.help ?? '', htmlFor: input?.id }, h('span', { class: 'field-label' }, h('span', { class: 'field-name' }, label), dot), ctl, text);
 };
 
-export function numField(label: string, value: number, onChange: (v: number) => void, o: FieldOpts & { step?: number; min?: number; max?: number; unit?: string } = {}) {
-  const inp = h('input', { type: 'number', value: String(round(value)), step: String(o.step ?? 0.1), min: o.min, max: o.max, disabled: o.disabled, 'aria-label': label });
-  inp.addEventListener('change', () => { const v = parseFloat(inp.value); if (Number.isFinite(v)) onChange(o.min !== undefined || o.max !== undefined ? Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v)) : v); else inp.value = String(round(value)); });
+/** The one rule for every field: it shows the value in use. An empty or unreadable entry goes back to it, and so does a refused one (`guard` says why); a limited or rounded entry shows what was taken. */
+function field<T>(el: HTMLInputElement | HTMLSelectElement, read: () => T | null, show: (v: T) => string, take: (v: T) => void) {
+  let used = el.value;
+  el.addEventListener('change', () => {
+    const v = read(), before = refusals;
+    if (v !== null) { guard(() => take(v)); if (refusals === before) used = show(v); }
+    el.value = used;
+  });
+}
+export interface NumOpts { step?: number; min?: number; max?: number; /** Whole numbers only. */ int?: boolean; unit?: string }
+const readNum = (inp: HTMLInputElement, o: NumOpts) => () => { const v = parseFloat(inp.value); return Number.isFinite(v) ? Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, o.int ? Math.round(v) : v)) : null; };
+const showNum = (v: number) => String(round(v));
+/** A bare number box, for toolbars; everywhere else use numField. */
+export function numInput(label: string, value: number, onChange: (v: number) => void, o: NumOpts & { disabled?: boolean; cls?: string; title?: string } = {}) {
+  const inp = h('input', { type: 'number', value: showNum(value), step: String(o.step ?? (o.int ? 1 : 0.1)), min: o.min, max: o.max, disabled: o.disabled, class: o.cls ?? '', title: o.title ?? '', 'aria-label': label });
+  field(inp, readNum(inp, o), showNum, onChange);
+  return inp;
+}
+export function numField(label: string, value: number, onChange: (v: number) => void, o: FieldOpts & NumOpts = {}) {
+  const inp = numInput(label, value, onChange, { ...o, title: '' });
   return row(label, o.unit ? h('span', { class: 'with-unit' }, inp, h('span', { class: 'unit' }, o.unit)) : inp, o);
 }
 export function vecField(label: string, value: Vec3, onChange: (v: Vec3) => void, o: FieldOpts & { step?: number } = {}) {
-  const ins = value.map((v, i) => {
-    const inp = h('input', { type: 'number', value: String(round(v)), step: String(o.step ?? 0.1), disabled: o.disabled, 'aria-label': `${label} ${'XYZ'[i]}`, class: 'axis-' + 'xyz'[i] });
-    inp.addEventListener('change', () => { const n = ins.map(x => parseFloat(x.value)); if (n.every(Number.isFinite)) onChange(n as Vec3); });
-    return inp;
-  });
+  let used = value;
+  const ins = value.map((v, i) => numInput(`${label} ${'XYZ'[i]}`, v, n => { const next = used.map((x, k) => (k === i ? n : x)) as Vec3; const before = refusals; onChange(next); if (refusals === before) used = next; }, { step: o.step, disabled: o.disabled, cls: 'axis-' + 'xyz'[i] }));
   return row(label, h('span', { class: 'vec3' }, ins), o);
 }
-export function textField(label: string, value: string, onChange: (v: string) => void, o: FieldOpts & { placeholder?: string } = {}) {
+export function textField(label: string, value: string, onChange: (v: string) => void, o: FieldOpts & { placeholder?: string; /** May not be left empty. */ required?: boolean } = {}) {
   const inp = h('input', { type: 'text', value, placeholder: o.placeholder ?? '', disabled: o.disabled, 'aria-label': label });
-  inp.addEventListener('change', () => onChange(inp.value));
+  field(inp, () => (o.required ? inp.value.trim() || null : inp.value), v => v, onChange);
   return row(label, inp, o);
 }
 export function selectField<T extends string>(label: string, value: T, options: (T | [T, string])[], onChange: (v: T) => void, o: FieldOpts = {}) {
   const sel = h('select', { disabled: o.disabled, 'aria-label': label }, options.map(op => { const [v, t] = Array.isArray(op) ? op : [op, op]; return h('option', { value: v, selected: v === value }, t); }));
-  sel.addEventListener('change', () => onChange(sel.value as T));
+  field(sel, () => sel.value as T, v => v, onChange);
   return row(label, sel, o);
 }
 export function checkField(label: string, value: boolean, onChange: (v: boolean) => void, o: FieldOpts = {}) {
   const inp = h('input', { type: 'checkbox', checked: value, disabled: o.disabled, 'aria-label': label });
-  inp.addEventListener('change', () => onChange(inp.checked));
+  inp.addEventListener('change', () => { const before = refusals; guard(() => onChange(inp.checked)); if (refusals !== before) inp.checked = !inp.checked; });
   return row(label, inp, o);
 }
 export function colorField(label: string, value: string, onChange: (v: string) => void, o: FieldOpts = {}) {
@@ -149,9 +163,10 @@ export function toast(text: string, level: 'info' | 'success' | 'warn' | 'error'
   toastHost.appendChild(t);
   setTimeout(() => t.remove(), level === 'error' ? ms * 2 : ms);
 }
+let refusals = 0; // how often `guard` has caught an error: a field compares it to learn that its value was refused
 /** Run an action and turn any thrown error into a visible message (never fail silently). */
 export function guard<T>(fn: () => T): T | undefined {
-  try { return fn(); } catch (e) { toast((e as Error).message || String(e), 'error'); return undefined; }
+  try { return fn(); } catch (e) { refusals++; toast((e as Error).message || String(e), 'error'); return undefined; }
 }
 
 // ---------- dialogs ----------

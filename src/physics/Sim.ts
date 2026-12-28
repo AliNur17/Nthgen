@@ -115,11 +115,14 @@ export class Sim {
       const desc = ph.body === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic() : ph.body === 'kinematic' ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.fixed();
       desc.setTranslation(...tf.p).setRotation({ x: tf.q[0], y: tf.q[1], z: tf.q[2], w: tf.q[3] }).setLinearDamping(ph.damping).setAngularDamping(ph.damping);
       const b = this.world.createRigidBody(desc);
-      const cd = this.envCollider(o, tf.s);
+      let cd: RAPIER.ColliderDesc | null, c: RAPIER.Collider;
+      const unusable = () => new Error(`“${o.name}” has no shape that physics can use. Give it a size and scale above 0, or set its collider to none.`);
+      if (!tf.s.every(k => k && Number.isFinite(k)) || !o.mesh.V.every(v => v.every(Number.isFinite))) throw unusable();
+      try { cd = this.envCollider(o, tf.s); } catch { throw unusable(); }
       if (!cd) continue;
       cd.setFriction(ph.friction).setRestitution(ph.restitution).setCollisionGroups(groups(ph.layer, ph.mask));
       if (ph.body === 'dynamic') cd.setMass(Math.max(0.01, ph.mass));
-      const c = this.world.createCollider(cd, b);
+      try { c = this.world.createCollider(cd, b); } catch { throw unusable(); }
       this.colliderOwner.set(c.handle, { kind: 'env', id: o.id });
       this.envColliders.push({ o, c });
       if (ph.body !== 'static') this.envBodies.set(o.id, b);

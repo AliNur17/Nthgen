@@ -1,10 +1,11 @@
 // Application shell: layout, mode switching, commands & shortcuts, top bar, floating viewport chrome, menus.
+import { LIMITS } from '../model/defaults';
 import { store } from './Store';
 import { Commands, type Command } from './Commands';
 import { ProjectManager, CHECKLIST } from './ProjectManager';
 import { SimController } from './SimController';
 import * as Ops from './Ops';
-import { h, clear, btn, icon, modal, toast, guard, checkField, selectField, numField, openSection } from '../ui/dom';
+import { h, clear, btn, icon, modal, toast, guard, checkField, selectField, numField, openSection, numInput } from '../ui/dom';
 import { menuItem, menuSep, popover, closeMenu } from '../ui/menu';
 import { Viewport, type DrawPlane, type Shading, type ViewName } from '../editor/Viewport';
 import { AxisBall } from '../editor/AxisBall';
@@ -200,7 +201,7 @@ export class App {
     if (t.tool === 'objective') out.push(h('span', { class: 'lbl' }, 'Role'), sel<ZoneRole>('Objective role', t.objectiveRole, [['goal', 'Goal'], ['hazard', 'Hazard'], ['reward', 'Reward zone'], ['penalty', 'Penalty zone'], ['boundary', 'Boundary'], ['finish', 'Finish line'], ['spawn', 'Spawn area'], ['path', 'Path']], v => { t.objectiveRole = v; this.refreshChrome(); }));
     if (t.isDrawing) {
       out.push(h('span', { class: 'lbl' }, 'Plane'), sel<DrawPlane>('Drawing plane', t.plane, [['ground', 'Ground'], ['top', 'Top (XZ at height)'], ['front', 'Front (XY)'], ['side', 'Side (ZY)'], ['camera', 'Camera-facing']], v => { t.plane = v; this.refreshChrome(); }, 'Plane that clicks are projected onto'));
-      if (t.plane !== 'ground' && t.plane !== 'camera') { const lv = h('input', { type: 'number', value: String(t.planeLevel), step: '0.25', 'aria-label': 'Plane offset', title: 'Plane offset along its normal' }); lv.addEventListener('change', () => { t.planeLevel = +lv.value || 0; }); out.push(lv); }
+      if (t.plane !== 'ground' && t.plane !== 'camera') { out.push(numInput('Plane offset', t.planeLevel, v => { t.planeLevel = v; }, { step: 0.25, title: 'Plane offset along its normal' })); }
       const xyz = [0, 0, 0].map((_, i) => h('input', { type: 'number', step: '0.25', value: '0', 'aria-label': 'XYZ'[i] + ' coordinate', title: 'XYZ'[i] }));
       out.push(h('span', { class: 'lbl' }, 'Point'), ...xyz,
         btn('Add', () => guard(() => { const v = xyz.map(x => parseFloat(x.value)); if (v.some(x => !Number.isFinite(x))) throw new Error('Enter numbers for X, Y and Z.'); t.addTypedPoint(v as Vec3); }), { cls: 'small', title: 'Add a point at exact coordinates' }));
@@ -213,8 +214,7 @@ export class App {
   private viewMenu() {
     const vp = this.vp, pr = store.prefs;
     const check = (label: string, on: boolean, set: (v: boolean) => void) => { const cb = h('input', { type: 'checkbox', checked: on }); cb.addEventListener('change', () => set(cb.checked)); return h('label', { class: 'menu-item' }, cb, h('span', {}, label)); };
-    const size = h('input', { type: 'number', value: String(pr.gridSize), step: '0.05', min: '0.01', 'aria-label': 'Grid size', title: 'Grid snap size (m)' });
-    size.addEventListener('change', () => { const v = +size.value; if (v > 0) { pr.gridSize = v; store.savePrefs(); } });
+    const size = numInput('Grid size', pr.gridSize, v => { pr.gridSize = v; store.savePrefs(); }, { step: 0.05, min: 0.01, title: 'Grid snap size (m)' });
     const shade = ([['material', 'Material'], ['solid', 'Solid'], ['wire', 'Wire']] as [Shading, string][]).map(([v, l]) => { const b: HTMLButtonElement = h('button', { class: vp.shading === v ? 'active' : '', onclick: () => { vp.shading = v; vp.sync(); shade.forEach(x => x.classList.toggle('active', x === b)); } }, l); return b; });
     const layers: [keyof typeof vp.overlays, string][] = [['grid', 'Grid'], ['axes', 'Axes'], ['skeleton', 'Skeleton'], ['limits', 'Joint limits'], ['collision', 'Collision'], ['sensors', 'Sensor rays'], ['rewards', 'Targets'], ['particles', 'Particles'], ['paths', 'Trails']];
     return [
@@ -307,8 +307,8 @@ export class App {
   private applyPrefs() {
     document.documentElement.style.setProperty('--ui', String(store.prefs.uiScale)); // every text and control size is a multiple of it
     document.body.classList.toggle('high-contrast', store.prefs.highContrast);
-    document.body.classList.toggle('reduced-motion', store.prefs.reducedMotion);
-    if (this.vp) this.vp.controls.enableDamping = !store.prefs.reducedMotion;
+    document.body.classList.toggle('reduced-motion', store.reducedMotion);
+    if (this.vp) this.vp.controls.enableDamping = !store.reducedMotion;
   }
 
   // ---------------- dialogs ----------------
@@ -317,12 +317,12 @@ export class App {
     modal('Preferences', [
       selectField('Interface size', String(pr.uiScale), [['1', 'Normal'], ['1.15', 'Large'], ['1.3', 'Larger']], v => { pr.uiScale = +v; save(); this.timeline.draw(); }, { help: 'Makes text, buttons and panels bigger. The 3D view stays the same.' }),
       checkField('High contrast', pr.highContrast, v => { pr.highContrast = v; save(); }, { help: 'Stronger borders and text for readability.' }),
-      checkField('Reduce motion', pr.reducedMotion, v => { pr.reducedMotion = v; save(); }, { help: 'Turns off camera easing and animated signal flow.' }),
+      selectField('Motion', pr.motion, [['system', 'Same as the system'], ['full', 'Full'], ['reduced', 'Reduced']], v => { pr.motion = v; save(); }, { help: 'Reduced turns off camera easing and animated signal flow.' }),
       checkField('Show tooltips', pr.showTips, v => { pr.showTips = v; save(); }),
       checkField('Watch the best', pr.autoWatch, v => { pr.autoWatch = v; save(); }, { help: 'In Train mode, replay the best agent as soon as the first generation is done. Turn this off if training or the picture is slow on your computer.' }),
       checkField('Snap to grid', pr.snap, v => { pr.snap = v; save(); }),
-      numField('Grid size', pr.gridSize, v => { if (v > 0) { pr.gridSize = v; save(); } }, { step: 0.05, unit: 'm' }),
-      numField('Max particles', pr.maxParticles, v => { pr.maxParticles = Math.max(100, Math.min(20000, Math.round(v))); save(); }, { step: 500, help: 'Global cap on live particles for performance.' }),
+      numField('Grid size', pr.gridSize, v => { pr.gridSize = v; save(); }, { min: 0.01, step: 0.05, unit: 'm' }),
+      numField('Max particles', pr.maxParticles, v => { pr.maxParticles = v; save(); }, { min: 100, max: LIMITS.particles[1], int: true, step: 500, help: 'Global cap on live particles for performance.' }),
       checkField('Recovery copy', pr.autosave, v => { pr.autosave = v; save(); }, { help: 'Keep a recovery copy of unsaved changes in case the page closes unexpectedly.' }),
     ], [{ label: 'Close', cls: 'primary' }]);
   }

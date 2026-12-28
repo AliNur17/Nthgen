@@ -5,6 +5,7 @@ import * as Ops from '../app/Ops';
 import { sensorCard, actionCard, rewardCard, SENSOR_HELP, ACTION_HELP, REWARD_HELP } from './Cards';
 import { channelName } from './chartMath';
 import { agentIssues, brainShape, dofCount, dofLabel, jointDofs, undrivenDofs } from '../agents/AgentIO';
+import { LIMITS } from '../model/defaults';
 import type { SimController, BrainSource } from '../app/SimController';
 import type { Inspector } from './Inspector';
 import type { ActionDef, RewardRule, SensorDef } from '../model/types';
@@ -61,7 +62,7 @@ export class ExperimentPanel {
         checkField('Hazards end episode', a.failure.hazardEnds, v => guard(() => store.commit('Hazard ends', () => { a.failure.hazardEnds = v; }))),
         checkField('Leaving boundary ends', a.failure.boundaryEnds, v => guard(() => store.commit('Boundary ends', () => { a.failure.boundaryEnds = v; }))),
         checkField('Reaching goal ends', a.failure.goalEnds, v => guard(() => store.commit('Goal ends', () => { a.failure.goalEnds = v; }))),
-        numField('Episode length', p.training.episodeSeconds, v => guard(() => store.commit('Episode length', () => { if (!(v > 0)) throw new Error('Episode length must be positive.'); p.training.episodeSeconds = v; })), { min: 0.5, step: 0.5, unit: 's', help: 'Maximum simulated time per episode (“Timed out” when reached).' }),
+        numField('Episode length', p.training.episodeSeconds, v => guard(() => store.commit('Episode length', () => { p.training.episodeSeconds = v; })), { min: LIMITS.episode[0], max: LIMITS.episode[1], step: 0.5, unit: 's', help: 'Maximum simulated time per episode (“Timed out” when reached).' }),
       ], { open: false }),
       section('Spawn', [
         numField('Random offset', a.spawn.jitter, v => guard(() => store.commit('Spawn jitter', () => { a.spawn.jitter = v; })), { min: 0, step: 0.05, unit: 'm', help: 'Random start position per episode for robustness.' }),
