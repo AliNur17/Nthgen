@@ -1,7 +1,5 @@
-import type {
-  ActionDef, AgentDef, BodyPart, EmitterProps, JointDef, PhysicsProps, Project, RewardRule, SceneObject,
-  SensorDef, TrainingConfig, Vec3, ZoneProps, ZoneRole, PrimitiveKind, TimeRange,
-} from './types';
+import { v3 } from '../util/math';
+import type { ActionDef, AgentDef, BodyPart, EmitterProps, JointDef, PhysicsProps, Project, RewardRule, SceneObject, SensorDef, TrainingConfig, Vec3, ZoneProps, ZoneRole, PrimitiveKind, TimeRange, LightKind, LightProps } from './types';
 import { SCHEMA_VERSION } from './types';
 import { primitiveMesh } from '../geometry/MeshData';
 
@@ -10,6 +8,21 @@ export const uid = (): string => Math.random().toString(36).slice(2, 10);
 export const defaultPhysics = (body: PhysicsProps['body'] = 'static'): PhysicsProps => ({
   body, collider: 'auto', mass: 1, friction: 0.8, restitution: 0.1, damping: 0.05, layer: 0, mask: 0xffff,
 });
+
+export const LIGHT_KINDS: [LightKind, string][] = [['ground', 'Ground light'], ['spot', 'Spotlight'], ['point', 'Bulb'], ['directional', 'Sun'], ['ambient', 'Ambient']];
+export const MAX_SPOT_SHADOWS = 4; // each takes one of the 16 textures a material may use
+const LIGHT_DEFAULTS = { angle: 40, softness: 0.4, range: 30, radius: 1, shadows: true };
+export const lightProps = (l: LightProps): Required<LightProps> => ({ ...LIGHT_DEFAULTS, ...l });
+/** The scene is always lit by a built-in sun and sky. Lights of the same kind in the project replace that much of them, so they never add up to an overexposed scene. */
+export function builtInLight(objects: SceneObject[]) {
+  const sum = (k: LightKind) => objects.reduce((n, o) => n + (o.visible && o.light?.kind === k ? o.light.intensity : 0), 0);
+  return { sun: Math.max(0, 2.2 - sum('directional')), sky: Math.max(0, 0.6 - sum('ambient')) };
+}
+/** Rotation (degrees) that turns a spotlight's beam, which leaves along its own -Y, from `at` towards `target`. */
+export function aimRotation(at: Vec3, target: Vec3): Vec3 {
+  const d = v3.norm(v3.sub(target, at)), deg = 180 / Math.PI;
+  return [Math.atan2(-d[2], -d[1]) * deg, 0, Math.asin(Math.max(-1, Math.min(1, d[0]))) * deg];
+}
 
 export function newObject(type: SceneObject['type'], name: string, p: Vec3 = [0, 0, 0]): SceneObject {
   return {

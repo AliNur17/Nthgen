@@ -182,7 +182,6 @@ export class App {
     this.redoBtn.disabled = !store.canRedo(); this.redoBtn.title = store.canRedo() ? `Redo ${store.redoLabel()} (Ctrl+Y)` : 'Nothing to redo';
     this.playBtn.hidden = (store.mode === 'project' || store.mode === 'analyze') && !this.sim.active;
     this.playBtn.querySelector('svg')!.replaceWith(icon(live ? 'pause' : 'play'));
-    document.title = `${store.dirty ? '• ' : ''}${p.meta.name} · Nthgen`;
   }
 
   // ---------------- viewport chrome ----------------
@@ -330,12 +329,12 @@ export class App {
     const groups = new Map<string, Command[]>();
     for (const c of this.cmds.all()) if (c.keys) (groups.get(c.group) ?? groups.set(c.group, []).get(c.group)!).push(c);
     modal('Help & shortcuts', [
-      h('p', {}, 'Nthgen lets you build an environment and an agent, give it sensors, actions and rewards, then evolve a neural network brain. Work left to right through the modes in the top bar.'),
+      h('p', {}, 'nthgen.com lets you build an environment and an agent, give it sensors, actions and rewards, then evolve a neural network brain. Work left to right through the modes in the top bar.'),
       h('div', { class: 'btn-row', style: 'margin-bottom:12px' }, btn('Take the tour', () => { document.querySelector('.modal-back')?.remove(); this.tour(); }, { icon: 'help', cls: 'primary' }), btn('Command palette', () => { document.querySelector('.modal-back')?.remove(); this.cmds.palette(); }, { icon: 'cmd' })),
       h('h3', { style: 'margin:8px 0 4px' }, 'Mouse'),
       h('table', { class: 'data-table' }, h('tbody', {}, [['Left click', 'Select (Shift adds to selection)'], ['Left drag / middle drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom toward the cursor'], ['Double-click', 'Fly to an object, or to a spot on the ground'], ['Right-click', 'Menu: focus, views, duplicate, hide, delete'], ['Axis ball', 'Drag to orbit; click an axis to look along it, again for the other side'], ['Left drag (Box select tool, mesh edit mode)', 'Box select'], ['Alt + left drag', 'Orbit in any tool'], ['Timeline: Ctrl + wheel', 'Zoom time; Shift + wheel scrolls']].map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))),
       ...[...groups].map(([g, cs]) => h('div', {}, h('h3', { style: 'margin:12px 0 4px' }, g), h('table', { class: 'data-table' }, h('tbody', {}, cs.map(c => h('tr', {}, h('td', {}, c.label), h('td', {}, h('kbd', {}, c.keys!)))))))),
-      h('p', { style: 'margin-top:12px;color:var(--text-2)' }, `Nthgen · project schema v${SCHEMA_VERSION} · projects are stored in this browser (IndexedDB). Export files to back them up or move them.`),
+      h('p', { style: 'margin-top:12px;color:var(--text-2)' }, `nthgen.com · project schema v${SCHEMA_VERSION} · projects are stored in this browser (IndexedDB). Export files to back them up or move them.`),
     ], [{ label: 'Close', cls: 'primary' }], { wide: true });
   }
 
@@ -394,7 +393,9 @@ export class App {
       { id: 'add.agent', label: 'Add agent skeleton', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addAgent([t[0], 1, t[2]]); store.check('agent'); store.setMode('rig'); this.tools.setTool('joint'); } },
       { id: 'add.sensor', label: 'Add sensor', group: 'Add', run: () => { Ops.addSensor('raycast'); openSection('sensors'); store.setMode('experiment'); this.sideTab = 'mode'; this.layoutSide(true); } },
       { id: 'add.emitter', label: 'Add particle emitter', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addEmitter([t[0], 0.5, t[2]]); } },
-      { id: 'add.light', label: 'Add light', group: 'Add', run: () => { Ops.addLight(); } },
+      { id: 'add.groundlight', label: 'Add ground light', group: 'Add', run: () => { Ops.addLight('ground'); } },
+      { id: 'add.spotlight', label: 'Add spotlight', group: 'Add', run: () => { Ops.addLight('spot'); } },
+      { id: 'add.light', label: 'Add bulb light', group: 'Add', run: () => { Ops.addLight('point'); } },
       { id: 'add.camera', label: 'Add camera', group: 'Add', run: () => { Ops.addCamera(); } },
       { id: 'anim.key', label: 'Insert keyframe', group: 'Animate', keys: 'K / I', run: keySelection, enabled: notEdit },
       { id: 'anim.start', label: 'Go to start', group: 'Animate', keys: 'Shift+ArrowLeft', run: () => store.setFrame(store.project.animation.start) },

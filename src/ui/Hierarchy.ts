@@ -1,5 +1,7 @@
 // Scene panel: collections, parenting by drag-and-drop, search, rename, visibility, lock. Limbs start collapsed.
 import { h, icon, clear, guard } from './dom';
+import { menuItem, popover } from './menu';
+import { LIGHT_KINDS } from '../model/defaults';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
 import type { AgentDef, ControlMode, SceneObject } from '../model/types';
@@ -57,7 +59,7 @@ export class Hierarchy {
     if (p.agents.length) this.body.append(h('div', { class: 'tree-group' }, 'Agents'));
     for (const a of p.agents) this.agentRows(a, match, !!q);
     // objects grouped by collection
-    const cols = [...new Set(p.objects.map(o => o.collection || 'Scene'))];
+    const cols = [...new Set([...p.objects.map(o => o.collection || 'Scene'), 'Lighting'])]; // Lighting is always listed: fixtures are made there
     for (const c of cols) {
       const objs = p.objects.filter(o => (o.collection || 'Scene') === c);
       const roots = objs.filter(o => !o.parentId || !p.objects.some(x => x.id === o.parentId));
@@ -70,9 +72,15 @@ export class Hierarchy {
         if (!this.collapsed.has(o.id) || q) for (const k of kids) walk(k, depth + 1);
       };
       roots.forEach(o => walk(o, 0));
-      if (rows.length) this.body.append(h('div', { class: 'tree-group' }, c), ...rows);
+      if (c === 'Lighting' && (rows.length || !q)) this.body.append(this.lightingHead(), ...(rows.length ? rows : [h('div', { class: 'tree-hint' }, 'The scene is always lit. Add fixtures for extra light.')]));
+      else if (rows.length) this.body.append(h('div', { class: 'tree-group' }, c), ...rows);
     }
     if (!p.objects.length && !p.agents.length) this.body.append(h('div', { class: 'empty' }, 'The scene is empty.', h('br'), 'Use Add below, or start from a template.'));
+  }
+
+  private lightingHead() {
+    const add = h('button', { class: 'node-btn on', title: 'Add a light fixture', 'aria-label': 'Add a light fixture', onclick: () => popover(add, LIGHT_KINDS.map(([k, name]) => menuItem(name, () => { Ops.addLight(k); }, { icon: 'light' })), { label: 'Add a light fixture', right: true }) }, icon('plus', 14));
+    return h('div', { class: 'tree-group with-btn' }, h('span', {}, 'Lighting'), add);
   }
 
   private row(sel: Sel, name: string, depth: number, opts: { icon?: string; mode?: ControlMode | null; hasKids?: boolean; key?: string; limb?: boolean; title?: string; visible?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string }) {

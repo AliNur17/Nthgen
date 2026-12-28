@@ -13,9 +13,6 @@ export interface TemplateInfo {
 function base(name: string, template: string): Project {
   const p = newProject(name);
   p.meta.template = template;
-  const sun = newObject('light', 'Sun', [5, 10, 5]); sun.light = { kind: 'directional', intensity: 2.2, color: '#ffffff' }; sun.collection = 'Lighting';
-  const sky = newObject('light', 'Ambient', [0, 5, 0]); sky.light = { kind: 'ambient', intensity: 0.6, color: '#b8c4ff' }; sky.collection = 'Lighting';
-  p.objects.push(sun, sky);
   return p;
 }
 
@@ -100,7 +97,7 @@ const forwardRewards = () => [Object.assign(newReward('velocity', 2, 'Forward sp
 
 export const TEMPLATES: TemplateInfo[] = [
   {
-    id: 'blank', name: 'Blank project', difficulty: 'Beginner', learns: 'Nothing yet: an empty scene with a ground plane and lights.',
+    id: 'blank', name: 'Blank project', difficulty: 'Beginner', learns: 'Nothing yet: an empty, lit scene with a ground plane.',
     controls: 'Everything is up to you.', firstChanges: ['Add a skeleton in Rig mode', 'Add a goal with the objective tool', 'Add sensors and actions in Experiment mode'],
     build: n => base(n, 'blank'),
   },

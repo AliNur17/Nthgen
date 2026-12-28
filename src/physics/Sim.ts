@@ -51,6 +51,7 @@ export class Sim {
   private envColliders: { o: SceneObject; c: RAPIER.Collider }[] = [];
   private kinematic: { o: SceneObject; b: RAPIER.RigidBody }[] = [];
   private zones: ZoneRt[] = [];
+  private boxFloor: RAPIER.Collider | null = null; // the finite floor, until extendFloor replaces its shape
   private eq = new RAPIER.EventQueue(true);
   private r: Rng;
   private spawnP: Vec3;
@@ -105,7 +106,7 @@ export class Sim {
     if (p.settings.ground) {
       const g = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
       const c = this.world.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setFriction(p.settings.groundFriction).setCollisionGroups(groups(0, 0xffff)), g);
-      this.colliderOwner.set(c.handle, { kind: 'ground', id: 'ground' });
+      this.colliderOwner.set(c.handle, { kind: 'ground', id: 'ground' }); this.boxFloor = c;
     }
     for (const o of p.objects) {
       if (o.type === 'zone' && o.zone) { this.zones.push({ o, tf: worldTransform(p, o), inside: false, touched: false, done: false }); continue; }
@@ -419,6 +420,17 @@ export class Sim {
 
   // ---------------- step ----------------
 
+  /** Makes the floor infinite once the agent nears its edge. Not from the start: contacts on a half-space
+   *  differ slightly from those on a box, which would change the scores of brains trained so far. */
+  private extendFloor() {
+    if (!this.boxFloor) return;
+    const [x, , z] = this.rootPos();
+    if (Math.max(Math.abs(x), Math.abs(z)) < 450) return;
+    this.boxFloor.setShape(new RAPIER.HalfSpace(new RAPIER.Vector3(0, 1, 0)));
+    this.boxFloor.setTranslationWrtParent({ x: 0, y: 0.5, z: 0 }); // the plane goes through the collider's centre: raise it to y = 0
+    this.boxFloor = null;
+  }
+
   step() {
     if (this.done) return;
     const a = this.agent, frame = this.frame();
@@ -479,6 +491,7 @@ export class Sim {
     }
     for (const { o, c } of this.envColliders) if (o.rangeId || this.project.animation.tracks.some(t => t.target === `obj:${o.id}:active`)) c.setEnabled(this.zoneActive(o));
     this.applyAero();
+    this.extendFloor();
     this.world.step(this.eq);
     this.eq.drainCollisionEvents((h1, h2, started) => {
       const A = this.colliderOwner.get(h1), B = this.colliderOwner.get(h2);

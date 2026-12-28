@@ -5,7 +5,8 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { Project, SceneObject, Vec3 } from '../model/types';
 import type { Sel, Store } from '../app/Store';
 import { AgentVisual } from './AgentVisual';
-import { ctlColor, disposeTree, edgeGeometry, meshGeometry, v3t, zoneGeometry } from './threeUtil';
+import { builtInLight, MAX_SPOT_SHADOWS } from '../model/defaults';
+import { GroundTrail, ctlColor, disposeTree, edgeGeometry, groundMaterial, lightFixture, meshGeometry, sunLight, v3t, zoneGeometry } from './threeUtil';
 import { forwardKinematics, jointById, objectCenter, ordered } from '../skeleton/Skeleton';
 import { trackValue } from '../animation/Timeline';
 import { ParticleField } from '../particles/ParticleSystem';
@@ -22,7 +23,7 @@ export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 
 const VIEW_DIR: Record<ViewName, Vec3> = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0.0001], bottom: [0, -1, 0.0001], persp: [0.6, 0.5, 0.75] };
 const FLY_SECONDS = 0.35;
 
-interface SimView { sim: Sim; vis: AgentVisual; trail: THREE.Line; trailPts: number[]; rays: THREE.LineSegments }
+interface SimView { sim: Sim; vis: AgentVisual; trail: GroundTrail; rays: THREE.LineSegments }
 
 export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
@@ -50,6 +51,7 @@ export class Viewport {
   private agentCache = new Map<string, { hash: string; vis: AgentVisual }>();
   private sims: SimView[] = [];
   private grid: THREE.Group;
+  private originLines: THREE.Line[];
   /** Keep the running agent in view. The camera shifts along with it, so orbiting, panning and zooming still work. */
   follow = true;
   private followFrom: Vec3 = [0, 0, 0];
@@ -57,7 +59,7 @@ export class Viewport {
   private gridFade = [{ value: 0 }, { value: 0 }, { value: 0 }]; // distance at which each grid level has faded out
   private axes: THREE.AxesHelper;
   private ground: THREE.Mesh;
-  private defaultLight: THREE.HemisphereLight;
+  private sun = sunLight(0xffffff, 0); private sky = new THREE.AmbientLight(0xb8c4ff, 0); // built in, so a scene needs no lights of its own
   private raycaster = new THREE.Raycaster();
   private last = performance.now();
   private frames = 0; private fpsT = 0;
@@ -93,19 +95,30 @@ export class Viewport {
     this.gizmo.addEventListener('dragging-changed', e => { this.controls.enabled = !(e as unknown as { value: boolean }).value; });
     this.scene.add(this.gizmo.getHelper(), this.gizmoProxy);
 
-    this.grid = new THREE.Group(); this.grid.position.y = 0.001;
-    this.grid.add(...([[240, 0x2c323b, 0x2a2f38], [60, 0x5a6472, 0x3c434e], [12, 0x5a6472, 0x4a5260]] as const).map(([n, axis, line], i) => {
-      const g = new THREE.GridHelper(60, n, axis, line), m = g.material as THREE.LineBasicMaterial, fade = this.gridFade[i];
+    // The grid follows the camera (see updateGrid), so each level only has to reach past its own fade distance.
+    const faded = (m: THREE.LineBasicMaterial, fade: { value: number }) => {
       m.depthWrite = false; m.transparent = true;
       // each level fades out with distance instead of turning into stripes near the horizon
       m.onBeforeCompile = sh => { sh.uniforms.fade = fade; sh.fragmentShader = `uniform float fade;\n${sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.a *= 1.0 - smoothstep(fade * 0.4, fade, vFogDepth);')}`; };
+    };
+    this.grid = new THREE.Group(); this.grid.position.y = 0.001;
+    this.grid.add(...([[80, 0.25, 0x2a2f38], [280, 1, 0x3c434e], [400, 5, 0x4a5260]] as const).map(([size, cell, color], i) => {
+      const g = new THREE.GridHelper(size, size / cell, color, color); g.renderOrder = -2;
+      faded(g.material as THREE.LineBasicMaterial, this.gridFade[i]);
       return g;
     }));
+    // brighter lines through the origin: each slides only along itself, so it stays on its world axis
+    this.originLines = [[200, 0], [0, 200]].map(([x, z]) => {
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-x, 0, -z), new THREE.Vector3(x, 0, z)]), new THREE.LineBasicMaterial({ color: 0x5a6472 }));
+      l.renderOrder = -1; faded(l.material, this.gridFade[2]);
+      return l;
+    });
+    this.grid.add(...this.originLines);
     this.axes = new THREE.AxesHelper(1.2); (this.axes.material as THREE.Material).depthTest = false; (this.axes.material as THREE.Material).transparent = true; this.axes.renderOrder = 5; // transparent: drawn after the grid
-    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.28 }));
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), groundMaterial());
     this.ground.rotation.x = -Math.PI / 2; this.ground.receiveShadow = true;
-    this.defaultLight = new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 1.2);
-    this.scene.add(this.grid, this.axes, this.ground, this.defaultLight, this.objRoot, this.agentRoot, this.overlayRoot, this.selRoot, this.simRoot, this.editRoot, this.drawLayer);
+    const sunAt = new THREE.Group(); sunAt.position.set(5, 10, 5); sunAt.add(this.sun);
+    this.scene.add(this.grid, this.axes, this.ground, new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 0.35), sunAt, this.sun.target, this.sky, this.objRoot, this.agentRoot, this.overlayRoot, this.selRoot, this.simRoot, this.editRoot, this.drawLayer);
     this.particles = new ParticleField(this.scene);
     this.exhaust = new ParticleField(this.scene);
 
@@ -169,11 +182,27 @@ export class Viewport {
     if (this.fly) for (const pose of [this.fly.a, this.fly.b]) { pose.p = v3.add(pose.p, move); pose.target = v3.add(pose.target, move); }
   }
 
-  /** 0.25 m lines only up close, 1 m lines at working distance, 5 m lines for the wider scene. */
+  /** 0.25 m lines only up close, 1 m lines at working distance, 5 m lines for the wider scene. Moves in 5 m steps, so lines stay on whole world coordinates. */
   private updateGrid() {
     const d = this.camera.position.distanceTo(this.controls.target), [quarter, metre] = this.grid.children;
     [4 + d * 2.6, 9 + d * 3.2, 25 + d * 5].forEach((v, i) => { this.gridFade[i].value = v; });
     quarter.visible = d < 9 && !this.sims.length; metre.visible = d < 30;
+    const x = Math.round(this.camera.position.x / 5) * 5, z = Math.round(this.camera.position.z / 5) * 5, [alongX, alongZ] = this.originLines;
+    this.grid.position.x = this.ground.position.x = x; this.grid.position.z = this.ground.position.z = z;
+    alongX.position.z = -z; alongZ.position.x = -x;
+  }
+
+  /** Sunlight only casts shadows in a 30 m square, so during a run the square follows the agent. Light and target
+   *  move together, which keeps the direction; 5 m steps keep shadow edges from shimmering. */
+  private updateShadows() {
+    const r = this.sims.length ? this.sims[0].sim.rootPos() : [0, 0, 0], x = Math.round(r[0] / 5) * 5, z = Math.round(r[2] / 5) * 5;
+    for (const l of [this.sun, ...this.sceneLights]) {
+      if (!(l instanceof THREE.DirectionalLight) || !l.parent || (l.target.position.x === x && l.target.position.z === z)) continue;
+      l.target.position.set(x, 0, z);
+      l.parent.updateWorldMatrix(true, false);
+      const at = l.parent.localToWorld(THREE.Object3D.DEFAULT_UP.clone()); // where three.js puts a new directional light
+      l.position.copy(l.parent.worldToLocal(at.add(l.target.position)));
+    }
   }
 
   private wheelZoom(e: WheelEvent) {
@@ -233,7 +262,10 @@ export class Viewport {
     }
     for (const [id, e] of this.objCache) if (!seen.has(id)) { this.objRoot.remove(e.obj); disposeTree(e.obj); this.objCache.delete(id); }
     this.sceneLights = p.objects.filter(o => o.type === 'light' && o.visible).map(o => this.objCache.get(o.id)!.obj.userData.light as THREE.Light).filter(Boolean);
-    this.defaultLight.intensity = this.sceneLights.length ? 0.35 : 1.2;
+    let spots = 0;
+    for (const l of this.sceneLights) if (l instanceof THREE.SpotLight && l.userData.shadows) l.castShadow = spots++ < MAX_SPOT_SHADOWS;
+    const built = builtInLight(p.objects);
+    this.sun.intensity = built.sun; this.sun.visible = built.sun > 0; this.sky.intensity = built.sky;
     // agents
     const aseen = new Set<string>();
     for (const a of p.agents) {
@@ -294,13 +326,10 @@ export class Viewport {
       const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.12), new THREE.MeshBasicMaterial({ color: o.emitter?.color ?? '#ffcc55', wireframe: true }));
       m.userData.sel = sel; g.add(m);
     } else if (o.type === 'light' && o.light) {
-      const L = o.light;
-      const light = L.kind === 'directional' ? new THREE.DirectionalLight(L.color, L.intensity) : L.kind === 'point' ? new THREE.PointLight(L.color, L.intensity * 4, 30) : new THREE.AmbientLight(L.color, L.intensity);
-      if (light instanceof THREE.DirectionalLight) { light.castShadow = true; light.shadow.mapSize.set(2048, 2048); Object.assign(light.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15, far: 60 }); light.target.position.set(0, 0, 0); this.scene.add(light.target); }
-      light.visible = o.visible;
-      g.add(light); g.userData.light = light;
-      const icon = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), new THREE.MeshBasicMaterial({ color: L.color, wireframe: true }));
-      icon.userData.sel = sel; g.add(icon);
+      const { light, body } = lightFixture(o.light, sel);
+      light.userData.shadows = light.castShadow; light.visible = o.visible;
+      if (light instanceof THREE.DirectionalLight) this.scene.add(light.target);
+      g.add(light, ...body); g.userData.light = light;
     } else if (o.type === 'camera') {
       const c = new THREE.PerspectiveCamera(45, 1.6, 0.1, 0.6);
       const helper = new THREE.CameraHelper(c); g.add(c); g.add(helper);
@@ -426,7 +455,7 @@ export class Viewport {
       const color = s === act ? 0xffa64d : 0xc06a1c;
       e.obj.traverse(c => {
         const m = c as THREE.Mesh;
-        if (m.isMesh && m.userData.sel && m.geometry && (m.material as THREE.Material).visible) {
+        if (m.isMesh && m.userData.sel && !m.userData.halo && m.geometry && (m.material as THREE.Material).visible) {
           const l = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 25), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }));
           l.renderOrder = 15; l.matrixAutoUpdate = false; m.updateWorldMatrix(true, false); l.matrix.copy(m.matrixWorld); this.selRoot.add(l);
         }
@@ -490,10 +519,11 @@ export class Viewport {
     for (const s of this.sims) { this.simRoot.remove(s.vis.group, s.trail, s.rays); disposeTree(s.vis.group); s.trail.geometry.dispose(); s.rays.geometry.dispose(); }
     this.sims = sims.map((sim, i) => {
       const vis = new AgentVisual(sim.agent, { ghost: i === 0 ? 1 : 0.2, markers: 0.55 });
-      const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: i === 0 ? 0xe9edf2 : 0x4c9aff, transparent: true, opacity: i === 0 ? 0.9 : 0.3 }));
+      const trail = new GroundTrail(i === 0 ? 0xe9edf2 : 0x4c9aff, i === 0 ? 0.9 : 0.3);
       const rays = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85 }));
+      rays.frustumCulled = false; // they move with the agent, away from their first cached bounds
       this.simRoot.add(vis.group, trail, rays);
-      return { sim, vis, trail, trailPts: [], rays };
+      return { sim, vis, trail, rays };
     });
     if (sims.length) this.followFrom = sims[0].rootPos(); else this.followAgent(0); // undo the shift now: a project opened next sets its own camera
     this.envOverride.clear();
@@ -506,11 +536,7 @@ export class Viewport {
     this.sims.forEach((s, i) => {
       s.vis.setPose(s.sim.transforms());
       s.vis.showSkeleton(this.overlays.skeleton && i === 0);
-      if (this.overlays.paths) {
-        const r = s.sim.rootPos();
-        const last = s.trailPts.length ? s.trailPts.slice(-3) : null;
-        if (!last || Math.hypot(r[0] - last[0], r[2] - last[2]) > 0.03) { s.trailPts.push(r[0], 0.02, r[2]); if (s.trailPts.length > 3000) s.trailPts.splice(0, 3); s.trail.geometry.setAttribute('position', new THREE.Float32BufferAttribute(s.trailPts, 3)); }
-      }
+      if (this.overlays.paths) { const r = s.sim.rootPos(); s.trail.extend(r[0], r[2]); }
       s.trail.visible = this.overlays.paths;
       if (this.overlays.sensors && i === 0) {
         const pos: number[] = [], col: number[] = [];
@@ -594,6 +620,7 @@ export class Viewport {
     for (const f of this.onFrame) f(dt);
     if (this.isOrtho) { const d = this.camera.position.distanceTo(this.controls.target) * 0.45, a = this.persp.aspect; if (Math.abs(this.ortho.top - d) > 1e-3) { Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix(); } }
     this.updateGrid();
+    this.updateShadows();
     this.renderer.render(this.scene, this.camera);
   };
 }

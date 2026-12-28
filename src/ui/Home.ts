@@ -127,7 +127,7 @@ export class Home {
     clear(this.el);
     const recent = h('div', { class: 'proj-list' }, h('div', { class: 'empty' }, 'Loading…'));
     this.el.append(
-      h('h1', {}, 'Nthgen'),
+      h('h1', {}, 'nthgen.com'),
       h('p', { class: 'sub' }, 'Build a creature or machine, give it senses and goals, and watch it learn by evolution, all in your browser. Everything you make is saved locally on this computer.'),
       h('div', { class: 'btn-row', style: 'margin-bottom:18px' },
         btn('New experiment…', () => newProjectWizard(this.pm), { icon: 'plus', cls: 'primary' }),

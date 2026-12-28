@@ -20,7 +20,7 @@ To add a version: bump `SCHEMA_VERSION`, add `MIGRATIONS[oldVersion] = raw => { 
 |---|---|
 | `id`, `meta` | id; name, description, created/modified timestamps, template id |
 | `settings` | seed, units (`m`/`cm`, display only), gravity, physicsHz, solverIterations, groundFriction, ground on/off |
-| `objects: SceneObject[]` | environment: meshes, zones, emitters, lights, cameras, groups |
+| `objects: SceneObject[]` | environment: meshes, zones, emitters, light fixtures, cameras, groups. The scene is always lit by a built-in sun and sky; fixtures (`light.kind`: ground, spot, point, directional, ambient) are optional |
 | `agents: AgentDef[]` | skeletons with body parts, sensors, actions, brain settings |
 | `rewards: RewardRule[]` | fitness function (sum of rules plus zone values) |
 | `animation` | fps, start/end frame, loop, `tracks`, `ranges`, `markers` |

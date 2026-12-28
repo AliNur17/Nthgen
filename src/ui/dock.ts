@@ -28,7 +28,9 @@ export const TOOLS: Record<string, ToolInfo> = {
   'add.agent': { icon: 'skeleton', name: 'New agent', desc: 'Start a new agent with a root body, then add joints with the Joint tool.', use: '' },
   'add.sensor': { icon: 'sensor', name: 'Ray sensor', desc: 'Give the current agent a way to perceive the world.', use: '' },
   'add.emitter': { icon: 'particles', name: 'Particle emitter', desc: 'Visual effects triggered by events (goal, crash, spawn…).', use: '' },
-  'add.light': { icon: 'light', name: 'Light', desc: 'Add a light source.', use: '' },
+  'add.groundlight': { icon: 'light', name: 'Ground light', desc: 'Add a round glowing light on the ground that shines upwards.', use: '' },
+  'add.spotlight': { icon: 'light', name: 'Spotlight', desc: 'Add a spotlight. Rotate it to aim the beam.', use: '' },
+  'add.light': { icon: 'light', name: 'Bulb', desc: 'Add a light that shines in every direction.', use: '' },
   'add.camera': { icon: 'camera', name: 'Camera', desc: 'Add a camera viewpoint you can look through.', use: '' },
 };
 
@@ -42,7 +44,7 @@ const add = (...items: (string | null)[]): DockEntry => ({ label: 'Add', icon: '
 const DOCK: Record<AppMode, DockEntry[]> = {
   project: [], analyze: [],
   build: [...BASE,
-    add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.obj', null, 'add.light', 'add.camera', 'add.emitter'),
+    add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.obj', null, 'add.groundlight', 'add.spotlight', 'add.light', null, 'add.camera', 'add.emitter'),
     { label: 'Draw', icon: 'freehand', items: ['tool.points', 'tool.lines', 'tool.polygon', 'tool.freehand', null, 'tool.objective', null, 'tool.measure'] }],
   rig: [...BASE, 'tool.joint', add('add.agent', null, 'add.cube', 'add.sphere', 'add.cylinder', 'add.capsule', null, 'add.obj')],
   animate: BASE,

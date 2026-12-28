@@ -67,6 +67,16 @@ export interface EmitterProps {
   collide: boolean;
 }
 
+export type LightKind = 'ground' | 'spot' | 'point' | 'directional' | 'ambient';
+/** A light fixture. Fields left out use LIGHT_DEFAULTS; fields a kind has no use for are ignored. */
+export interface LightProps {
+  kind: LightKind; intensity: number; color: string;
+  angle?: number;    // spot: full beam angle, degrees
+  softness?: number; // spot: 0 = hard edge, 1 = fades from the centre
+  range?: number;    // spot, point, ground: metres until the light has faded out
+  radius?: number;   // ground: disc radius, metres
+  shadows?: boolean; // spot
+}
 export type ObjectType = 'mesh' | 'zone' | 'emitter' | 'light' | 'camera' | 'group';
 
 export interface SceneObject {
@@ -84,7 +94,7 @@ export interface SceneObject {
   physics: PhysicsProps;
   zone?: ZoneProps;
   emitter?: EmitterProps;
-  light?: { kind: 'directional' | 'point' | 'ambient'; intensity: number; color: string };
+  light?: LightProps;
   rangeId: ID | null;            // active only during this time range (null = always)
   meta: Record<string, unknown>;
 }

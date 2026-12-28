@@ -107,7 +107,7 @@ export class ProjectManager {
     if (stored && stored.modified >= r.meta.modified) { clearRecovery(); return false; }
     return new Promise<boolean>(res => {
       let ok = false;
-      modal('Recover unsaved work?', [h('p', {}, `Nthgen found unsaved changes to “${r.meta.name}” from ${new Date(r.meta.modified || Date.now()).toLocaleString()}. They were probably left when the page closed unexpectedly.`)], [
+      modal('Recover unsaved work?', [h('p', {}, `nthgen.com found unsaved changes to “${r.meta.name}” from ${new Date(r.meta.modified || Date.now()).toLocaleString()}. They were probably left when the page closed unexpectedly.`)], [
         { label: 'Discard', cls: 'danger', onClick: () => { clearRecovery(); } },
         { label: 'Recover', cls: 'primary', onClick: () => { ok = true; this.load(r, true); toast('Recovered. Save to keep these changes.', 'success'); } },
       ], { onClose: () => res(ok) });

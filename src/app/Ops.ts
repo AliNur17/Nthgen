@@ -1,7 +1,7 @@
 // Document operations: every user edit goes through here (one undo step each, errors surface as toasts).
 import { store, type Sel } from './Store';
-import type { AgentDef, PrimitiveKind, SceneObject, Vec3, ZoneRole, SensorDef, ActionDef, RewardRule, MeshData } from '../model/types';
-import { newAction, newAgent, newEmitter, newJoint, newObject, newPrimitive, newReward, newSensor, newZone, uid, zoneColors } from '../model/defaults';
+import type { AgentDef, LightKind, PrimitiveKind, SceneObject, Vec3, ZoneRole, SensorDef, ActionDef, RewardRule, MeshData } from '../model/types';
+import { aimRotation, LIGHT_KINDS, newAction, newAgent, newEmitter, newJoint, newObject, newPrimitive, newReward, newSensor, newZone, uid, zoneColors } from '../model/defaults';
 import { agentFromObject, deleteJoint, duplicateBranch, jointById, linkObject, reparent, rootOf } from '../skeleton/Skeleton';
 import { dofLabel, undrivenDofs } from '../agents/AgentIO';
 import { toast } from '../ui/dom';
@@ -39,7 +39,16 @@ export function hazardFromObject(objId: string, margin = 0.2) {
 
 export const addPrimitive = (k: PrimitiveKind, at: Vec3 = [0, 0, 0]) => { const o = newPrimitive(k, [at[0], k === 'plane' ? at[1] : at[1] + 0.5, at[2]]); return addObj(o, `Add ${o.name}`); };
 export const addEmitter = (at: Vec3 = [0, 0.5, 0]) => addObj(newEmitter(at), 'Add particle emitter');
-export const addLight = (at: Vec3 = [3, 6, 3]) => { const o = newObject('light', 'Light', at); o.light = { kind: 'point', intensity: 1.5, color: '#fff4e0' }; o.collection = 'Lighting'; return addObj(o, 'Add light'); };
+const LIGHT_START: Record<LightKind, { at: Vec3; intensity: number; color: string }> = {
+  ground: { at: [0, 0, 0], intensity: 1, color: '#8fd0ff' }, spot: { at: [3, 6, 3], intensity: 2, color: '#fff4e0' }, point: { at: [3, 6, 3], intensity: 1.5, color: '#fff4e0' },
+  directional: { at: [5, 10, 5], intensity: 2.2, color: '#ffffff' }, ambient: { at: [0, 5, 0], intensity: 0.6, color: '#b8c4ff' },
+};
+export const addLight = (kind: LightKind) => {
+  const { at, intensity, color } = LIGHT_START[kind], name = LIGHT_KINDS.find(k => k[0] === kind)![1], o = newObject('light', name, at);
+  o.light = { kind, intensity, color }; o.collection = 'Lighting';
+  if (kind === 'spot') o.transform.r = aimRotation(at, [0, 0, 0]);
+  return addObj(o, `Add ${name.toLowerCase()}`);
+};
 export const addCamera = (at: Vec3 = [6, 3, 6]) => { const o = newObject('camera', 'Camera', at); o.transform.r = [-15, 45, 0]; return addObj(o, 'Add camera'); };
 export const addZone = (role: ZoneRole, at: Vec3, size: Vec3 = [2, 1, 2]) => { const z = newZone(role, [at[0], size[1] / 2, at[2]]); z.transform.s = size; return addObj(z, `Add ${role} zone`); };
 /** Add imported parts as separate objects in one collection, keeping their relative placement; the model lands on the ground at `at`. */

@@ -3,10 +3,10 @@ import { menuItem, popover } from './menu';
 import { h, clear, section, numField, vecField, textField, selectField, checkField, colorField, rangeField, btn, note, guard, icon, toast, modal } from './dom';
 import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
-import type { AgentDef, BodyPart, JointDef, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
+import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
 import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
 import { forwardKinematics, jointById, meshToSkeleton, validateSkeleton } from '../skeleton/Skeleton';
-import { newPart, uid } from '../model/defaults';
+import { aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
 import { setKey, rangeMembers } from '../animation/Timeline';
 import { ops as meshOps, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
 import { sensorCard, actionCard, rewardCard } from './Cards';
@@ -144,6 +144,23 @@ export class Inspector {
     ], { open: false });
   }
 
+  private light(o: SceneObject) {
+    const L = o.light!, v = lightProps(L), k = L.kind, beam = k === 'spot' || k === 'point' || k === 'ground';
+    const set = <K extends keyof LightProps>(key: K, label: string) => (x: LightProps[K]) => upd(label, () => { L[key] = x; });
+    const agent = store.project.agents[0];
+    return section('Light fixture', [
+      selectField('Kind', k, LIGHT_KINDS, set('kind', 'Light kind')),
+      colorField('Color', L.color, set('color', 'Light color')),
+      numField('Brightness', L.intensity, set('intensity', 'Light brightness'), { min: 0, step: 0.1 }),
+      k === 'ground' ? numField('Radius', v.radius, set('radius', 'Light radius'), { min: 0.1, max: 50, step: 0.1, unit: 'm' }) : null,
+      k === 'spot' ? numField('Beam angle', v.angle, set('angle', 'Beam angle'), { min: 2, max: 170, step: 1, unit: '°' }) : null,
+      k === 'spot' ? numField('Edge softness', v.softness, set('softness', 'Edge softness'), { min: 0, max: 1, step: 0.05, help: '0 gives a hard edge, 1 fades from the centre of the beam.' }) : null,
+      beam ? numField('Range', v.range, set('range', 'Light range'), { min: 0.5, step: 0.5, unit: 'm', help: 'The light has faded out completely at this distance.' }) : null,
+      k === 'spot' ? checkField('Casts shadows', v.shadows, set('shadows', 'Light shadows'), { help: `Only the first ${MAX_SPOT_SHADOWS} spotlights that cast shadows do so, to stay within what graphics cards support.` }) : null,
+      k === 'spot' && agent && !o.parentId ? btn('Aim at the agent', () => upd('Aim light', () => { o.transform.r = aimRotation(o.transform.p, agent.spawn.p); }), { icon: 'light' }) : null,
+      k === 'directional' || k === 'ambient' ? note('Replaces the built-in light of the same kind, up to its brightness. The scene stays lit either way.') : null,
+    ]);
+  }
   private object(o: SceneObject): Node[] {
     const out: Node[] = [this.head(o.type === 'zone' ? 'flag' : o.type === 'emitter' ? 'particles' : o.type === 'light' ? 'light' : o.type === 'camera' ? 'camera' : 'cube', o.type === 'zone' ? `${o.zone!.role} zone` : o.type, o.name, v => upd('Rename', () => { o.name = v; }))];
     if (o.type === 'zone') out.push(this.zone(o));
@@ -151,7 +168,7 @@ export class Inspector {
     if (o.type === 'mesh') out.push(this.geometry(o), this.appearance(o), this.physics(o));
     if (o.type === 'zone') out.push(this.appearance(o));
     if (o.type === 'emitter') out.push(this.emitter(o));
-    if (o.type === 'light' && o.light) { const L = o.light; out.push(section('Light', [selectField('Kind', L.kind, ['directional', 'point', 'ambient'], v => upd('Light kind', () => { L.kind = v; })), colorField('Color', L.color, v => upd('Light color', () => { L.color = v; })), numField('Intensity', L.intensity, v => upd('Light intensity', () => { L.intensity = v; }), { min: 0, step: 0.1 })])); }
+    if (o.type === 'light' && o.light) out.push(this.light(o));
     if (o.type === 'camera') out.push(section('Camera', [btn('Look through this camera', () => { const n = this.vp.objectNode(o.id); if (n) { this.vp.setOrtho(false); this.vp.camera.position.copy(n.position); const d = new (n.quaternion.constructor as any)(); void d; const fwd = n.getWorldDirection(n.position.clone()).negate(); this.vp.controls.target.copy(n.position.clone().add(fwd.multiplyScalar(5))); this.vp.controls.update(); } }, { icon: 'camera' })]));
     out.push(this.animation(o), this.identity(o));
     return out;

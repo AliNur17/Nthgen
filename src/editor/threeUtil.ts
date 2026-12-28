@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import type { AgentDef, BodyPart, ControlMode, JointDef, MeshData, SceneObject, Vec3 } from '../model/types';
+import type { AgentDef, BodyPart, ControlMode, JointDef, LightProps, MeshData, SceneObject, Vec3 } from '../model/types';
 import { triangulate, edges, prismFromPolygon } from '../geometry/MeshData';
 import { childrenOf } from '../skeleton/Skeleton';
+import { lightProps } from '../model/defaults';
 
 export function meshGeometry(m: MeshData): THREE.BufferGeometry {
   const tris = triangulate(m), pos = new Float32Array(tris.length * 9), face = new Float32Array(tris.length * 3);
@@ -12,6 +13,92 @@ export function meshGeometry(m: MeshData): THREE.BufferGeometry {
   g.computeVertexNormals();
   g.computeBoundingSphere();
   return g;
+}
+
+/** Sunlight whose shadows cover a 30 m square around its target. */
+export function sunLight(color: THREE.ColorRepresentation, intensity: number) {
+  const l = new THREE.DirectionalLight(color, intensity);
+  l.castShadow = true; l.shadow.mapSize.set(2048, 2048); Object.assign(l.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15, far: 60 });
+  return l;
+}
+
+/** The ground: invisible except for shadows and the pools that spotlights and bulbs throw on it. */
+export function groundMaterial() {
+  const m = new THREE.ShadowMaterial({ opacity: 0.28 });
+  m.premultipliedAlpha = true; // so one pass can both darken (alpha) and add light (colour)
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec3 vEye;\nvoid main() {').replace('#include <project_vertex>', '#include <project_vertex>\nvEye = mvPosition.xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'varying vec3 vEye;\nvoid main() {')
+      .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `
+        float mask = getShadowMask();
+        vec3 up = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ), pool = vec3( 0.0 );
+        IncidentLight il;
+        #if NUM_SPOT_LIGHTS > 0
+        for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) { getSpotLightInfo( spotLights[ i ], vEye, il ); pool += il.color * max( dot( up, il.direction ), 0.0 ); }
+        #endif
+        #if NUM_POINT_LIGHTS > 0
+        for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) { getPointLightInfo( pointLights[ i ], vEye, il ); pool += il.color * max( dot( up, il.direction ), 0.0 ); }
+        #endif
+        gl_FragColor = vec4( pool * 0.11 * mix( 0.35, 1.0, mask ), opacity * ( 1.0 - mask ) );`)
+      .replace('#include <fog_fragment>', '#ifdef USE_FOG\ngl_FragColor *= 1.0 - smoothstep( fogNear, fogFar, vFogDepth );\n#endif')
+      .replace('#include <premultiplied_alpha_fragment>', '');
+  };
+  return m;
+}
+
+/** A light fixture: the light itself, and a body to see and click. Beams leave a spotlight along -Y, a ground light along +Y. */
+export function lightFixture(props: LightProps, sel: unknown): { light: THREE.Light; body: THREE.Object3D[] } {
+  const L = lightProps(props), add = (geo: THREE.BufferGeometry, mat: THREE.Material) => { const m = new THREE.Mesh(geo, mat); m.userData.sel = sel; return m; };
+  if (L.kind === 'spot') {
+    const light = new THREE.SpotLight(L.color, L.intensity * 20, L.range, (Math.min(170, L.angle) / 2) * Math.PI / 180, L.softness);
+    light.position.set(0, 0, 0); light.target.position.set(0, -1, 0);
+    light.castShadow = L.shadows; light.shadow.mapSize.set(1024, 1024); light.shadow.camera.near = 0.3; light.shadow.bias = -0.0005;
+    const housing = add(new THREE.CylinderGeometry(0.1, 0.2, 0.34, 20), new THREE.MeshStandardMaterial({ color: 0x3a414d, roughness: 0.6 })); housing.position.y = 0.17;
+    const lens = add(new THREE.CircleGeometry(0.18, 20), new THREE.MeshBasicMaterial({ color: L.color })); lens.rotation.x = Math.PI / 2; lens.position.y = -0.005;
+    return { light, body: [light.target, housing, lens] };
+  }
+  if (L.kind === 'ground') {
+    // shines up from one radius below the disc, so the beam is as wide as the disc there and nothing above gets too close to the source
+    const light = new THREE.SpotLight(L.color, L.intensity * 4 * L.radius ** 2, L.radius + L.range, Math.PI / 4, 0.7);
+    light.position.set(0, -L.radius, 0); light.target.position.set(0, 1, 0);
+    const glow = (r: number, a: number, order: number) => {
+      const geo = new THREE.CircleGeometry(r, 64), n = geo.getAttribute('position').count, c = new THREE.Color(L.color), col = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b, i === 0 || r === L.radius ? a : 0], i * 4); // vertex 0 is the centre
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
+      const m = add(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
+      m.rotation.x = -Math.PI / 2; m.position.y = 0.004; m.renderOrder = order;
+      return m;
+    };
+    const k = Math.min(1, L.intensity / 2), halo = glow(L.radius * 2.5, 0.35 * k, 1);
+    halo.raycast = () => {}; halo.userData.halo = true; // only the disc is clickable and outlined
+    return { light, body: [light.target, halo, glow(L.radius, 0.15 + 0.35 * k, 1.5)] };
+  }
+  const light = L.kind === 'directional' ? sunLight(L.color, L.intensity) : L.kind === 'point' ? new THREE.PointLight(L.color, L.intensity * 4, L.range) : new THREE.AmbientLight(L.color, L.intensity);
+  return { light, body: [add(new THREE.SphereGeometry(0.12, 10, 8), new THREE.MeshBasicMaterial({ color: L.color, wireframe: true }))] };
+}
+
+/** Line on the ground behind a moving agent. It keeps every point, however far the agent goes. */
+export class GroundTrail extends THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial> {
+  private used = 0;
+  constructor(color: number, opacity: number) {
+    super(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
+    this.frustumCulled = false; // three.js never refreshes the cached bounds, so a growing line would vanish once its start left the view
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(512 * 3), 3));
+    this.geometry.setDrawRange(0, 0);
+  }
+  /** Adds a point once the agent has moved at least 3 cm along the ground. */
+  extend(x: number, z: number) {
+    let at = this.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const n = this.used;
+    if (n && Math.hypot(x - at.getX(n - 1), z - at.getZ(n - 1)) <= 0.03) return;
+    if (n === at.count) {
+      const bigger = new Float32Array(at.array.length * 2); bigger.set(at.array);
+      this.geometry.dispose(); // frees the old GPU buffer
+      at = new THREE.BufferAttribute(bigger, 3); this.geometry.setAttribute('position', at);
+    }
+    at.setXYZ(n, x, 0.02, z); at.addUpdateRange(n * 3, 3); at.needsUpdate = true;
+    this.geometry.setDrawRange(0, ++this.used);
+  }
 }
 
 export function edgeGeometry(m: MeshData): THREE.BufferGeometry {
@@ -69,6 +156,7 @@ export function zoneGeometry(o: SceneObject): THREE.BufferGeometry {
 
 export function disposeTree(o: THREE.Object3D) {
   o.traverse(c => {
+    if (c instanceof THREE.Light) c.dispose(); // frees its shadow map
     const m = c as THREE.Mesh;
     if (m.geometry) m.geometry.dispose();
     const mat = m.material as THREE.Material | THREE.Material[] | undefined;

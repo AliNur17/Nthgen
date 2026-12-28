@@ -1,4 +1,4 @@
-# Nthgen
+# nthgen.com
 
 A browser-based visual laboratory for building agents in 3D environments, simulating them with real rigid-body physics, and evolving their neural-network brains.
 

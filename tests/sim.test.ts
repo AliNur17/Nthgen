@@ -36,6 +36,22 @@ describe('simulation', () => {
     sim.dispose();
   });
 
+  it('the floor carries on past 500 m, also for an agent that gets there during the run', () => {
+    const p = templateById('quadruped').build('q');
+    const a = p.agents[0], sim = new Sim(p, null, null);
+    sim.manualActions = a.actions.map(x => { const j = a.joints.find(k => k.id === x.jointIds[0])!; return ((j.restAngle - j.minAngle) / (j.maxAngle - j.minAngle)) * 2 - 1; });
+    for (let i = 0; i < 120; i++) sim.step();
+    const before = sim.rootPos()[1];
+    for (const dx of [460, 1540]) {
+      for (const b of sim.bodies.values()) { const t = b.translation(); b.setTranslation({ x: t.x + dx, y: t.y, z: t.z }, true); }
+      for (let i = 0; i < 120; i++) sim.step();
+      expect(sim.done).toBe(false);
+      expect(Math.abs(sim.rootPos()[1] - before)).toBeLessThan(0.05);
+    }
+    expect(sim.rootPos()[0]).toBeGreaterThan(1900);
+    sim.dispose();
+  });
+
   it('the quadruped can stand on its motors', () => {
     const p = templateById('quadruped').build('q');
     const a = p.agents[0], sim = new Sim(p, null, null);
