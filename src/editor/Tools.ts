@@ -4,13 +4,13 @@ import * as THREE from 'three';
 import type { Viewport, DrawPlane } from './Viewport';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
-import type { MeshData, Vec3, ZoneRole } from '../model/types';
+import type { MeshData, SceneObject, Vec3, ZoneRole } from '../model/types';
 import { h, guard, toast, choiceDialog } from '../ui/dom';
 import { simplifyStroke, centroid, edges as meshEdges } from '../geometry/MeshData';
 import { forwardKinematics, jointById, toBodySpace } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
 import { evenScale, quat, v3 } from '../util/math';
-import { worldTransform } from '../scene/SceneUtil';
+import { follow, toParent, worldTransform, type WorldTf } from '../scene/SceneUtil';
 
 export type ToolId = 'select' | 'boxselect' | 'move' | 'rotate' | 'scale' | 'measure' | 'points' | 'lines' | 'polygon' | 'freehand' | 'objective' | 'joint';
 
@@ -25,7 +25,7 @@ export class Tools {
   private boxEl: HTMLElement | null = null;
   private measurePts: Vec3[] = [];
   private measureEl: HTMLElement | null = null;
-  private gizmoStart: { kind: string; data: unknown } | null = null;
+  private gizmoStart: Drag | null = null;
   private orbiting = false;
   private press: { x: number; y: number; button: number; rotates: boolean } | null = null;
   onChange = () => {};
@@ -348,30 +348,61 @@ export class Tools {
   private snapStep: number | null = null;
 
   private gizmoBegin() {
-    const proxy = this.vp.gizmoProxy;
-    const start = { p: proxy.position.clone(), q: proxy.quaternion.clone(), s: proxy.scale.clone() };
-    const ms = store.meshSel;
-    if (ms) { const o = Ops.objectOf(ms.objectId)!; this.gizmoStart = { kind: 'mesh', data: { start, V: o.mesh!.V.map(v => [...v]) } }; return; }
-    const s = store.active, t = s?.pivot ? this.pivotFrame(s) : null;
-    if (t) { this.gizmoStart = { kind: 'pivot', data: { start, pivot: t.j.pivot } }; return; }
-    this.gizmoStart = { kind: store.active?.kind ?? '', data: { start } };
+    const from = tfOf(this.vp.gizmoProxy), ms = store.meshSel, s = store.active;
+    if (ms) { this.gizmoStart = { kind: 'mesh', from, V: Ops.objectOf(ms.objectId)!.mesh!.V.map(v => [...v] as Vec3) }; return; }
+    const t = s?.pivot ? this.pivotFrame(s) : null;
+    this.gizmoStart = t ? { kind: 'pivot', from, pivot: t.j.pivot } : { kind: 'items', from, items: this.draggedItems() };
+  }
+
+  /** Everything a drag takes along: the selected items that no other selected item already carries, and what hangs on them. */
+  private draggedItems(): Dragged[] {
+    const p = store.project, out: Dragged[] = [], sel = (kind: Sel['kind'], id: string) => store.isSelected(kind, id);
+    const mover = (o: SceneObject | undefined): SceneObject | undefined => o && (mover(p.objects.find(x => x.id === o.parentId)) ?? (sel('object', o.id) && !o.locked ? o : undefined));
+    for (const o of p.objects) {
+      const m = mover(o), node = this.vp.objectNode(o.id); if (!m || !node) continue;
+      const parent = o.parentId ? this.vp.objectNode(o.parentId) : null;
+      out.push({ label: `Transform ${o.name}`, from: tfOf(node), node, write: m !== o ? undefined : (w, turned, sized) => {
+        const l = parent ? toParent(tfOf(parent), w) : w, t = o.transform;
+        t.p = l.p.map(r6) as Vec3; if (turned) t.r = degrees(l.q); if (sized) t.s = l.s.map(r6) as Vec3;
+      } });
+    }
+    for (const a of p.agents) {
+      if (a.locked) continue;
+      if (sel('agent', a.id)) { out.push({ label: 'Move spawn', from: { p: a.spawn.p, q: quat.fromEulerDeg(a.spawn.r), s: [1, 1, 1] }, write: (w, turned) => { a.spawn.p = w.p.map(r6) as Vec3; if (turned) a.spawn.r = degrees(w.q); } }); continue; }
+      const fk = forwardKinematics(a), carried = (id: string | null | undefined): boolean => !!id && (sel('joint', id) || carried(jointById(a, id)?.parentId));
+      for (const j of a.joints) {
+        if (!sel('joint', j.id) || carried(j.parentId)) continue;
+        out.push({ label: 'Move joint', from: { ...fk.get(j.id)!, s: [1, 1, 1] }, write: w => {
+          if (!j.parentId) a.spawn.p = w.p.map(r6) as Vec3;
+          else j.position = toBodySpace(jointById(a, j.parentId)!, fk.get(j.parentId)!, w.p).map(r6) as Vec3;
+        } });
+      }
+      for (const pt of a.parts) {
+        const f = fk.get(pt.jointId); if (!f || !sel('part', pt.id) || carried(pt.jointId)) continue;
+        out.push({ label: 'Move body part', from: { p: v3.add(f.p, quat.rotate(f.q, pt.offset)), q: quat.mul(f.q, quat.fromEulerDeg(pt.rotation)), s: [1, 1, 1] }, write: (w, turned) => {
+          const inv = quat.inv(f.q); pt.offset = quat.rotate(inv, v3.sub(w.p, f.p)).map(r6) as Vec3; if (turned) pt.rotation = degrees(quat.mul(inv, w.q));
+        } });
+      }
+    }
+    return out;
   }
 
   private gizmoLive() {
     const gs = this.gizmoStart; if (!gs) return;
     const proxy = this.vp.gizmoProxy, s = store.active, z = this.vp.gizmo as unknown as { axis: string | null; mode: string };
     if (z.mode === 'scale' && z.axis === 'XYZ' && this.snapStep) {
-      const from = (gs.data as { start: { s: THREE.Vector3 } }).start.s, f = evenScale(Math.max(...from.toArray().map(Math.abs)), proxy.scale.x / from.x, this.snapStep);
-      proxy.scale.copy(from).multiplyScalar(f);
+      const from = gs.from.s, f = evenScale(Math.max(...from.map(Math.abs)), proxy.scale.x / from[0], this.snapStep);
+      proxy.scale.set(...from).multiplyScalar(f);
     }
-    if (gs.kind === 'mesh') { this.applyMeshDelta(false); return; }
+    if (gs.kind === 'mesh') { this.applyMeshDelta(gs, false); return; }
     if (gs.kind === 'pivot') { const t = s && this.pivotFrame(s); if (t) { t.j.pivot = toBodySpace(t.pj, t.par, proxy.position.toArray() as Vec3); this.vp.sync(); } return; }
-    if (s?.kind === 'object') { const n = this.vp.objectNode(s.id); if (n) { n.position.copy(proxy.position); n.quaternion.copy(proxy.quaternion); n.scale.copy(proxy.scale); } }
+    const to = tfOf(proxy);
+    for (const d of gs.items) if (d.node) { const w = follow(gs.from, to, d.from); d.node.position.set(...w.p); d.node.quaternion.set(...w.q); d.node.scale.set(...w.s); }
   }
 
-  private applyMeshDelta(commit: boolean) {
+  private applyMeshDelta(gs: MeshDrag, commit: boolean) {
     const ms = store.meshSel!, o = Ops.objectOf(ms.objectId)!, node = this.vp.objectNode(o.id)!;
-    const { start, V } = this.gizmoStart!.data as { start: { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }; V: Vec3[] };
+    const { V } = gs, start = { p: new THREE.Vector3(...gs.from.p), q: new THREE.Quaternion(...gs.from.q), s: new THREE.Vector3(...gs.from.s) };
     const proxy = this.vp.gizmoProxy, inv = node.matrixWorld.clone().invert();
     const dq = proxy.quaternion.clone().multiply(start.q.clone().invert()), ds = new THREE.Vector3(proxy.scale.x / start.s.x, proxy.scale.y / start.s.y, proxy.scale.z / start.s.z);
     const next = V.map((v, i) => {
@@ -386,45 +417,30 @@ export class Tools {
 
   private gizmoEnd() {
     const gs = this.gizmoStart; this.gizmoStart = null; if (!gs) return;
-    const proxy = this.vp.gizmoProxy, s = store.active;
-    if (gs.kind === 'mesh') { this.gizmoStart = gs; this.applyMeshDelta(true); this.gizmoStart = null; this.attachGizmo(); return; }
-    if (!s) return;
-    if (gs.kind === 'pivot') {
-      const t = this.pivotFrame(s); if (!t) return;
-      const next = toBodySpace(t.pj, t.par, proxy.position.toArray() as Vec3).map(r6) as Vec3;
-      t.j.pivot = (gs.data as { pivot: Vec3 | null }).pivot; // restore so undo returns to the pre-drag pivot
-      guard(() => store.commit('Move pivot', () => { t.j.pivot = next; }));
-      this.attachGizmo(); return;
-    }
-    guard(() => {
-      if (s.kind === 'object') {
-        const o = Ops.objectOf(s.id)!;
-        const parent = o.parentId ? this.vp.objectNode(o.parentId) : null;
-        const m = proxy.matrixWorld.clone(); proxy.updateMatrixWorld();
-        const local = parent ? parent.matrixWorld.clone().invert().multiply(proxy.matrixWorld) : proxy.matrixWorld.clone();
-        const pp = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(); local.decompose(pp, q, sc); void m;
-        const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
-        store.commit(`Transform ${o.name}`, () => { o.transform.p = pp.toArray().map(r6) as Vec3; o.transform.r = [e.x, e.y, e.z].map(x => r6((x * 180) / Math.PI)) as Vec3; o.transform.s = sc.toArray().map(r6) as Vec3; });
-        store.check('changeObject');
-      } else if (s.kind === 'agent') {
-        const a = Ops.agentOf(s.id)!, e = new THREE.Euler().setFromQuaternion(proxy.quaternion, 'XYZ');
-        store.commit('Move spawn', () => { a.spawn.p = proxy.position.toArray().map(r6) as Vec3; a.spawn.r = [e.x, e.y, e.z].map(x => r6((x * 180) / Math.PI)) as Vec3; });
-      } else if (s.kind === 'joint') {
-        const a = Ops.agentOf(s.agentId)!, j = jointById(a, s.id)!, fk = forwardKinematics(a), w = proxy.position.toArray() as Vec3;
-        store.commit('Move joint', () => {
-          if (!j.parentId) { a.spawn.p = w.map(r6) as Vec3; return; }
-          const par = fk.get(j.parentId)!, pj = jointById(a, j.parentId)!;
-          j.position = toBodySpace(pj, par, w).map(r6) as Vec3;
-        });
-      } else if (s.kind === 'part') {
-        const a = Ops.agentOf(s.agentId)!, pt = a.parts.find(x => x.id === s.id)!, f = forwardKinematics(a).get(pt.jointId)!, w = proxy.position.toArray() as Vec3;
-        const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...f.q).invert().multiply(proxy.quaternion), 'XYZ');
-        store.commit('Move body part', () => { pt.offset = quat.rotate(quat.inv(f.q), [w[0] - f.p[0], w[1] - f.p[1], w[2] - f.p[2]]).map(r6) as Vec3; pt.rotation = [e.x, e.y, e.z].map(x => r6((x * 180) / Math.PI)) as Vec3; });
+    const s = store.active, to = tfOf(this.vp.gizmoProxy), moved = differ(gs.from.p, to.p), turned = differ(gs.from.q, to.q), sized = differ(gs.from.s, to.s), any = moved || turned || sized;
+    if (gs.kind === 'mesh') { if (any) this.applyMeshDelta(gs, true); }
+    else if (gs.kind === 'pivot') {
+      const t = s && this.pivotFrame(s);
+      if (t) {
+        t.j.pivot = gs.pivot; // as before the drag, so undo returns there
+        if (any) guard(() => store.commit('Move pivot', () => { t.j.pivot = toBodySpace(t.pj, t.par, to.p).map(r6) as Vec3; }));
       }
-    });
+    } else if (any) {
+      const items = gs.items.filter(d => d.write);
+      guard(() => store.commit(items.length === 1 ? items[0].label : `Transform ${items.length} items`, () => { for (const d of items) d.write!(follow(gs.from, to, d.from), turned, sized); }));
+      if (items.some(d => d.node)) store.check('changeObject');
+    }
     this.attachGizmo();
   }
 }
 
+/** Something a handle drag moves. `node` follows the mouse; `write` stores the result, and is missing for what a parent carries. */
+interface Dragged { label: string; from: WorldTf; node?: THREE.Object3D; write?: (to: WorldTf, turned: boolean, sized: boolean) => void }
+interface MeshDrag { kind: 'mesh'; from: WorldTf; V: Vec3[] }
+type Drag = MeshDrag | { kind: 'pivot'; from: WorldTf; pivot: Vec3 | null } | { kind: 'items'; from: WorldTf; items: Dragged[] };
+
+const tfOf = (o: THREE.Object3D): WorldTf => ({ p: o.position.toArray() as Vec3, q: o.quaternion.toArray() as WorldTf['q'], s: o.scale.toArray() as Vec3 });
+const differ = (a: number[], b: number[]) => a.some((c, i) => Math.abs(c - b[i]) > 1e-9);
+const degrees = (q: WorldTf['q']) => { const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...q), 'XYZ'); return [e.x, e.y, e.z].map(x => r6((x * 180) / Math.PI)) as Vec3; };
 const r6 = (x: number) => Math.round(x * 1e5) / 1e5;
 export { worldTransform };

@@ -14,6 +14,17 @@ export function worldTransform(p: Project, o: SceneObject, override?: Partial<{ 
   return { p: v3.add(pw.p, quat.rotate(pw.q, [local.p[0] * pw.s[0], local.p[1] * pw.s[1], local.p[2] * pw.s[2]])), q: quat.mul(pw.q, local.q), s: [local.s[0] * pw.s[0], local.s[1] * pw.s[1], local.s[2] * pw.s[2]] };
 }
 
+/** The inverse: the transform an object needs under `parent` to stand at `w`. */
+export function toParent(parent: WorldTf, w: WorldTf): WorldTf {
+  const inv = quat.inv(parent.q), l = quat.rotate(inv, v3.sub(w.p, parent.p)), by = (v: Vec3) => v.map((c, i) => c / (parent.s[i] || 1)) as Vec3;
+  return { p: by(l), q: quat.mul(inv, w.q), s: by(w.s) };
+}
+/** Where dragging a handle `from` → `to` takes `x`: it keeps its place, turn and size relative to the handle. */
+export function follow(from: WorldTf, to: WorldTf, x: WorldTf): WorldTf {
+  const k = to.s.map((c, i) => c / (from.s[i] || 1)), l = quat.rotate(quat.inv(from.q), v3.sub(x.p, from.p));
+  return { p: v3.add(to.p, quat.rotate(to.q, l.map((c, i) => c * k[i]) as Vec3)), q: quat.mul(quat.mul(to.q, quat.inv(from.q)), x.q), s: x.s.map((c, i) => c * k[i]) as Vec3 };
+}
+
 export const toWorld = (tf: WorldTf, v: Vec3): Vec3 => v3.add(tf.p, quat.rotate(tf.q, [v[0] * tf.s[0], v[1] * tf.s[1], v[2] * tf.s[2]]));
 
 /** World-aligned box around a mesh object, grown by margin on every side: a hazard zone for it. Zones test each body's

@@ -44,8 +44,8 @@ export class TimelinePanel {
     let fitted = false;
     new ResizeObserver(() => { if (!fitted && wrap.clientWidth) { fitted = true; this.fit(); } else this.draw(); }).observe(wrap);
     for (const t of ['project', 'frame', 'selection', 'sim'] as const) store.on(t, () => this.queue());
-    store.on('project', () => this.renderTracks());
-    this.filter.addEventListener('input', () => { this.renderTracks(); this.draw(); });
+    store.on('project', () => { this.pickKeys(this.selKeys); this.renderTracks(); });
+    this.filter.addEventListener('input', () => { this.pickKeys(this.selKeys); this.renderTracks(); this.draw(); });
     this.canvas.addEventListener('pointerdown', e => this.down(e));
     this.canvas.addEventListener('pointermove', e => this.move(e));
     this.canvas.addEventListener('pointerup', e => this.up(e));
@@ -143,6 +143,15 @@ export class TimelinePanel {
     return null;
   }
   private hitMarker(x: number) { return store.project.animation.markers.find(m => Math.abs(this.fx(m.frame) - x) <= 5) ?? null; }
+  /** Select these keys: only those that exist and are shown, each once. */
+  private pickKeys(refs: KeyRef[]) { this.selKeys = refs.length ? this.tracks().flatMap(t => t.keys.filter(k => refs.some(r => r.trackId === t.id && r.frame === k.frame)).map(k => ({ trackId: t.id, frame: k.frame }))) : []; }
+  /** The selected keys that may be changed. Says so when a locked track holds some back. */
+  private freeKeys(): KeyRef[] {
+    const free = this.selKeys.filter(k => !this.isLocked(k.trackId));
+    if (free.length < this.selKeys.length) toast(free.length ? 'Keys on locked tracks were left as they are.' : 'This track is locked. Unlock it first.', 'warn');
+    return free;
+  }
+  private isLocked(trackId: string) { return !!store.project.animation.tracks.find(t => t.id === trackId)?.locked; }
   private isSel(trackId: string, frame: number) { return this.selKeys.some(k => k.trackId === trackId && k.frame === frame); }
 
   // ---------------- input ----------------
@@ -150,6 +159,7 @@ export class TimelinePanel {
 
   private down(e: PointerEvent) {
     this.canvas.focus();
+    if (e.button > 1) return; // the right button drags nothing
     const { x, y } = this.pos(e), f = Math.round(this.xf(x));
     this.canvas.setPointerCapture(e.pointerId);
     if (e.button === 1) { this.drag = { kind: 'pan', x0: x, y0: y, f0: this.view0 }; return; }
@@ -167,7 +177,7 @@ export class TimelinePanel {
     if (k) {
       if (e.shiftKey || e.ctrlKey) { this.selKeys = this.isSel(k.trackId, k.frame) ? this.selKeys.filter(s => !(s.trackId === k.trackId && s.frame === k.frame)) : [...this.selKeys, k]; }
       else if (!this.isSel(k.trackId, k.frame)) this.selKeys = [k];
-      this.drag = { kind: 'keys', x0: x, y0: y, f0: f, moved: 0 };
+      this.drag = { kind: 'keys', x0: x, y0: y, f0: f, id: k.trackId, moved: 0 };
     } else {
       if (!e.shiftKey) this.selKeys = [];
       this.drag = { kind: 'box', x0: x, y0: y, f0: f, x1: x, y1: y };
@@ -181,8 +191,12 @@ export class TimelinePanel {
     if (d.kind === 'scrub') store.setFrame(f);
     else if (d.kind === 'pan') { this.view0 = d.f0 - (x - d.x0) / this.ppf; this.draw(); }
     else if (d.kind === 'box') { d.x1 = x; d.y1 = y; this.draw(); }
-    else if (d.kind === 'keys') { d.moved = Math.round((x - d.x0) / this.ppf); this.draw(); }
-    else if (d.kind === 'marker') { const m = a.markers.find(m => m.id === d.id)!; d.moved = 1; m.frame = Math.round(this.xf(x)); this.draw(); }
+    else if (d.kind === 'keys') {
+      d.moved = Math.round((x - d.x0) / this.ppf);
+      if (d.moved && this.isLocked(d.id!)) { this.drag = null; toast('This track is locked. Unlock it first.', 'warn'); }
+      this.draw();
+    }
+    else if (d.kind === 'marker') { const m = a.markers.find(m => m.id === d.id)!; d.moved = 1; m.frame = d.f0 + Math.round((x - d.x0) / this.ppf); this.draw(); }
     else if (d.id) {
       const r = a.ranges.find(r => r.id === d.id)!, [s0, e0] = d.orig!; d.moved = 1;
       if (d.kind === 'range-move') { r.start = s0 + df; r.end = e0 + df; }
@@ -196,8 +210,8 @@ export class TimelinePanel {
     if (!d) return;
     try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* already released */ }
     const a = store.project.animation;
-    if (d.kind === 'box') { this.selKeys = [...this.selKeys, ...this.keysInBox(d.x0, d.y0, d.x1!, d.y1!)]; if (Math.abs(d.x1! - d.x0) < 3 && Math.abs(d.y1! - d.y0) < 3) store.setFrame(d.f0); this.draw(); }
-    else if (d.kind === 'keys' && d.moved) { const delta = d.moved; guard(() => store.commit('Move keyframes', pr => { this.selKeys = shiftKeys(pr.animation, this.selKeys, delta); })); }
+    if (d.kind === 'box') { this.pickKeys([...this.selKeys, ...this.keysInBox(d.x0, d.y0, d.x1!, d.y1!)]); if (Math.abs(d.x1! - d.x0) < 3 && Math.abs(d.y1! - d.y0) < 3) store.setFrame(d.f0); this.draw(); }
+    else if (d.kind === 'keys' && d.moved) this.moveKeys('Move keyframes', d.moved);
     else if ((d.kind === 'marker' || d.kind.startsWith('range')) && d.moved) {
       // live-dragged in place: commit a snapshot of the final state as one undo step
       const final = structuredClone(d.kind === 'marker' ? a.markers.find(m => m.id === d.id) : a.ranges.find(r => r.id === d.id));
@@ -205,6 +219,7 @@ export class TimelinePanel {
       store.commit(d.kind === 'marker' ? 'Move marker' : 'Edit time range', pr => { if (d.kind === 'marker') Object.assign(pr.animation.markers.find(m => m.id === d.id)!, final); else Object.assign(pr.animation.ranges.find(r => r.id === d.id)!, final); });
     }
   }
+  private moveKeys(label: string, delta: number) { const free = this.freeKeys(); if (free.length) guard(() => store.commit(label, pr => { this.selKeys = shiftKeys(pr.animation, free, delta); })); }
   private hover(e: PointerEvent) {
     const { x, y } = this.pos(e);
     let c = 'default';
@@ -231,12 +246,12 @@ export class TimelinePanel {
   private key(e: KeyboardEvent) {
     const a = store.project.animation;
     const ctrl = e.ctrlKey || e.metaKey;
-    if (e.key === 'Delete' || e.key === 'Backspace' || e.key === 'x' || e.key === 'X') { if (ctrl) return; e.stopPropagation(); e.preventDefault(); if (this.selKeys.length) guard(() => store.commit('Delete keyframes', pr => { deleteKeys(pr.animation, this.selKeys); this.selKeys = []; })); return; }
+    if (e.key === 'Delete' || e.key === 'Backspace' || e.key === 'x' || e.key === 'X') { if (ctrl) return; e.stopPropagation(); e.preventDefault(); const free = this.freeKeys(); if (free.length) guard(() => store.commit('Delete keyframes', pr => { deleteKeys(pr.animation, free); })); return; }
     if (ctrl && e.key.toLowerCase() === 'c') { e.preventDefault(); e.stopPropagation(); if (this.selKeys.length) { this.clip = copyKeys(a, this.selKeys); toast(`Copied ${this.selKeys.length} keyframe(s).`, 'info', 1500); } return; }
     if (ctrl && e.key.toLowerCase() === 'v') { e.preventDefault(); e.stopPropagation(); const c = this.clip; if (c) guard(() => store.commit('Paste keyframes', pr => { this.selKeys = pasteKeys(pr.animation, c, store.frame); })); return; }
     if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); e.stopPropagation(); if (this.selKeys.length) { const c = copyKeys(a, this.selKeys); guard(() => store.commit('Duplicate keyframes', pr => { this.selKeys = pasteKeys(pr.animation, c, store.frame); })); } return; }
     if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); e.stopPropagation(); this.selKeys = this.tracks().flatMap(t => t.keys.map(k => ({ trackId: t.id, frame: k.frame }))); this.draw(); return; }
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); const d = e.key === 'ArrowLeft' ? -1 : 1; if (e.altKey && this.selKeys.length) guard(() => store.commit('Nudge keyframes', pr => { this.selKeys = shiftKeys(pr.animation, this.selKeys, d); })); else store.setFrame(store.frame + d); }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); const d = e.key === 'ArrowLeft' ? -1 : 1; if (e.altKey && this.selKeys.length) this.moveKeys('Nudge keyframes', d); else store.setFrame(store.frame + d); }
   }
 
   // ---------------- actions ----------------
@@ -262,7 +277,7 @@ export class TimelinePanel {
     const v = await promptDialog('Scale keyframe timing', `Factor (pivot = frame ${store.frame})`, '1.5');
     if (v === null) return;
     const k = parseFloat(v);
-    guard(() => { if (!(k > 0)) throw new Error('The scale factor must be a positive number.'); store.commit('Scale keyframes', pr => { this.selKeys = scaleKeys(pr.animation, this.selKeys, k, store.frame); }); });
+    guard(() => { if (!(k > 0)) throw new Error('The scale factor must be a positive number.'); const free = this.freeKeys(); if (free.length) store.commit('Scale keyframes', pr => { this.selKeys = scaleKeys(pr.animation, free, k, store.frame); }); });
   }
   private fit() { const a = store.project.animation, w = this.canvas.clientWidth || 600; this.ppf = Math.max(0.5, (w - 20) / Math.max(1, a.end - a.start)); this.view0 = a.start - 10 / this.ppf; this.draw(); }
 
@@ -309,7 +324,7 @@ export class TimelinePanel {
       g.strokeStyle = '#1d2026'; g.beginPath(); g.moveTo(0, y + ROW + 0.5); g.lineTo(W, y + ROW + 0.5); g.stroke();
       if (t.keys.length > 1) { g.strokeStyle = t.locked ? '#3a3f48' : '#3b4350'; g.beginPath(); g.moveTo(this.fx(t.keys[0].frame), y + ROW / 2); g.lineTo(this.fx(t.keys[t.keys.length - 1].frame), y + ROW / 2); g.stroke(); }
       for (const k of t.keys) {
-        const sel = this.isSel(t.id, k.frame), off = sel && d?.kind === 'keys' ? (d.moved ?? 0) : 0;
+        const sel = this.isSel(t.id, k.frame), off = sel && !t.locked && d?.kind === 'keys' ? (d.moved ?? 0) : 0;
         const x = this.fx(k.frame + off), cy = y + ROW / 2;
         g.fillStyle = sel ? col('--select') : t.locked ? '#5d6472' : t.target.startsWith('joint:') ? col('--ctl-timeline') : col('--text-1');
         g.beginPath(); g.moveTo(x, cy - 5); g.lineTo(x + 5, cy); g.lineTo(x, cy + 5); g.lineTo(x - 5, cy); g.closePath(); g.fill();

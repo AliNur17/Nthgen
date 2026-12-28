@@ -22,9 +22,10 @@ function readPrefs(): Prefs {
   return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof s?.[k] === typeof v ? s![k] : v])) as unknown as Prefs;
 }
 
-interface Snap { json: string; runs: SavedRun[] }
+interface Snap { json: string; runs: SavedRun[]; /** The points selected in mesh editing, so undo can select them again. */ points: { objectId: string; verts: number[] } | null }
 interface Step { label: string; snap: Snap }
-const snap = (p: Project): Snap => ({ json: JSON.stringify({ ...p, runs: undefined }), runs: p.runs.map(r => ({ ...r })) });
+const json = (p: Project) => JSON.stringify({ ...p, runs: undefined });
+const sameRuns = (a: SavedRun[], b: SavedRun[]) => a.length === b.length && a.every((r, i) => (Object.keys({ ...r, ...b[i] }) as (keyof SavedRun)[]).every(k => r[k] === b[i][k]));
 
 export class Store {
   project: Project = newProject();
@@ -44,28 +45,43 @@ export class Store {
   on(t: Topic, fn: () => void) { (this.listeners.get(t) ?? this.listeners.set(t, new Set()).get(t)!).add(fn); return () => this.listeners.get(t)!.delete(fn); }
   emit(t: Topic) { for (const fn of this.listeners.get(t) ?? []) fn(); }
 
-  /** Apply a change as one undoable step. Throwing inside `fn` rolls the change back. */
+  private snap(): Snap { const ms = this.meshSel; return { json: json(this.project), runs: this.project.runs.map(r => ({ ...r })), points: ms && { objectId: ms.objectId, verts: [...ms.verts] } }; }
+  /** Apply a change as one undoable step; nothing is recorded when nothing changed. Throwing inside `fn` rolls the change back. */
   commit(label: string, fn: (p: Project) => void) {
-    const before = snap(this.project);
+    const before = this.snap();
     try { fn(this.project); }
     catch (e) { this.restore(before); this.emit('project'); throw e; } // the panels still hold the discarded copy: redraw them
+    if (json(this.project) === before.json && sameRuns(this.project.runs, before.runs)) { this.emit('project'); return; } // still redrawn: a field may hold what was not taken
     this.undoStack.push({ label, snap: before });
     if (this.undoStack.length > 150) this.undoStack.shift();
     this.redoStack = [];
     this.touch();
+    const edited = this.meshSel, pruned = this.pruneSelection();
     this.emit('project');
+    if (pruned) this.emit('selection');
+    if (edited && !this.meshSel) this.emit('meshsel');
   }
   private touch() { this.dirty = true; this.rev++; }
   private restore(s: Snap) {
+    const ms = this.meshSel, count = () => this.project.objects.find(o => o.id === ms?.objectId)?.mesh?.V.length, n = count();
     this.project = { ...JSON.parse(s.json), runs: s.runs };
+    if (ms) { if (s.points?.objectId === ms.objectId) ms.verts = new Set(s.points.verts); else if (count() !== n) ms.verts.clear(); }
     this.pruneSelection();
+  }
+  /** Go one step back or forward: the current state goes onto the other stack. */
+  private step(from: Step[], to: Step[]) {
+    const e = from.pop(); if (!e) return '';
+    const edited = this.meshSel;
+    to.push({ label: e.label, snap: this.snap() }); this.restore(e.snap); this.touch();
+    this.emit('project'); this.emit('selection'); if (edited) this.emit('meshsel');
+    return e.label;
   }
   canUndo() { return this.undoStack.length > 0; }
   canRedo() { return this.redoStack.length > 0; }
   undoLabel() { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   redoLabel() { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }
-  undo() { const e = this.undoStack.pop(); if (!e) return ''; this.redoStack.push({ label: e.label, snap: snap(this.project) }); this.restore(e.snap); this.touch(); this.emit('project'); this.emit('selection'); return e.label; }
-  redo() { const e = this.redoStack.pop(); if (!e) return ''; this.undoStack.push({ label: e.label, snap: snap(this.project) }); this.restore(e.snap); this.touch(); this.emit('project'); this.emit('selection'); return e.label; }
+  undo() { return this.step(this.undoStack, this.redoStack); }
+  redo() { return this.step(this.redoStack, this.undoStack); }
 
   load(p: Project) {
     this.project = p; this.rev++; this.undoStack = []; this.redoStack = []; this.dirty = false; this.selection = []; this.meshSel = null; this.frame = p.animation.start;
@@ -87,8 +103,9 @@ export class Store {
   }
   get active(): Sel | null { return this.selection[this.selection.length - 1] ?? null; }
   isSelected(kind: SelKind, id: string) { return this.selection.some(s => s.kind === kind && s.id === id); }
-  pruneSelection() {
-    const p = this.project;
+  /** Drop what no longer exists from the selection. Returns whether anything selected went. */
+  pruneSelection(): boolean {
+    const p = this.project, n = this.selection.length;
     this.selection = this.selection.filter(s => {
       if (s.kind === 'object') return p.objects.some(o => o.id === s.id);
       if (s.kind === 'agent') return p.agents.some(a => a.id === s.id);
@@ -102,7 +119,10 @@ export class Store {
       if (s.kind === 'marker') return p.animation.markers.some(r => r.id === s.id);
       return false;
     });
-    if (this.meshSel && !p.objects.some(o => o.id === this.meshSel!.objectId)) this.meshSel = null;
+    const ms = this.meshSel, mesh = ms && p.objects.find(o => o.id === ms.objectId)?.mesh;
+    if (!mesh) this.meshSel = null;
+    else for (const i of ms.verts) if (i >= mesh.V.length) ms.verts.delete(i);
+    return n !== this.selection.length;
   }
   savePrefs() { local.set(PREFS_KEY, JSON.stringify(this.prefs)); this.emit('prefs'); }
 

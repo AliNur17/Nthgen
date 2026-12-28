@@ -39,6 +39,13 @@ export function hazardFromObject(objId: string, margin = 0.2) {
 
 export const addPrimitive = (k: PrimitiveKind, at: Vec3 = [0, 0, 0]) => { const o = newPrimitive(k, [at[0], k === 'plane' ? at[1] : at[1] + 0.5, at[2]]); return addObj(o, `Add ${o.name}`); };
 export const addEmitter = (at: Vec3 = [0, 0.5, 0]) => addObj(newEmitter(at), 'Add particle emitter');
+/** Particles that a zone sets off: sparks for a hazard, confetti for anything else. */
+export function addParticleResponse(zone: SceneObject) {
+  const o = newEmitter(zone.transform.p), hazard = zone.zone?.role === 'hazard', preset = hazard ? 'sparks' : 'confetti';
+  o.name = `${zone.name} particles`;
+  Object.assign(o.emitter!, { attach: { kind: 'zone', id: zone.id }, trigger: hazard ? 'failure' : 'goal', preset }, PARTICLE_PRESETS[preset]);
+  return addObj(o, 'Add particle response');
+}
 const LIGHT_START: Record<LightKind, { at: Vec3; intensity: number; color: string }> = {
   ground: { at: [0, 0, 0], intensity: 1, color: '#8fd0ff' }, spot: { at: [3, 6, 3], intensity: 2, color: '#fff4e0' }, point: { at: [3, 6, 3], intensity: 1.5, color: '#fff4e0' },
   directional: { at: [5, 10, 5], intensity: 2.2, color: '#ffffff' }, ambient: { at: [0, 5, 0], intensity: 0.6, color: '#b8c4ff' },

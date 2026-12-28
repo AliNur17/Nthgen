@@ -105,7 +105,8 @@ describe('saving (without a database, in the second store)', () => {
     await expect(saveProject(newProject())).rejects.toThrow(/out of storage/);
   });
   it('stays unsaved when the project changed while it was being written', () => {
-    store.commit('Edit', () => {}); const rev = store.rev; store.commit('Edit', () => {});
+    const edit = () => store.commit('Edit', p => { p.meta.description += '.'; });
+    edit(); const rev = store.rev; edit();
     store.markSaved(rev); expect(store.dirty).toBe(true);
     store.markSaved(store.rev); expect(store.dirty).toBe(false);
   });

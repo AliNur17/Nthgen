@@ -247,7 +247,7 @@ export class Inspector {
       ['path', 'finish'].includes(z.role) ? numField('Time limit', z.timeLimit, v => upd('Time limit', () => { z.timeLimit = v; }), { min: 0, step: 0.5, unit: 's', help: 'Completion bonuses only count within this time (0 = no limit).' }) : null,
       outsidePlayable(o) ? note('This objective is outside the playable area (beyond any boundary zone).', 'warn') : null,
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Particles'), h('span', {}, emitters.length ? emitters.map(e => e.name).join(', ') : 'none')),
-      btn('Add particle response', () => { const e = Ops.addEmitter(o.transform.p); store.commit('Particle response', () => { e.name = `${o.name} particles`; e.emitter!.attach = { kind: 'zone', id: o.id }; e.emitter!.trigger = z.role === 'hazard' ? 'failure' : 'goal'; e.emitter!.preset = z.role === 'hazard' ? 'sparks' : 'confetti'; Object.assign(e.emitter!, PARTICLE_PRESETS[e.emitter!.preset]); }); }, { icon: 'particles', cls: 'small' }),
+      btn('Add particle response', () => Ops.addParticleResponse(o), { icon: 'particles', cls: 'small' }),
     ]);
   }
 
