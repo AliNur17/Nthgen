@@ -154,15 +154,15 @@ export function guard<T>(fn: () => T): T | undefined {
 }
 
 // ---------- dialogs ----------
-export function modal(title: string, body: Child[], buttons: { label: string; cls?: string; onClick?: () => boolean | void; value?: string }[], opts: { wide?: boolean; onClose?: () => void } = {}): { close: () => void; el: HTMLElement } {
+export function modal(title: string, body: Child[], buttons: { label: string; cls?: string; onClick?: () => boolean | void; value?: string }[], opts: { wide?: boolean; onClose?: () => void; /** Only the buttons close it: no X, Escape or press outside. */ mustChoose?: boolean } = {}): { close: () => void; el: HTMLElement } {
   const prevFocus = document.activeElement as HTMLElement | null;
   const close = () => { back.remove(); document.removeEventListener('keydown', onKey, true); opts.onClose?.(); prevFocus?.focus?.(); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } if (e.key === 'Tab') trap(e); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); if (!opts.mustChoose) close(); } if (e.key === 'Tab') trap(e); };
   const dlg = h('div', { class: 'modal' + (opts.wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-    h('div', { class: 'modal-head' }, h('h2', {}, title), h('button', { class: 'btn icon-only', 'aria-label': 'Close', onclick: close }, icon('x'))),
+    h('div', { class: 'modal-head' }, h('h2', {}, title), opts.mustChoose ? null : h('button', { class: 'btn icon-only', 'aria-label': 'Close', onclick: close }, icon('x'))),
     h('div', { class: 'modal-body' }, body),
     buttons.length ? h('div', { class: 'modal-foot' }, buttons.map(b => h('button', { class: 'btn ' + (b.cls ?? ''), onclick: () => { if (b.onClick?.() !== false) close(); } }, b.label))) : null);
-  const back = h('div', { class: 'modal-back', onmousedown: (e: Event) => { if (e.target === back) close(); } }, dlg);
+  const back = h('div', { class: 'modal-back', onmousedown: (e: Event) => { if (e.target === back && !opts.mustChoose) close(); } }, dlg);
   const trap = (e: KeyboardEvent) => {
     const f = [...dlg.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(x => !x.hasAttribute('disabled'));
     if (!f.length) return;

@@ -1,7 +1,7 @@
 // Save / Save As / Open / Rename / Duplicate / Delete / Export / Import / recovery / unsaved-change guard.
 import { store } from './Store';
 import { h, modal, toast, confirmDialog, promptDialog, btn, icon, guard } from '../ui/dom';
-import { saveProject, loadProject, deleteProject, listProjects, writeRecovery, readRecovery, clearRecovery, downloadText, pickFile } from '../persistence/ProjectStorage';
+import { saveProject, loadProject, deleteProject, listProjects, writeRecovery, readRecovery, isStaleRecovery, clearRecovery, downloadText, pickFile } from '../persistence/ProjectStorage';
 import { serialize, deserialize } from '../persistence/Serializer';
 import { uid } from '../model/defaults';
 import type { Project } from '../model/types';
@@ -32,7 +32,7 @@ export class ProjectManager {
       let choice: 'cancel' | 'discard' | 'save' = 'cancel';
       modal('Unsaved changes', [h('p', {}, `“${store.project.meta.name}” has unsaved changes.`)], [
         { label: 'Cancel' },
-        { label: 'Discard changes', cls: 'danger', onClick: () => { choice = 'discard'; } },
+        { label: 'Discard changes', cls: 'danger', onClick: () => { choice = 'discard'; clearRecovery(); } },
         { label: 'Save', cls: 'primary', onClick: () => { choice = 'save'; } },
       ], { onClose: () => { if (choice === 'save') this.save().then(res); else res(choice === 'discard'); } });
     });
@@ -51,6 +51,9 @@ export class ProjectManager {
   async save(): Promise<boolean> {
     if (this.saving) return false;
     this.saving = true;
+    // fields apply their value when they lose focus: Ctrl+S while typing must include what is in the field
+    const field = document.activeElement as HTMLElement | null;
+    field?.blur(); field?.focus();
     this.onBeforeSave();
     try {
       await saveProject(store.project);
@@ -103,14 +106,13 @@ export class ProjectManager {
     const r = readRecovery();
     if (!r) return false;
     const list = await listProjects();
-    const stored = list.find(x => x.id === r.id);
-    if (stored && stored.modified >= r.meta.modified) { clearRecovery(); return false; }
+    if (isStaleRecovery(r, list.find(x => x.id === r.id)?.modified)) { clearRecovery(); return false; }
     return new Promise<boolean>(res => {
       let ok = false;
       modal('Recover unsaved work?', [h('p', {}, `Nthgen Lab found unsaved changes to “${r.meta.name}” from ${new Date(r.meta.modified || Date.now()).toLocaleString()}. They were probably left when the page closed unexpectedly.`)], [
         { label: 'Discard', cls: 'danger', onClick: () => { clearRecovery(); } },
         { label: 'Recover', cls: 'primary', onClick: () => { ok = true; this.load(r, true); toast('Recovered. Save to keep these changes.', 'success'); } },
-      ], { onClose: () => res(ok) });
+      ], { onClose: () => res(ok), mustChoose: true }); // there is one recovery slot and the next edit overwrites it, so closing without an answer would lose the work
     });
   }
 

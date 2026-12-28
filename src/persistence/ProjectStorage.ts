@@ -55,9 +55,11 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   return out.sort((a, b) => b.modified - a.modified);
 }
 
-/** Crash/close recovery copy of the open project, written on every change (debounced by the caller). */
-export const writeRecovery = (p: Project) => { try { localStorage.setItem(RECOVERY, serialize(p)); } catch { /* quota: recovery is best effort */ } };
+/** Crash/close recovery copy of the open project, written on every change (debounced by the caller). It carries the time it was written, so it counts as newer than the last save. */
+export const writeRecovery = (p: Project) => { try { localStorage.setItem(RECOVERY, serialize({ ...p, meta: { ...p.meta, modified: Date.now() } })); } catch { /* quota: recovery is best effort */ } };
 export const readRecovery = (): Project | null => { try { const t = localStorage.getItem(RECOVERY); return t ? deserialize(t) : null; } catch { return null; } };
+/** True when the project was saved after the copy was written. Equal times are not stale: copies from older versions carry the time of the save they were based on. */
+export const isStaleRecovery = (copy: Project, savedAt: number | undefined) => savedAt !== undefined && savedAt > copy.meta.modified;
 export const clearRecovery = () => localStorage.removeItem(RECOVERY);
 
 export function downloadText(name: string, text: string, type = 'application/json') {

@@ -35,7 +35,7 @@ export class Store {
   commit(label: string, fn: (p: Project) => void) {
     const before = snap(this.project);
     try { fn(this.project); }
-    catch (e) { this.restore(before); throw e; }
+    catch (e) { this.restore(before); this.emit('project'); throw e; } // the panels still hold the discarded copy: redraw them
     this.undoStack.push({ label, snap: before });
     if (this.undoStack.length > 150) this.undoStack.shift();
     this.redoStack = [];

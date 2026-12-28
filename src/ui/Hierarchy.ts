@@ -161,8 +161,11 @@ function rename(sel: Sel, v: string) {
 export function groupSelection() {
   const objs = store.selection.filter(s => s.kind === 'object').map(s => Ops.objectOf(s.id)!).filter(Boolean);
   if (!objs.length) throw new Error('Select one or more scene objects to group.');
-  const g: SceneObject = { ...structuredClone(objs[0]), id: Math.random().toString(36).slice(2, 10), name: 'Group', type: 'group', mesh: undefined, primitive: undefined, zone: undefined, emitter: undefined, light: undefined, parentId: objs[0].parentId, transform: { p: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1] } };
+  // an object whose parent is selected too moves along with it; moving both would put the group inside itself
+  const inSelection = (o: SceneObject | null): boolean => !!o && (objs.includes(o) || inSelection(Ops.objectOf(o.parentId)));
+  const tops = objs.filter(o => !inSelection(Ops.objectOf(o.parentId)));
+  const g: SceneObject = { ...structuredClone(tops[0]), id: Math.random().toString(36).slice(2, 10), name: 'Group', type: 'group', mesh: undefined, primitive: undefined, zone: undefined, emitter: undefined, light: undefined, parentId: tops[0].parentId, transform: { p: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1] } };
   g.physics.body = 'none';
-  store.commit('Group objects', p => { p.objects.push(g); for (const o of objs) o.parentId = g.id; });
+  store.commit('Group objects', p => { p.objects.push(g); for (const o of tops) o.parentId = g.id; });
   store.select({ kind: 'object', id: g.id });
 }

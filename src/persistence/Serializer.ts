@@ -64,8 +64,21 @@ function normalize(p: Record<string, unknown>): Project {
   };
   out.animation.tracks = arr(out.animation.tracks); out.animation.ranges = arr(out.animation.ranges); out.animation.markers = arr(out.animation.markers);
   out.animation.fps = num(out.animation.fps, 30);
+  openParentLoops(out.objects);
   for (const o of out.objects) if (o.mesh && (!Array.isArray(o.mesh.V) || !Array.isArray(o.mesh.F))) throw new ImportError(`Object "${o.name}" has invalid mesh data.`);
   return out;
+}
+
+/** Objects that are their own ancestor cannot be drawn or simulated (older versions could save such a loop when grouping). The first one in each loop moves to the top level. */
+function openParentLoops(objects: Project['objects']) {
+  const byId = new Map(objects.map(o => [o.id, o]));
+  for (const o of objects) {
+    const seen = new Set<string>();
+    for (let id = o.parentId; id && !seen.has(id); id = byId.get(id)?.parentId ?? null) {
+      if (id === o.id) { o.parentId = null; break; }
+      seen.add(id);
+    }
+  }
 }
 
 export const serialize = (p: Project) => JSON.stringify(p);
