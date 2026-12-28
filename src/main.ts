@@ -17,7 +17,7 @@ async function boot() {
   const loading = h('div', { class: 'empty', style: 'padding-top:30vh' }, 'Loading physics engine…');
   root.append(loading);
   try { await initPhysics(); }
-  catch (e) { loading.textContent = `The physics engine could not start (${(e as Error).message}). nthgen.com needs WebAssembly support in a recent browser.`; return; }
+  catch (e) { loading.textContent = `The physics engine could not start (${(e as Error).message}). Nthgen Lab needs WebAssembly support in a recent browser.`; return; }
   try { document.createElement('canvas').getContext('webgl2') ?? (() => { throw new Error('WebGL2 is unavailable'); })(); }
   catch (e) { loading.textContent = `3D graphics are not available (${(e as Error).message}). Enable hardware acceleration or try another browser.`; return; }
   loading.remove();

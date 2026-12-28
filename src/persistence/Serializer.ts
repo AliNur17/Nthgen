@@ -15,10 +15,10 @@ const MIGRATIONS: Record<number, (p: Record<string, unknown>) => Record<string, 
 };
 
 export function migrate(raw: unknown): Project {
-  if (!raw || typeof raw !== 'object') throw new ImportError('This file is not an nthgen.com project (expected a JSON object).');
+  if (!raw || typeof raw !== 'object') throw new ImportError('This file is not an Nthgen Lab project (expected a JSON object).');
   let p = raw as Record<string, unknown>;
   let v = typeof p.schemaVersion === 'number' ? p.schemaVersion : 0;
-  if (v > SCHEMA_VERSION) throw new ImportError(`The imported file uses an unsupported project version (${v}). This app supports up to version ${SCHEMA_VERSION}; update nthgen.com to open it.`);
+  if (v > SCHEMA_VERSION) throw new ImportError(`The imported file uses an unsupported project version (${v}). This app supports up to version ${SCHEMA_VERSION}; update Nthgen Lab to open it.`);
   while (v < SCHEMA_VERSION) {
     const m = MIGRATIONS[v];
     if (!m) throw new ImportError(`No migration exists from project version ${v}.`);
