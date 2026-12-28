@@ -63,6 +63,8 @@ export class TrainingSession {
   pause() { if (this.state === 'running') { this.state = 'paused'; this.onUpdate(); } }
   resume() { if (this.state === 'paused') { this.state = 'running'; if (!this.pending) this.runGeneration(); this.onUpdate(); } }
   stop() { this.state = 'stopped'; this.pending = null; this.job++; this.stopWorkers(); this.onUpdate(); }
+  /** Forget all results: they belong to a project that is no longer open. */
+  reset() { this.stop(); this.state = 'idle'; this.gen = 0; this.stats = []; this.champion = null; this.lastGeneration = []; this.error = ''; this.onUpdate(); }
   /** Finish the current generation now; unevaluated individuals score as the worst so far. */
   skip() { if (this.pending) { this.skipRequested = true; this.completeIfDone(); } }
 

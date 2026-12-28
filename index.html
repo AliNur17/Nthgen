@@ -27,6 +27,13 @@
 <body>
   <div id="root"><div id="boot" role="status"><b>Nthgen Lab</b><span>Loading…</span><i></i></div></div>
   <noscript>Nthgen Lab needs JavaScript to run.</noscript>
+  <script>
+    // the app cannot report that it failed to load, so the page does
+    addEventListener('error', function (e) {
+      var b = document.getElementById('boot');
+      if (b && (e.error || (e.target && e.target.tagName === 'SCRIPT'))) b.innerHTML = '<b>Nthgen Lab</b><span>The app could not be loaded. Reload the page; if that does not help, clear this site’s cached files or try another browser.</span>';
+    }, true);
+  </script>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -1,18 +1,20 @@
 // Work must never be lost or damaged silently: refused edits, grouping loops, recovery copies.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SavedRun } from '../src/model/types';
 
 const data = new Map<string, string>();
+let refuse = (_value: string) => false; // a browser that is out of storage
 vi.stubGlobal('localStorage', {
-  getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, String(v)); }, removeItem: (k: string) => { data.delete(k); },
+  getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { if (refuse(v)) throw new Error('quota'); data.set(k, String(v)); }, removeItem: (k: string) => { data.delete(k); },
   key: (i: number) => [...data.keys()][i] ?? null, get length() { return data.size; },
 });
 vi.stubGlobal('matchMedia', undefined);
 // the scene panel builds its elements when it is created, not when it is imported, so no DOM is needed here
-const { store } = await import('../src/app/Store');
+const { store, Store } = await import('../src/app/Store');
 const { groupSelection } = await import('../src/ui/Hierarchy');
 const { newObject, newProject } = await import('../src/model/defaults');
 const { deserialize, serialize } = await import('../src/persistence/Serializer');
-const { isStaleRecovery, readRecovery, writeRecovery } = await import('../src/persistence/ProjectStorage');
+const { ChangedElsewhere, dropRecovery, leftRecoveries, loadProject, saveProject, writeRecovery } = await import('../src/persistence/ProjectStorage');
 
 const scene = (...links: [name: string, parent: string | null][]) => {
   const p = newProject();
@@ -26,7 +28,7 @@ const chain = (p: ReturnType<typeof newProject>, id: string) => {
   return out;
 };
 
-beforeEach(() => { data.clear(); store.load(newProject()); });
+beforeEach(() => { refuse = () => false; data.clear(); store.load(newProject()); });
 
 describe('a refused edit', () => {
   it('is rolled back and the panels are told, so they stop editing the discarded copy', () => {
@@ -73,17 +75,72 @@ describe('loading a project with a parent loop', () => {
   });
 });
 
-describe('the recovery copy', () => {
-  it('counts as newer than the save it was made after, and leaves the open project alone', () => {
-    const p = scene(['Cube', null]); p.meta.modified = 1000;
-    writeRecovery(p);
-    expect(p.meta.modified).toBe(1000);
-    expect(isStaleRecovery(readRecovery()!, 1000)).toBe(false);
+describe('undo and saved runs', () => {
+  const run = (name: string) => ({ id: name, name, stats: [], champion: null }) as unknown as SavedRun;
+  it('brings a deleted run back, and undoes a rename', () => {
+    store.commit('Save training run', p => { p.runs.push(run('A')); });
+    store.commit('Rename run', p => { p.runs[0].name = 'B'; });
+    store.commit('Delete run', p => { p.runs = []; });
+    store.undo(); expect(store.project.runs.map(r => r.name)).toEqual(['B']);
+    store.undo(); expect(store.project.runs.map(r => r.name)).toEqual(['A']);
+    store.redo(); store.redo(); expect(store.project.runs).toEqual([]);
   });
-  it('is stale only when a later save exists', () => {
-    const p = newProject(); p.meta.modified = 1000;
-    expect(isStaleRecovery(p, undefined)).toBe(false); // never saved
-    expect(isStaleRecovery(p, 1000)).toBe(false);      // copies written before the stamp was added
-    expect(isStaleRecovery(p, 1001)).toBe(true);
+});
+
+describe('saving (without a database, in the second store)', () => {
+  const at = (id: string) => JSON.parse(data.get('nthgen.project.' + id)!).meta.modified;
+  it('stores the project and gives back the time of the save', async () => {
+    const p = scene(['Cube', null]), t = await saveProject(p);
+    expect(t).toBe(at(p.id));
+    expect((await loadProject(p.id)).objects.map(o => o.name)).toEqual(['Cube']);
+  });
+  it('refuses to replace a version it did not start from, unless told to', async () => {
+    const p = newProject(), t1 = await saveProject(p), t2 = await saveProject(p, t1); // another tab saved at t2
+    await expect(saveProject(p, t1)).rejects.toBeInstanceOf(ChangedElsewhere);
+    expect(at(p.id)).toBe(t2);
+    expect(await saveProject(p, t1, true)).toBe(at(p.id));
+  });
+  it('says so when nothing could be stored', async () => {
+    refuse = () => true;
+    await expect(saveProject(newProject())).rejects.toThrow(/out of storage/);
+  });
+  it('stays unsaved when the project changed while it was being written', () => {
+    store.commit('Edit', () => {}); const rev = store.rev; store.commit('Edit', () => {});
+    store.markSaved(rev); expect(store.dirty).toBe(true);
+    store.markSaved(store.rev); expect(store.dirty).toBe(false);
+  });
+});
+
+describe('recovery copies', () => {
+  const mine = () => [...data.keys()].find(k => k.startsWith('nthgen.recovery.'))!;
+  const leaveBehind = (key: string) => { data.set(key, data.get(mine())!); data.delete(mine()); };
+  it('are offered only when the tab that wrote them is gone, with the save they were based on', async () => {
+    writeRecovery(scene(['Cube', null]), 1000);
+    expect(await leftRecoveries()).toEqual([]); // this tab's own
+    leaveBehind('nthgen.recovery.gone');
+    const [c] = await leftRecoveries();
+    expect([c.key, c.base, c.noRuns, c.project.objects[0].name]).toEqual(['nthgen.recovery.gone', 1000, false, 'Cube']);
+    expect(c.at).toBeGreaterThan(1000);
+    dropRecovery(c.key); expect(await leftRecoveries()).toEqual([]);
+  });
+  it('of older versions are still read', async () => {
+    const p = scene(['Old', null]); p.meta.modified = 1234; data.set('nthgen.recovery', serialize(p));
+    const [c] = await leftRecoveries();
+    expect([c.project.objects[0].name, c.base]).toEqual(['Old', 1234]);
+  });
+  it('leave out the saved runs when storage is nearly full, and say so', async () => {
+    const p = scene(['Cube', null]); p.runs = [{ id: 'r', name: 'x'.repeat(5000), stats: [] } as unknown as SavedRun];
+    refuse = v => v.length > 5000;
+    expect(writeRecovery(p)).toBe('noRuns');
+    leaveBehind('nthgen.recovery.gone');
+    expect((await leftRecoveries())[0]).toMatchObject({ noRuns: true, project: { runs: [] } });
+    refuse = () => true; expect(writeRecovery(p)).toBe('none');
+  });
+});
+
+describe('preferences', () => {
+  it('fall back to their defaults when they are damaged or of the wrong kind', () => {
+    data.set('nthgen.prefs', '{broken'); expect(new Store().prefs.gridSize).toBe(0.25);
+    data.set('nthgen.prefs', '{"gridSize":"wide","snap":false}'); expect(new Store().prefs).toMatchObject({ gridSize: 0.25, snap: false });
   });
 });

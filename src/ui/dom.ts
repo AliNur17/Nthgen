@@ -1,5 +1,6 @@
 // Minimal DOM helpers: element builder, form fields with built-in help text, icons, toasts, dialogs.
 import type { Vec3 } from '../model/types';
+import { session } from '../util/storage';
 
 type Child = Node | string | number | null | undefined | false | Child[];
 type Attrs = Record<string, unknown> & { class?: string; style?: string };
@@ -127,15 +128,15 @@ export const round = (v: number) => Math.round(v * 1000) / 1000;
 
 const sectionKey = (id: string) => 'nthgen.sec.' + id;
 /** Make a section start open the next time it is drawn. */
-export const openSection = (id: string) => sessionStorage.setItem(sectionKey(id), '1');
+export const openSection = (id: string) => session.set(sectionKey(id), '1');
 /** A collapsible block. Its open state is remembered for the session; `help` sits behind its “?”. */
 export function section(title: string, body: Child[], opts: { open?: boolean; help?: string; id?: string } = {}) {
   const key = sectionKey(opts.id ?? title);
-  const stored = sessionStorage.getItem(key);
+  const stored = session.get(key);
   const [dot, text] = opts.help ? help(title, opts.help) : [null, null];
   const d = h('details', { class: 'section', open: stored === null ? opts.open !== false : stored === '1' },
     h('summary', { title: opts.help ?? '' }, h('span', { class: 'sec-title' }, title, dot), text), body);
-  d.addEventListener('toggle', () => sessionStorage.setItem(key, d.open ? '1' : '0'));
+  d.addEventListener('toggle', () => session.set(key, d.open ? '1' : '0'));
   return d;
 }
 export const note = (text: string, level: 'info' | 'warn' | 'error' = 'info') => h('div', { class: 'note note-' + level, role: level === 'error' ? 'alert' : undefined }, icon(level === 'info' ? 'info' : 'warn', 14), h('span', {}, text));

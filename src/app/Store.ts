@@ -1,7 +1,8 @@
 // Application state: the open project, selection, mode, timeline frame, undo/redo.
-// Undo is snapshot-based (projects are small JSON); training runs are excluded so undo never loses results.
-import type { AppMode, Project } from '../model/types';
+// Undo is snapshot-based (projects are small JSON). Runs are large and never edited in place, so a snapshot only lists them.
+import type { AppMode, Project, SavedRun } from '../model/types';
 import { newProject } from '../model/defaults';
+import { local } from '../util/storage';
 
 export type SelKind = 'object' | 'agent' | 'joint' | 'part' | 'sensor' | 'action' | 'reward' | 'range' | 'marker';
 export interface Sel { kind: SelKind; id: string; agentId?: string; pivot?: boolean } // pivot: a joint's pivot handle rather than its node
@@ -13,7 +14,17 @@ export interface Prefs { highContrast: boolean; reducedMotion: boolean; snap: bo
 const PREFS_KEY = 'nthgen.prefs';
 const defaultPrefs = (): Prefs => ({ highContrast: false, reducedMotion: matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false, snap: true, gridSize: 0.25, showTips: true, tutorialDone: false, maxParticles: 20000, autosave: true, autoWatch: true, uiScale: 1 });
 
-const snap = (p: Project) => JSON.stringify({ ...p, runs: undefined });
+/** Stored preferences over the defaults; anything damaged or of the wrong kind falls back to its default. */
+function readPrefs(): Prefs {
+  const d = defaultPrefs() as unknown as Record<string, unknown>;
+  let s: Record<string, unknown> | null = null;
+  try { s = JSON.parse(local.get(PREFS_KEY) ?? '{}'); } catch { /* damaged */ }
+  return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof s?.[k] === typeof v ? s![k] : v])) as unknown as Prefs;
+}
+
+interface Snap { json: string; runs: SavedRun[] }
+interface Step { label: string; snap: Snap }
+const snap = (p: Project): Snap => ({ json: JSON.stringify({ ...p, runs: undefined }), runs: p.runs.map(r => ({ ...r })) });
 
 export class Store {
   project: Project = newProject();
@@ -23,9 +34,11 @@ export class Store {
   playing = 0;            // timeline playback direction: -1, 0, 1
   dirty = false;
   meshSel: MeshSel | null = null;
-  prefs: Prefs = { ...defaultPrefs(), ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') };
-  private undoStack: { label: string; snap: string }[] = [];
-  private redoStack: { label: string; snap: string }[] = [];
+  prefs: Prefs = readPrefs();
+  /** Counts changes, so a save can tell whether the project changed while it was being written. */
+  rev = 0;
+  private undoStack: Step[] = [];
+  private redoStack: Step[] = [];
   private listeners = new Map<Topic, Set<() => void>>();
 
   on(t: Topic, fn: () => void) { (this.listeners.get(t) ?? this.listeners.set(t, new Set()).get(t)!).add(fn); return () => this.listeners.get(t)!.delete(fn); }
@@ -39,26 +52,28 @@ export class Store {
     this.undoStack.push({ label, snap: before });
     if (this.undoStack.length > 150) this.undoStack.shift();
     this.redoStack = [];
-    this.dirty = true;
+    this.touch();
     this.emit('project');
   }
-  private restore(s: string) {
-    const runs = this.project.runs;
-    this.project = { ...JSON.parse(s), runs };
+  private touch() { this.dirty = true; this.rev++; }
+  private restore(s: Snap) {
+    this.project = { ...JSON.parse(s.json), runs: s.runs };
     this.pruneSelection();
   }
   canUndo() { return this.undoStack.length > 0; }
   canRedo() { return this.redoStack.length > 0; }
   undoLabel() { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   redoLabel() { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }
-  undo() { const e = this.undoStack.pop(); if (!e) return ''; this.redoStack.push({ label: e.label, snap: snap(this.project) }); this.restore(e.snap); this.dirty = true; this.emit('project'); this.emit('selection'); return e.label; }
-  redo() { const e = this.redoStack.pop(); if (!e) return ''; this.undoStack.push({ label: e.label, snap: snap(this.project) }); this.restore(e.snap); this.dirty = true; this.emit('project'); this.emit('selection'); return e.label; }
+  undo() { const e = this.undoStack.pop(); if (!e) return ''; this.redoStack.push({ label: e.label, snap: snap(this.project) }); this.restore(e.snap); this.touch(); this.emit('project'); this.emit('selection'); return e.label; }
+  redo() { const e = this.redoStack.pop(); if (!e) return ''; this.undoStack.push({ label: e.label, snap: snap(this.project) }); this.restore(e.snap); this.touch(); this.emit('project'); this.emit('selection'); return e.label; }
 
   load(p: Project) {
-    this.project = p; this.undoStack = []; this.redoStack = []; this.dirty = false; this.selection = []; this.meshSel = null; this.frame = p.animation.start;
+    this.project = p; this.rev++; this.undoStack = []; this.redoStack = []; this.dirty = false; this.selection = []; this.meshSel = null; this.frame = p.animation.start;
     this.emit('project'); this.emit('selection'); this.emit('frame'); this.emit('saved');
   }
-  markSaved() { this.dirty = false; this.emit('saved'); }
+  /** `rev` is the change that was written; anything later is still unsaved. */
+  markSaved(rev = this.rev) { this.dirty = rev !== this.rev; this.emit('saved'); }
+  markUnsaved() { this.touch(); this.emit('saved'); }
 
   setMode(m: AppMode) { if (this.mode === m) return; this.mode = m; this.project.editor.mode = m; if (m !== 'build') this.meshSel = null; this.emit('mode'); this.emit('meshsel'); }
   setFrame(f: number) { const a = this.project.animation; this.frame = Math.max(a.start, Math.min(a.end, f)); this.emit('frame'); }
@@ -89,7 +104,7 @@ export class Store {
     });
     if (this.meshSel && !p.objects.some(o => o.id === this.meshSel!.objectId)) this.meshSel = null;
   }
-  savePrefs() { localStorage.setItem(PREFS_KEY, JSON.stringify(this.prefs)); this.emit('prefs'); }
+  savePrefs() { local.set(PREFS_KEY, JSON.stringify(this.prefs)); this.emit('prefs'); }
 
   /** Mark a guided-checklist item done. */
   check(item: string) {

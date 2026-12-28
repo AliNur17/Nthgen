@@ -70,7 +70,7 @@ export function newProjectWizard(pm: ProjectManager, initial = 'quadruped') {
   const name = h('input', { type: 'text', value: sel.name, 'aria-label': 'Project name' });
   const desc = h('textarea', { rows: 2, 'aria-label': 'Description', placeholder: 'What should the agent learn?' });
   const seed = h('input', { type: 'number', value: '1', 'aria-label': 'Random seed' });
-  const units = h('select', { 'aria-label': 'Units' }, h('option', { value: 'm' }, 'Metres'), h('option', { value: 'cm' }, 'Centimetres (display only)'));
+  const units = h('select', { 'aria-label': 'Units' }, h('option', { value: 'm' }, 'Meters'), h('option', { value: 'cm' }, 'Centimeters (display only)'));
   const fps = h('input', { type: 'number', value: '30', min: '1', max: '240', 'aria-label': 'Frame rate' });
   const algo = h('select', { 'aria-label': 'Algorithm' }, h('option', { value: '' }, 'Template default'), h('option', { value: 'ga' }, 'Genetic algorithm'), h('option', { value: 'es' }, 'Evolution strategy'), h('option', { value: 'neat' }, 'NEAT-style'));
   const pop = h('input', { type: 'number', value: '', placeholder: 'template default', min: '2', 'aria-label': 'Population size' });
@@ -113,7 +113,7 @@ export function newProjectWizard(pm: ProjectManager, initial = 'quadruped') {
     if (pop.value) { const v = parseInt(pop.value, 10); if (!(v >= 2)) throw new Error('Training cannot begin until a population size of at least 2 is set.'); p.training.populationSize = v; }
     if (ep.value) { const v = parseFloat(ep.value); if (!(v > 0)) throw new Error('Episode length must be positive.'); p.training.episodeSeconds = v; }
     if (sel.id !== 'blank') p.editor.checklist = Object.fromEntries(CHECKLIST.map(([k]) => [k, false]));
-    pm.confirmDiscard().then(ok => { if (!ok) return; m.close(); pm.load(p, true); toast(`Created “${n}”. Follow the hints above the tools to get started.`, 'success'); });
+    pm.confirmDiscard().then(ok => { if (!ok) return; m.close(); pm.load(p, 'new'); toast(`Created “${n}”. Follow the hints above the tools to get started.`, 'success'); });
     return false;
   });
   renderGrid(); renderDetail();
@@ -128,7 +128,7 @@ export class Home {
     const recent = h('div', { class: 'proj-list' }, h('div', { class: 'empty' }, 'Loading…'));
     this.el.append(
       h('h1', {}, 'Nthgen Lab'),
-      h('p', { class: 'sub' }, 'Build a creature or machine, give it senses and goals, and watch it learn by evolution, all in your browser. Everything you make is saved locally on this computer.'),
+      h('p', { class: 'sub' }, 'Build a creature or machine, give it senses and goals, and watch it learn by evolution, all in your browser. Projects are kept in this browser, on this computer: press Save to keep your work.'),
       h('div', { class: 'btn-row', style: 'margin-bottom:18px' },
         btn('New experiment…', () => newProjectWizard(this.pm), { icon: 'plus', cls: 'primary' }),
         btn('Open…', () => this.pm.browser(), { icon: 'open' }),

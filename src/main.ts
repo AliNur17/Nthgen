@@ -28,7 +28,7 @@ async function boot() {
     // first run: a sample experiment, the guided checklist and the tour
     const p = templateById('quadruped').build('My first walker');
     p.editor.checklist = Object.fromEntries(CHECKLIST.map(([k]) => [k, false]));
-    app.pm.load(p, true);
+    app.pm.load(p, 'sample');
     if (!store.prefs.tutorialDone) app.tour();
   }
 }

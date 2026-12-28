@@ -19,15 +19,24 @@ export const ALGO_HELP: Record<Algorithm, string> = {
 export class TrainController {
   readonly session = new TrainingSession();
   private lastGen = -1;
+  private kept = true; // the results so far were saved as a run or into the agent
   constructor(private sim: SimController) {
     this.session.onUpdate = () => {
-      if (this.session.gen !== this.lastGen) { this.lastGen = this.session.gen; if (this.session.gen > 0) { this.sim.generationBurst(); if (this.session.gen === 1) { store.check('training'); this.autoWatch(); } } }
+      if (this.session.gen !== this.lastGen) { this.lastGen = this.session.gen; if (this.session.gen > 0) { this.kept = false; this.sim.generationBurst(); if (this.session.gen === 1) { store.check('training'); this.autoWatch(); } } }
       if (this.session.state === 'error') toast('Training stopped: ' + this.session.error, 'error', 8000);
       store.emit('training');
     };
     sim.championProvider = () => this.session.champion?.genome ?? null;
   }
   get state() { return this.session.state; }
+  /** What leaving the project would lose, in words; empty when nothing. */
+  get unsaved() {
+    const n = this.session.stats.length;
+    if (this.state === 'running' || this.state === 'paused') return `Training is ${this.state} and would end.`;
+    return n && !this.kept ? `The results of the last training (${n} generation${n === 1 ? '' : 's'}) are not saved.` : '';
+  }
+  /** Another project opens: nothing learned here may show up there. */
+  forget() { this.session.reset(); this.lastGen = -1; this.kept = true; this.sim.nextWatchProvider = null; }
 
   start(fromChampion = false) {
     const p = store.project;
@@ -67,6 +76,7 @@ export class TrainController {
     if (!s.stats.length) throw new Error('There is nothing to save yet: train at least one generation.');
     const run: SavedRun = { id: uid(), name, created: Date.now(), algorithm: store.project.training.algorithm, config: { ...store.project.training }, stats: structuredClone(s.stats), champion: s.champion ? structuredClone(s.champion.genome) : null, championFitness: s.champion?.result.fitness ?? 0 };
     store.commit('Save training run', p => { p.runs.push(run); });
+    this.kept = true;
     toast(`Saved run “${name}”.`, 'success');
     return run;
   }
@@ -77,6 +87,7 @@ export class TrainController {
     const sh = brainShape(a);
     if (sh.inputs.length !== c.genome.nodes.filter(n => n.kind === 'in').length || sh.outputs.length !== c.genome.nodes.filter(n => n.kind === 'out').length) throw new Error('The agent’s sensors or actions changed since training started, so this brain no longer fits. Retrain to update it.');
     store.commit('Save champion brain', () => { a.savedBrain = structuredClone(c.genome); });
+    this.kept = true;
     toast(`Saved the champion brain into “${a.name}”. Preview it in Experiment mode.`, 'success');
   }
 }
@@ -129,7 +140,7 @@ export class TrainPanel {
       ),
       section('Configuration', [
         running ? note('Changes apply the next time you start training.', 'info') : null,
-        selectField('Algorithm', cfg.algorithm, [['ga', 'Genetic algorithm'], ['es', 'Evolution strategy'], ['neat', 'NEAT-style'], ['rl', 'Reinforcement learning (not implemented)']], v => upd('Algorithm', () => { cfg.algorithm = v; }), { help: ALGO_HELP[cfg.algorithm] }),
+        selectField('Algorithm', cfg.algorithm, [['ga', 'Genetic algorithm'], ['es', 'Evolution strategy'], ['neat', 'NEAT-style'], ...(cfg.algorithm === 'rl' ? [['rl', 'Reinforcement learning (not implemented)'] as [Algorithm, string]] : [])], v => upd('Algorithm', () => { cfg.algorithm = v; }), { help: ALGO_HELP[cfg.algorithm] }),
         cfg.algorithm === 'rl' ? note('Reinforcement learning is planned but not implemented. Training will refuse to start with this choice.', 'warn') : null,
         numField('Population', cfg.populationSize, v => upd('Population size', () => { cfg.populationSize = Math.round(v); }), { min: 2, max: 1000, step: 4, help: 'Brains evaluated per generation. More explores better but each generation takes longer.' }),
         cfg.populationSize < 2 ? note('Training cannot begin until a population size of at least 2 is set.', 'error') : null,

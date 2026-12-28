@@ -27,6 +27,8 @@ export class AnalyzePanel {
     store.on('training', () => { if (this.el.isConnected && this.source === 'session' && (this.gen === -1)) this.queue(); });
     store.on('project', () => { if (this.el.isConnected) this.queue(); });
   }
+  /** Another project opens: show its own session, not a generation or run picked in the last one. */
+  reset() { this.source = 'session'; this.gen = -1; this.compare.clear(); }
   private pending = false; private lastRender = 0;
   private queue() { if (this.pending) return; this.pending = true; setTimeout(() => requestAnimationFrame(() => { this.pending = false; this.lastRender = performance.now(); this.render(); }), Math.max(0, 500 - (performance.now() - this.lastRender))); }
 

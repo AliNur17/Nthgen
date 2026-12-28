@@ -102,8 +102,9 @@ export class App {
     store.on('tool', () => this.refreshChrome());
     this.tools.onChange = () => this.refreshChrome();
     this.tools.onContext = e => this.contextMenu(e);
-    this.pm.onBeforeLoad = () => { this.sim.stop(); if (this.tc.session.running || this.tc.state === 'paused') this.tc.session.stop(); this.tools.setTool('select'); };
-    this.pm.onLoaded = () => { this.stepsHidden = false; this.vp.restoreCamera(); this.vp.sync(); if (store.dirty) this.vp.frameAgents(true); };
+    this.pm.onBeforeLoad = () => { this.sim.stop(); if (this.tc.session.running || this.tc.state === 'paused') this.tc.session.stop(); this.tc.forget(); this.analyze.reset(); this.tools.setTool('select'); };
+    this.pm.onLoaded = fresh => { this.stepsHidden = false; this.vp.restoreCamera(); this.vp.sync(); if (fresh) this.vp.frameAgents(true); };
+    this.pm.unsavedTraining = () => this.tc.unsaved;
     this.pm.onBeforeSave = () => this.vp.saveCamera();
     setInterval(() => this.refreshStatus(), 1000);
     this.applyPrefs();
@@ -349,7 +350,7 @@ export class App {
       const { objs, size } = Ops.importParts(f.name.replace(/\.[^.]+$/, ''), parts, this.groundTarget());
       toast(`Imported ${objs.length} part(s), ${faces} faces. In Rig mode, click a part with the Joint tool to make it a body, then click the others to connect them.`, 'success');
       // shortcut: no unit conversion; big models only get a warning, scale them with the Scale tool
-      if (size > 50 || size < 0.05) toast(`The model is ${size.toFixed(2)} m across, so it may use other units (e.g. centimetres). Scale it with S if needed.`, 'warn');
+      if (size > 50 || size < 0.05) toast(`The model is ${size.toFixed(2)} m across, so it may use other units (e.g. centimeters). Scale it with S if needed.`, 'warn');
       if (faces > 20000) toast('This model is detailed. Editing and collision hulls may be slow; consider a simplified version.', 'warn');
     } catch (e) { toast((e as Error).message, 'error'); }
   }
@@ -414,7 +415,7 @@ export class App {
       { id: 'sim.stop', label: 'Stop simulation', group: 'Simulation', run: () => { this.sim.stop(); store.playing = 0; store.emit('sim'); } },
       { id: 'sim.preview', label: 'Run preview', group: 'Simulation', run: () => this.sim.preview('auto') },
       { id: 'sim.manual', label: 'Manual test (drive actions yourself)', group: 'Simulation', run: () => this.sim.preview('manual') },
-      { id: 'train.start', label: 'Start training', group: 'Training', run: () => { store.setMode('train'); this.tc.start(false); } },
+      { id: 'train.start', label: 'Start training', group: 'Training', run: () => { store.setMode('train'); const st = this.tc.state; if (st === 'running' || st === 'paused') toast(`Training is already ${st}. Stop it first to start again.`, 'info'); else this.tc.start(false); } },
       { id: 'train.pause', label: 'Pause / resume training', group: 'Training', run: () => (this.tc.state === 'running' ? this.tc.session.pause() : this.tc.session.resume()) },
       { id: 'train.stop', label: 'Stop training', group: 'Training', run: () => this.tc.session.stop() },
       { id: 'train.watch', label: 'Watch best agent', group: 'Training', run: () => this.tc.watch('best') },
