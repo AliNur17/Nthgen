@@ -34,6 +34,10 @@ export function parseOBJParts(text: string): ImportedPart[] {
 
 /** glTF 2.0 (.glb, or .gltf with embedded data). Node transforms are baked in; materials, skins and animation are ignored. */
 export async function parseGLTF(data: ArrayBuffer | string): Promise<ImportedPart[]> {
+  // the browser hands over the chosen file only, not the ones next to it
+  const text = typeof data === 'string' ? data : new Uint8Array(data)[0] === 0x7b ? new TextDecoder().decode(data) : '';
+  let apart: string | undefined; try { apart = (JSON.parse(text || '{}').buffers as { uri?: string }[] | undefined)?.find(b => b.uri && !b.uri.startsWith('data:'))?.uri; } catch { /* the loader says what is wrong with it */ }
+  if (apart) throw new Error(`This glTF file keeps its shapes in a second file, “${apart}”. Use .glb, or a .gltf whose buffers are embedded.`);
   let gltf;
   try { gltf = await new GLTFLoader().parseAsync(data, ''); }
   catch (e) { throw new Error(`This glTF file could not be read (${(e as Error).message}). Use .glb, or a .gltf whose buffers are embedded.`); }
@@ -49,10 +53,10 @@ export async function parseGLTF(data: ArrayBuffer | string): Promise<ImportedPar
     g = mergeVertices(g);
     const pos = g.attributes.position, idx = g.index;
     const V: Vec3[] = Array.from({ length: pos.count }, (_, i) => [pos.getX(i), pos.getY(i), pos.getZ(i)]);
-    const n = idx ? idx.count : pos.count, F: number[][] = [];
+    const n = idx ? idx.count : pos.count, F: number[][] = [], mirrored = m.matrixWorld.determinant() < 0; // a mirrored part shows the backs of its faces
     for (let i = 0; i + 2 < n; i += 3) {
       const f = idx ? [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)] : [i, i + 1, i + 2];
-      if (f[0] !== f[1] && f[1] !== f[2] && f[0] !== f[2]) F.push(f);
+      if (f[0] !== f[1] && f[1] !== f[2] && f[0] !== f[2]) F.push(mirrored ? f.reverse() : f);
     }
     if (V.length) out.push({ name: m.name || o.parent?.name || `Mesh ${out.length + 1}`, mesh: { V, E: [], F } });
   });

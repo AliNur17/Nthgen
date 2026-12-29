@@ -54,3 +54,11 @@ export function channelName(raw: string, kind: 'in' | 'out' = 'in'): string {
   const name = raw.slice(0, dot), rest = raw.slice(dot + 1);
   return /^[xyz]$/.test(rest) ? `${name}, ${rest.toUpperCase()}` : `${name}: ${upper(rest.replace(/\.([xyz])$/, ' $1'))}`;
 }
+/** What a neuron is called: inputs and outputs by what they carry, the ones between by where they are. */
+export function nodeName(g: { nodes: { id: number; kind: 'in' | 'out' | 'hidden' | 'bias'; label: string }[] }, id: number): string {
+  const n = g.nodes.find(x => x.id === id); if (!n) return 'nothing';
+  if (n.kind === 'in' || n.kind === 'out') return channelName(n.label, n.kind);
+  if (n.kind === 'bias') return 'Bias';
+  const at = /^h(\d+)\.(\d+)$/.exec(n.label);
+  return at ? `Hidden layer ${at[1]}, neuron ${at[2]}` : `Added neuron ${n.label.replace(/^n/, '')}`;
+}

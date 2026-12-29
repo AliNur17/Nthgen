@@ -18,6 +18,7 @@ export interface Series { name: string; values: number[]; slot: number; color?: 
 const stroke = (x: Series) => x.color ?? SLOT(x.slot);
 const swatch = (x: Series) => { const g = s('svg', { class: 'swatch', width: 18, height: 8, 'aria-hidden': 'true' }); g.append(s('line', { x1: 1, x2: 17, y1: 4, y2: 4, stroke: stroke(x), 'stroke-width': 2.5, ...(x.dash ? { 'stroke-dasharray': x.dash } : {}) })); return g; };
 
+const asTable = new Set<string>(); // charts are drawn anew after every generation, so this is remembered here
 /** Line chart over x = index (+ xOffset). `title` names the measure; one y-axis only. */
 export function lineChart(title: string, series: Series[], opts: { height?: number; xLabel?: string; xOffset?: number; marker?: number } = {}) {
   const last = (x: Series) => fmt(x.values[x.values.length - 1]), short = (t: string) => (t.length > 16 ? t.slice(0, 15) + '…' : t);
@@ -28,14 +29,17 @@ export function lineChart(title: string, series: Series[], opts: { height?: numb
   const wrap = h('div', { class: 'chart' });
   const n = Math.max(0, ...series.map(x => x.values.length));
   const legend = series.length > 1 ? h('span', { class: 'legend' }, series.map(x => h('span', {}, swatch(x), x.name))) : null;
-  let showTable = false;
-  const tableBtn = h('button', { class: 'node-btn on', style: 'margin-left:auto', title: 'Show data as a table', 'aria-label': `Show ${title} as a table` }, 'table');
-  wrap.append(h('div', { class: 'chart-title' }, h('h4', {}, title), legend, tableBtn));
+  let showTable = asTable.has(title);
+  const label = () => ({ text: showTable ? 'chart' : 'table', name: `Show ${title} as a ${showTable ? 'chart' : 'table'}` });
+  const tableBtn = h('button', { class: 'node-btn on', style: 'margin-left:auto', 'data-key': 'table ' + title, title: label().name, 'aria-label': label().name, onclick: (e: Event) => {
+    showTable = !showTable; showTable ? asTable.add(title) : asTable.delete(title);
+    const b = e.currentTarget as HTMLElement; b.textContent = label().text; b.title = label().name; b.setAttribute('aria-label', b.title); render();
+  } }, label().text);
+  wrap.append(h('div', { class: 'chart-title' }, h('h2', {}, title), legend, tableBtn));
   const body = h('div', {});
   wrap.append(body);
-  tableBtn.onclick = () => { showTable = !showTable; tableBtn.textContent = showTable ? 'chart' : 'table'; render(); };
   const render = () => {
-    W = Math.max(200, Math.round(wrap.clientWidth || W));
+    W = Math.max(200, Math.round(body.clientWidth || W));
     // each line's end carries its name, so colour is never the only way to tell lines apart; a narrow chart leaves that to the legend
     const named = (x: Series) => `${short(x.name)} ${last(x)}`;
     endText = series.length > 1 && margin(named) < W * 0.3 ? named : last; R = margin(endText);
@@ -61,13 +65,14 @@ export function lineChart(title: string, series: Series[], opts: { height?: numb
       const tx = s('text', { x: L - 4, y: Y(t) + 4, 'text-anchor': 'end' }); tx.textContent = fmt(t); tx.setAttribute('class', 'axis-t'); svg.append(tx);
     }
     const xt = s('text', { x: W - R, y: H - 4, 'text-anchor': 'end', class: 'axis-t' }); xt.textContent = `${opts.xLabel ?? ''} ${n - 1 + (opts.xOffset ?? 0)}`; svg.append(xt);
-    const x0t = s('text', { x: L, y: H - 4, class: 'axis-t' }); x0t.textContent = String(opts.xOffset ?? 0); svg.append(x0t);
+    if (n > 1) { const x0t = s('text', { x: L, y: H - 4, class: 'axis-t' }); x0t.textContent = String(opts.xOffset ?? 0); svg.append(x0t); }
     if (opts.marker !== undefined && opts.marker >= 0 && opts.marker < n) svg.append(s('line', { x1: X(opts.marker), x2: X(opts.marker), y1: T, y2: H - B, stroke: 'var(--text-2)', 'stroke-width': 1, 'stroke-dasharray': '3 3' }));
     // every line is named at its end; crowded labels move apart, with a tick in the line's colour
     const ends: { y: number; x: Series }[] = [];
     for (const x of series) {
       const d = x.values.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
       svg.append(s('path', { d, fill: 'none', stroke: stroke(x), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': x.dash ? 'butt' : 'round', ...(x.dash ? { 'stroke-dasharray': x.dash } : {}) }));
+      if (x.values.length === 1 && Number.isFinite(x.values[0])) svg.append(s('circle', { class: 'only', cx: X(0), cy: Y(x.values[0]), r: 3.5, fill: stroke(x) })); // a line of one value has no length
       const v = x.values[x.values.length - 1];
       if (Number.isFinite(v)) ends.push({ y: Y(v), x });
     }
@@ -98,13 +103,14 @@ export function lineChart(title: string, series: Series[], opts: { height?: numb
   };
   render();
   let lastW = 0;
-  new ResizeObserver(() => { const w = Math.round(wrap.clientWidth); if (w && Math.abs(w - lastW) > 8) { lastW = w; render(); } }).observe(wrap);
+  // the drawing is measured, not the frame: when the frame's button has the focus, an update keeps the old frame and puts the new drawing in it (patch)
+  new ResizeObserver(() => { const w = Math.round(body.clientWidth); if (w && Math.abs(w - lastW) > 8) { lastW = w; render(); } }).observe(body);
   return wrap;
 }
 
 /** Horizontal bars (one measure). Negative values extend left of a zero line. Pass one `scale` to charts that are read side by side. */
 export function barChart(title: string, rows: { label: string; value: number; slot?: number; fmt?: string }[], opts: { unit?: string; scale?: BarScale } = {}) {
-  const wrap = h('div', { class: 'chart' }, h('div', { class: 'chart-title' }, h('h4', {}, title)));
+  const wrap = h('div', { class: 'chart' }, h('div', { class: 'chart-title' }, h('h2', {}, title)));
   if (!rows.length) { wrap.append(h('div', { class: 'empty' }, 'No data yet')); return wrap; }
   const sc = opts.scale ?? barScale(rows.map(r => r.value));
   const list = h('div', { class: 'hbars', role: 'list' });

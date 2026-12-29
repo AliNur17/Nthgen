@@ -1,4 +1,5 @@
 // Skeleton utilities: forward kinematics, validation, editing. Pure over AgentDef.
+import { releaseChildren } from '../scene/Tree';
 import type { AgentDef, BodyPart, JointDef, MeshData, Project, SceneObject, Vec3 } from '../model/types';
 import { newAgent, newJoint, newPart, uid } from '../model/defaults';
 import { DEG, clamp, quat, v3, type Quat } from '../util/math';
@@ -9,6 +10,8 @@ export class SkeletonError extends Error {}
 
 export const rootOf = (a: AgentDef) => a.joints.find(j => !j.parentId) ?? null;
 export const childrenOf = (a: AgentDef, id: string) => a.joints.filter(j => j.parentId === id);
+/** What is wrong with a joint, in one sentence; empty when it is sound. */
+export const jointFault = (a: AgentDef, j: JointDef) => (j.parentId && !jointById(a, j.parentId) ? 'Its parent joint is missing.' : j.minAngle > j.maxAngle ? 'Its lower limit is above its upper limit.' : '');
 export const jointById = (a: AgentDef, id: string | null) => a.joints.find(j => j.id === id) ?? null;
 
 export function descendants(a: AgentDef, id: string): string[] {
@@ -23,19 +26,6 @@ export function ordered(a: AgentDef): JointDef[] {
   const out = [r];
   for (let i = 0; i < out.length; i++) out.push(...childrenOf(a, out[i].id));
   return out;
-}
-
-export function validateSkeleton(a: AgentDef): string[] {
-  const issues: string[] = [];
-  const roots = a.joints.filter(j => !j.parentId);
-  if (!a.joints.length) return ['This agent has no skeleton. Add a root joint in Rig mode.'];
-  if (roots.length !== 1) issues.push(`A skeleton needs exactly one root joint (found ${roots.length}).`);
-  for (const j of a.joints) if (j.parentId && !jointById(a, j.parentId)) issues.push(`Joint "${j.name}" has no parent (its parent was deleted).`);
-  if (ordered(a).length !== a.joints.length) issues.push('Some joints are not connected to the root (cycle or orphan).');
-  for (const j of a.joints) if (j.minAngle > j.maxAngle) issues.push(`Joint "${j.name}" has a minimum angle above its maximum.`);
-  if (!a.joints.some(j => j.parentId && ['ai', 'hybrid'].includes(j.controlMode)) && !a.actions.some(x => ['moveForward', 'turn', 'jump', 'thrust'].includes(x.type)))
-    issues.push('This model has no controllable joints (set a joint to AI or Hybrid control).');
-  return issues;
 }
 
 /** Re-parent with cycle check. */
@@ -54,11 +44,27 @@ export function deleteJoint(a: AgentDef, id: string) {
   a.joints = a.joints.filter(x => x.id !== id);
   a.parts = a.parts.filter(p => p.jointId !== id);
   for (const s of a.sensors) if (s.jointId === id) s.jointId = null;
-  for (const x of a.actions) x.jointIds = x.jointIds.filter(k => k !== id);
+  a.actions = a.actions.filter(x => { const had = x.jointIds.includes(id); if (had) x.jointIds = x.jointIds.filter(k => k !== id); return !had || x.jointIds.length > 0; }); // one that moved only this joint goes with it
+  if (a.failure.tiltJointId === id) a.failure.tiltJointId = null;
+}
+
+/** Give a joint another type. Its keys on the timeline turn along between hinge and ball. A slider counts in meters, so keys in
+ *  degrees mean nothing to it, nor the other way round: they are removed. Returns how many were. */
+export function setJointKind(p: Project, a: AgentDef, j: JointDef, kind: JointDef['kind']): number {
+  const was = j.kind, t = p.animation.tracks.find(x => x.target === `joint:${a.id}:${j.id}:angle`); if (kind === was) return 0;
+  j.kind = kind;
+  if ((kind === 'slider') !== (was === 'slider')) {
+    [j.minAngle, j.maxAngle, j.restAngle] = kind === 'slider' ? [-0.1, 0.1, 0] : [-60, 60, 0];
+    p.animation.tracks = p.animation.tracks.filter(x => x !== t); return t?.keys.length ?? 0;
+  }
+  const turn = (v: number[]) => (kind === 'ball' ? ballAngles(quat.axisAngle(j.axis, (v[0] ?? 0) * DEG)) : [quat.twist(ballQuat(v), v3.norm(j.axis)) / DEG]);
+  for (const k of t?.keys ?? []) k.value = turn(k.value).map(x => Math.round(x * 1000) / 1000 + 0);
+  return 0;
 }
 
 /** Duplicate a branch (joint + descendants + parts), optionally mirrored across agent Z (left/right). */
 export function duplicateBranch(a: AgentDef, id: string, mirrorZ: boolean): string {
+  if (!jointById(a, id)?.parentId) throw new SkeletonError(`The root joint holds “${a.name}” together, so it cannot be copied on its own. Select the agent to copy all of it.`);
   const ids = [id, ...descendants(a, id)], map = new Map<string, string>();
   for (const k of ids) map.set(k, uid());
   const mz = (p: Vec3): Vec3 => (mirrorZ ? [p[0], p[1], -p[2]] : [p[0] + 0.2, p[1], p[2]]);
@@ -69,7 +75,8 @@ export function duplicateBranch(a: AgentDef, id: string, mirrorZ: boolean): stri
     c.position = mz(j.position);
     c.pivot = j.pivot && mz(j.pivot);
     c.name = mirrorZ ? mirrorName(j.name) : j.name + ' copy';
-    if (mirrorZ) { c.axis = [-j.axis[0], -j.axis[1], j.axis[2]]; }
+    // a slider moves along its axis, the others turn around it: a mirror flips the opposite parts of the two
+    if (mirrorZ) c.axis = j.kind === 'slider' ? [j.axis[0], j.axis[1], -j.axis[2]] : [-j.axis[0], -j.axis[1], j.axis[2]];
     a.joints.push(c);
   }
   for (const p of a.parts.filter(p => ids.includes(p.jointId))) {
@@ -126,7 +133,7 @@ export const ballAngles = (q: Quat): number[] => { const sg = q[3] < 0 ? -1 : 1;
 
 /** World centre of mass of a scene mesh (uniform density). */
 export function objectCenter(p: Project, o: SceneObject): Vec3 {
-  if (!o.mesh?.V.length) throw new SkeletonError(`“${o.name}” has no geometry, so it has no centre of mass.`);
+  if (!o.mesh?.V.length) throw new SkeletonError(`“${o.name}” has no geometry, so it has no center of mass.`);
   return toWorld(worldTransform(p, o), centerOfMass(o.mesh));
 }
 
@@ -141,7 +148,7 @@ function objectToPart(p: Project, a: AgentDef, o: SceneObject, jointId: string):
   const m = bodyMesh(o), f = forwardKinematics(a).get(jointId)!, inv = quat.inv(f.q), tf = worldTransform(p, o);
   const part: BodyPart = { ...newPart(jointId, 'mesh', [1, 1, 1], [0, 0, 0], o.material.color), name: o.name, mesh: { V: m.V.map(v => quat.rotate(inv, v3.sub(toWorld(tf, v), f.p))), E: [], F: m.F.map(x => [...x]) } };
   a.parts.push(part);
-  for (const c of p.objects) if (c.parentId === o.id) c.parentId = o.parentId;
+  releaseChildren(p, o);
   p.objects = p.objects.filter(x => x.id !== o.id);
   p.animation.tracks = p.animation.tracks.filter(t => !t.target.includes(o.id));
   return part;
@@ -229,4 +236,17 @@ export function lowestPoint(a: AgentDef): number {
   for (const j of a.joints) min = Math.min(min, j.position[1]);
   for (const p of a.parts) { const j = jointById(a, p.jointId); if (j) min = Math.min(min, j.position[1] + p.offset[1] - Math.max(...p.size) / 2); }
   return Number.isFinite(min) ? min : 0;
+}
+
+/** A copy with ids of its own; what pointed into the original points into the copy. */
+export function cloneAgent(a: AgentDef): AgentDef {
+  const c = structuredClone(a), map = new Map<string, string>();
+  c.id = uid(); c.name = a.name + ' copy';
+  for (const j of c.joints) { const n = uid(); map.set(j.id, n); j.id = n; }
+  for (const j of c.joints) j.parentId = j.parentId ? map.get(j.parentId)! : null;
+  for (const pt of c.parts) { pt.id = uid(); pt.jointId = map.get(pt.jointId)!; }
+  for (const s of c.sensors) { s.id = uid(); s.jointId = s.jointId ? map.get(s.jointId) ?? null : null; }
+  for (const x of c.actions) { x.id = uid(); x.jointIds = x.jointIds.map(k => map.get(k) ?? k); }
+  c.failure.tiltJointId = map.get(c.failure.tiltJointId ?? '') ?? null;
+  return c;
 }

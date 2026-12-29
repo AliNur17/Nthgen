@@ -1,6 +1,7 @@
 // Brain input/output layout derived from an agent's sensors and actions (no physics imports).
 import type { AgentDef, JointDef, Project, SensorDef } from '../model/types';
 import { trackValue } from '../animation/Timeline';
+import { misfit } from '../training/NeuralNetwork';
 
 export const controllable = (a: AgentDef) => a.joints.filter(j => j.parentId && j.controlMode !== 'stiff');
 export const dofCount = (j: JointDef) => (j.kind === 'ball' ? 3 : 1);
@@ -49,12 +50,11 @@ export function brainShape(a: AgentDef) {
   return { inputs: sensorLabels(a), outputs: actionLabels(a), hidden: a.brain.hidden, activation: a.brain.activation };
 }
 
-/** Readiness checks for the guidance banner and before preview/training. */
-export function agentIssues(a: AgentDef | null): { level: 'error' | 'warn'; text: string }[] {
-  if (!a) return [{ level: 'error', text: 'No agent exists yet. Use “Add skeleton” in Rig mode or start from a template.' }];
-  const out: { level: 'error' | 'warn'; text: string }[] = [];
-  if (!a.joints.length) out.push({ level: 'error', text: `“${a.name}” has no skeleton. Add a root joint in Rig mode.` });
-  if (!a.sensors.some(s => s.enabled)) out.push({ level: 'warn', text: 'Your agent has no sensors, so it cannot observe the environment.' });
-  if (!a.actions.some(x => x.enabled)) out.push({ level: 'error', text: 'Your agent has no actions, so the brain cannot move anything. Add actions in Experiment mode.' });
-  return out;
+/** Rename a joint, sensor or action. A saved brain that suited the agent still does: its inputs and outputs take the new names. */
+export function renameIn(a: AgentDef, rename: () => void) {
+  const b = a.savedBrain, was = brainShape(a), suited = !!b && !misfit(b, was.inputs, was.outputs);
+  rename();
+  if (!suited) return;
+  const now = brainShape(a), names = { in: [...now.inputs], out: [...now.outputs] };
+  for (const n of b.nodes) if (n.kind === 'in' || n.kind === 'out') n.label = names[n.kind].shift()!;
 }

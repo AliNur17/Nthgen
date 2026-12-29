@@ -6,7 +6,9 @@ import { App } from './app/App';
 import { store } from './app/Store';
 import { templateById } from './templates/templates';
 import { CHECKLIST } from './app/ProjectManager';
-import { h, toast } from './ui/dom';
+import { h, messagePlaces, toast } from './ui/dom';
+
+messagePlaces();
 
 // a ResizeObserver whose callback changes layout makes the browser report this; it is a notice, not a failure
 window.addEventListener('error', e => !e.message?.startsWith('ResizeObserver loop') && toast(`Unexpected error: ${e.message}. Your work is kept in a recovery copy; consider saving.`, 'error', 8000));
@@ -14,12 +16,11 @@ window.addEventListener('unhandledrejection', e => toast(`Unexpected error: ${(e
 
 async function boot() {
   const root = document.getElementById('root')!;
-  const loading = h('div', { class: 'empty', style: 'padding-top:30vh' }, 'Loading physics engine…');
-  root.append(loading);
+  const loading = document.getElementById('boot')!, say = (text: string) => loading.replaceChildren(h('b', {}, 'Nthgen Lab'), h('span', {}, text)); // the page itself shows it from the first moment
   try { await initPhysics(); }
-  catch (e) { loading.textContent = `The physics engine could not start (${(e as Error).message}). Nthgen Lab needs WebAssembly support in a recent browser.`; return; }
+  catch (e) { say(`The physics engine could not start (${(e as Error).message}). Reload the page; if that does not help, try a recent browser, because Nthgen Lab needs WebAssembly.`); return; }
   try { document.createElement('canvas').getContext('webgl2') ?? (() => { throw new Error('WebGL2 is unavailable'); })(); }
-  catch (e) { loading.textContent = `3D graphics are not available (${(e as Error).message}). Enable hardware acceleration or try another browser.`; return; }
+  catch (e) { say(`3D graphics are not available (${(e as Error).message}). Enable hardware acceleration or try another browser.`); return; }
   loading.remove();
 
   const app = new App();
@@ -29,7 +30,7 @@ async function boot() {
     // first run: a sample experiment, the guided checklist and the tour
     const p = templateById('quadruped').build('My first walker');
     p.editor.checklist = Object.fromEntries(CHECKLIST.map(([k]) => [k, false]));
-    app.pm.load(p, true);
+    app.pm.load(p, 'sample');
     if (!store.prefs.tutorialDone) app.tour();
   }
 }

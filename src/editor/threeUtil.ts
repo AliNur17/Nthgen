@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { AgentDef, BodyPart, ControlMode, JointDef, LightProps, MeshData, SceneObject, Vec3 } from '../model/types';
+import type { AgentDef, BodyPart, ControlMode, JointDef, LightProps, MeshData, SceneObject, Vec3, ZoneRole } from '../model/types';
 import { triangulate, edges, prismFromPolygon } from '../geometry/MeshData';
 import { childrenOf } from '../skeleton/Skeleton';
 import { lightProps } from '../model/defaults';
@@ -13,6 +13,43 @@ export function meshGeometry(m: MeshData): THREE.BufferGeometry {
   g.computeVertexNormals();
   g.computeBoundingSphere();
   return g;
+}
+
+/** How surfaces are drawn: the shading, and whether creases get a dark line. */
+export interface Look { shading: 'solid' | 'wire' | 'material'; edges: boolean }
+const DARK = 0x0b0d10;
+/** Marks something drawn on top of a thing: never picked, and not part of its outline. */
+function trim<T extends THREE.Object3D>(o: T): T { o.raycast = () => {}; o.userData.halo = true; return o; }
+
+/** A thin dark shell, 6 mm at any scale, so that bodies that cross or touch stay apart. */
+export function shell(geo: THREE.BufferGeometry, scale: Vec3 = [1, 1, 1]) {
+  geo.computeBoundingBox();
+  const size = geo.boundingBox!.getSize(new THREE.Vector3()), c = geo.boundingBox!.getCenter(new THREE.Vector3()), k = (s: number, by: number) => 1 + 0.012 / Math.max(0.02, s * Math.abs(by));
+  const m = trim(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: DARK, side: THREE.BackSide })));
+  m.scale.set(k(size.x, scale[0]), k(size.y, scale[1]), k(size.z, scale[2]));
+  m.position.set(c.x * (1 - m.scale.x), c.y * (1 - m.scale.y), c.z * (1 - m.scale.z));
+  return m;
+}
+/** Dark lines along the creases. The angle is just above the one between the facets of a round limb or a 12-sided column. */
+export const creases = (geo: THREE.BufferGeometry) => trim(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 31), new THREE.LineBasicMaterial({ color: DARK })));
+/** Solid view: one neutral gray, a step lighter or darker from thing to thing. */
+export function solidGray(id: string) { let n = 0; for (const c of id) n = (n * 31 + c.charCodeAt(0)) >>> 0; return new THREE.Color().setHSL(0.6, 0.06, 0.42 + (n % 5) * 0.045); }
+/** Every edge has a face on both sides; only then does the inside never show. */
+export function isClosed(m: MeshData) {
+  const n = new Map<string, number>();
+  for (const f of m.F) f.forEach((a, i) => { const b = f[(i + 1) % f.length], k = a < b ? `${a}|${b}` : `${b}|${a}`; n.set(k, (n.get(k) ?? 0) + 1); });
+  return n.size > 0 && [...n.values()].every(x => x === 2);
+}
+
+/** Line and gap in meters: kinds of zones differ by their border, not only by color. */
+const DASH: Partial<Record<ZoneRole, [number, number]>> = { finish: [0.4, 0.15], hazard: [0.12, 0.1], penalty: [0.12, 0.1], boundary: [0.05, 0.12], spawn: [0.05, 0.12] };
+export function zoneBorder(geo: THREE.BufferGeometry, scale: Vec3, role: ZoneRole, color: string) {
+  const e = new THREE.EdgesGeometry(geo, 20), dash = DASH[role];
+  if (!dash) return new THREE.LineSegments(e, new THREE.LineBasicMaterial({ color }));
+  const p = e.getAttribute('position'), at = new Float32Array(p.count), d = (i: number, k: 0 | 1 | 2) => (p.getComponent(i + 1, k) - p.getComponent(i, k)) * scale[k];
+  for (let i = 0; i < p.count; i += 2) at[i + 1] = Math.hypot(d(i, 0), d(i, 1), d(i, 2)); // real lengths, so that a stretched zone keeps its pattern
+  e.setAttribute('lineDistance', new THREE.BufferAttribute(at, 1));
+  return new THREE.LineSegments(e, new THREE.LineDashedMaterial({ color, dashSize: dash[0], gapSize: dash[1] }));
 }
 
 /** Sunlight whose shadows cover a 30 m square around its target. */

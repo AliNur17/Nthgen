@@ -11,11 +11,13 @@ export interface Transform { p: Vec3; r: Vec3; s: Vec3 } // r = euler XYZ in deg
 /** Polygon mesh: V points, E loose edges (not part of a face), F faces (loops of point indices). */
 export interface MeshData { V: Vec3[]; E: [number, number][]; F: number[][] }
 
-export type PrimitiveKind = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'plane' | 'roundedBox';
+export type PrimitiveKind = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'plane' | 'roundedBox' | 'ramp' | 'stairs' | 'gap';
 export interface PrimitiveParams {
   kind: PrimitiveKind;
   size: Vec3;        // width (x), height (y), depth (z); radius = size.x/2 for round shapes
-  segments: number;
+  segments: number;  // stairs: the number of steps
+  /** gap: the free way between its two platforms. */
+  gap?: number;
 }
 
 export type BodyType = 'static' | 'dynamic' | 'kinematic' | 'none';
@@ -48,6 +50,8 @@ export interface ZoneProps {
   pathWidth: number;         // path: tolerance from centerline
   checkpoints: number;       // path: number of checkpoints along the line
   timeLimit: number;         // path/finish: seconds; 0 = none
+  /** goal, finish, reward, penalty: which body has to be inside: a joint's id, or 'any'. Missing: the root body. */
+  body?: string | null;
 }
 
 export type EmitterTrigger = 'always' | 'timeline' | 'spawn' | 'collision' | 'goal' | 'failure' | 'rewardThreshold' | 'jointActive' | 'generation';
@@ -158,6 +162,8 @@ export interface SensorDef {
   normalize: boolean;
   enabled: boolean;
   debug: boolean;
+  /** Target distance, object proximity: up and down count too. Missing: only the distance over the ground, as in older projects. */
+  height?: boolean;
 }
 
 export type ActionType = 'jointTarget' | 'jointTorque' | 'jointSpeed' | 'moveForward' | 'turn' | 'jump' |
@@ -214,6 +220,8 @@ export interface RewardRule {
   formula: string;          // for 'formula'
   rangeId: ID | null;
   enabled: boolean;
+  /** Target distance: up and down count too. Missing: only the distance over the ground, as in older projects. */
+  height?: boolean;
 }
 
 // ---------- Animation ----------
@@ -253,6 +261,10 @@ export interface SerializedGenome {
   nodes: { id: number; kind: 'in' | 'hidden' | 'out' | 'bias'; label: string; layer: number }[];
   conns: { from: number; to: number; w: number; on: boolean; innov: number }[];
   activation: 'tanh' | 'relu' | 'sigmoid';
+  /** For a brain saved into an agent: the version of the simulation it learned in; missing: 1. */
+  simulation?: number;
+  /** For a brain saved into an agent: where it comes from. */
+  name?: string;
 }
 
 export interface GenerationStats {
@@ -274,6 +286,22 @@ export interface SavedRun {
   stats: GenerationStats[];
   champion: SerializedGenome | null;
   championFitness: number;
+  /** Random seed of the champion's episode, to replay it exactly. */
+  championSeed?: number;
+  /** Version of the simulation that gave the scores (SIMULATION in physics/Sim.ts); missing: 1, and no project copy. */
+  simulation?: number;
+  /** The project as it was when training started, without its runs. For runs in the database it lies there; see RunStorage. */
+  project?: Project;
+  /** When it was last changed after it was saved, to tell two copies apart. */
+  changed?: number;
+  /** Kept by itself when its training ended, and not named since. Only the last of these are kept. */
+  auto?: boolean;
+  /** The run this one repeats. */
+  of?: ID;
+  /** A generation was cut short, so another training with the same settings can go differently from there on. */
+  skipped?: boolean;
+  /** What the champion scores in later versions of the simulation. */
+  again?: { simulation: number; fitness: number; at: number }[];
 }
 
 // ---------- Project ----------
@@ -282,7 +310,7 @@ export interface Project {
   schemaVersion: number;
   id: ID;
   meta: { name: string; description: string; created: number; modified: number; template: string };
-  settings: { seed: number; units: 'm' | 'cm'; gravity: number; physicsHz: number; solverIterations: number; groundFriction: number; ground: boolean };
+  settings: { seed: number; gravity: number; physicsHz: number; solverIterations: number; groundFriction: number; ground: boolean };
   objects: SceneObject[];
   agents: AgentDef[];
   rewards: RewardRule[];

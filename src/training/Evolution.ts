@@ -2,6 +2,7 @@
 // so these are cheap and run on the main thread.
 import type { TrainingConfig } from '../model/types';
 import { rng, type Rng } from '../util/math';
+import { pack, unpack, type Packed } from './Checkpoint';
 import { cloneGenome, createMLP, crossover, distance, Innovations, mutateAddConnection, mutateAddNode, mutateWeights, type Genome } from './NeuralNetwork';
 
 export interface Evolver {
@@ -11,12 +12,22 @@ export interface Evolver {
   species: number;
   diversity: number;
   readonly label: string;
+  /** All it needs to go on as if it had never stopped. */
+  save(): EvolverState;
 }
+export type EvolverState = { rand: number; species: number; diversity: number } & (
+  | { kind: 'ga'; population: Packed }
+  | { kind: 'es'; mean: Genome }
+  | { kind: 'neat'; population: Packed; reps: Packed; threshold: number; inn: ReturnType<Innovations['save']> });
 
 export interface BrainShape { inputs: string[]; outputs: string[]; hidden: number[]; activation: Genome['activation'] }
 
-export function createEvolver(cfg: TrainingConfig, shape: BrainShape, seed?: Genome): Evolver {
+export function createEvolver(cfg: TrainingConfig, shape: BrainShape, seed?: Genome, from?: EvolverState): Evolver {
   const r = rng(cfg.seed);
+  if (from) {
+    const e = from.kind === 'es' ? new EvolutionStrategy(cfg, shape, r, from.mean) : from.kind === 'neat' ? new Neat(cfg, shape, r) : new GeneticAlgorithm(cfg, shape, r);
+    e.load(from as never); return e;
+  }
   if (cfg.algorithm === 'es') return new EvolutionStrategy(cfg, shape, r, seed);
   if (cfg.algorithm === 'neat') return new Neat(cfg, shape, r, seed);
   return new GeneticAlgorithm(cfg, shape, r, seed); // 'rl' is not offered in the UI (not implemented)
@@ -39,6 +50,8 @@ export class GeneticAlgorithm implements Evolver {
     });
     this.diversity = sample(this.population, r);
   }
+  save(): EvolverState { return { kind: 'ga', rand: this.r.at(), species: this.species, diversity: this.diversity, population: pack(this.population) }; }
+  load(s: EvolverState & { kind: 'ga' }) { this.population = unpack(s.population); this.diversity = s.diversity; this.r.goTo(s.rand); }
   private pick(sorted: { g: Genome; f: number }[]): Genome {
     const n = sorted.length, r = this.r;
     if (this.cfg.selection === 'tournament') { let best = sorted[r.int(n)]; for (let i = 0; i < 2; i++) { const c = sorted[r.int(n)]; if (c.f > best.f) best = c; } return best.g; }
@@ -66,12 +79,16 @@ export class GeneticAlgorithm implements Evolver {
 export class EvolutionStrategy implements Evolver {
   population: Genome[] = []; species = 1; diversity = 0; label = 'Evolution strategy';
   private mean: Genome; private eps: number[][] = [];
+  private before = 0; // where the random numbers of this population began: with the mean, they give it again
   constructor(private cfg: TrainingConfig, shape: BrainShape, private r: Rng, seed?: Genome) {
     this.mean = seed ? cloneGenome(seed) : createMLP(shape.inputs, shape.outputs, shape.hidden, shape.activation, r);
     this.spawn();
   }
+  save(): EvolverState { return { kind: 'es', rand: this.before, species: this.species, diversity: this.diversity, mean: cloneGenome(this.mean) }; }
+  load(s: EvolverState & { kind: 'es' }) { this.mean = cloneGenome(s.mean); this.r.goTo(s.rand); this.spawn(); }
   private spawn() {
-    const n = Math.max(2, this.cfg.populationSize - 1), half = Math.ceil(n / 2), W = this.mean.conns.length, sigma = this.cfg.mutationAmount;
+    this.before = this.r.at();
+    const n = this.cfg.populationSize - 1, half = Math.ceil(n / 2), W = this.mean.conns.length, sigma = this.cfg.mutationAmount;
     this.eps = [];
     for (let i = 0; i < half; i++) { const e = Array.from({ length: W }, () => this.r.gauss()); this.eps.push(e, e.map(x => -x)); }
     this.eps.length = n;
@@ -97,6 +114,8 @@ export class Neat implements Evolver {
     this.inn.absorb(base);
     this.population = Array.from({ length: cfg.populationSize }, (_, i) => { const g = cloneGenome(base); if (i) mutateWeights(g, r, 1, 1); return g; });
   }
+  save(): EvolverState { return { kind: 'neat', rand: this.r.at(), species: this.species, diversity: this.diversity, population: pack(this.population), reps: pack(this.reps), threshold: this.threshold, inn: this.inn.save() }; }
+  load(s: EvolverState & { kind: 'neat' }) { this.population = unpack(s.population); this.reps = unpack(s.reps); this.threshold = s.threshold; this.inn.load(s.inn); this.species = s.species; this.diversity = s.diversity; this.r.goTo(s.rand); }
   tell(fitness: number[]) {
     const r = this.r, cfg = this.cfg;
     const groups: { rep: Genome; members: { g: Genome; f: number }[] }[] = this.reps.map(rep => ({ rep, members: [] }));

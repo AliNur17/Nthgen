@@ -1,33 +1,35 @@
 // The dock at the bottom of the viewport: the tools of the current mode (see dock.ts), each with a rich tooltip.
-import { h, icon, clear } from './dom';
+import { h, icon, patch } from './dom';
 import { menuItem, menuSep, popover } from './menu';
 import { dockFor, entryItems, TOOLS, type DockEntry } from './dock';
 import { store } from '../app/Store';
 import type { Commands } from '../app/Commands';
+import { isPhone, onPhone } from './phone';
 
 export class Toolbar {
   readonly el = h('div', { id: 'toolbar', role: 'toolbar', 'aria-label': 'Tools' });
   private tip: HTMLElement | null = null;
   constructor(private cmds: Commands, private active: () => string) {
     for (const t of ['tool', 'mode', 'meshsel', 'prefs'] as const) store.on(t, () => this.render());
-    this.render();
+    onPhone(() => this.render()); this.render();
   }
   render() {
-    this.hideTip(); clear(this.el);
+    this.hideTip();
+    const out: HTMLElement[] = [];
     let group = '';
-    for (const e of dockFor(store.mode, this.active())) {
+    for (const e of dockFor(store.mode, this.active(), isPhone())) {
       const g = typeof e === 'string' || 'primary' in e ? 'tools' : 'menus';
-      if (group && g !== group) this.el.append(h('div', { class: 'tool-sep', role: 'separator' }));
+      if (group && g !== group) out.push(h('div', { class: 'tool-sep', role: 'separator' }));
       group = g;
-      this.el.append(...this.entry(e));
+      out.push(...this.entry(e));
     }
+    patch(this.el, ...out);
   }
   private entry(e: DockEntry): HTMLElement[] {
     if (typeof e === 'string') return [this.tool(e)];
     const cur = entryItems(e).find(c => c === this.active());
     const caret = (cls: string, label: string, ...kids: (Node | string)[]) => {
-      const b = h('button', { class: cls, 'aria-label': label, 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: () => { this.hideTip(); popover(b, e.items.map(c => (c ? this.item(c) : menuSep())), { label }); } }, ...kids, icon('down', 12));
-      return b;
+      return h('button', { class: cls, 'data-key': label, 'aria-label': label, 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (ev: Event) => { this.hideTip(); popover(ev.currentTarget as HTMLElement, [...e.items.map(c => (c ? this.item(c) : menuSep())), 'note' in e && e.note ? h('p', { class: 'menu-stats' }, e.note) : null], { label }); } }, ...kids, icon('down', 12));
     };
     if ('primary' in e) return [this.tool(cur ?? e.primary), caret('tool caret', 'More selection tools')];
     // a menu shows the tool picked from it, so the active tool is always visible
@@ -39,12 +41,11 @@ export class Toolbar {
   }
   private tool(cmd: string) {
     const c = this.cmds.get(cmd), t = TOOLS[cmd], on = cmd === this.active();
-    const b = h('button', {
+    return h('button', {
       class: 'tool' + (on ? ' active' : ''), 'aria-label': t.name + (c?.keys ? ` (${c.keys})` : ''), 'aria-pressed': String(on), disabled: !!c?.enabled && !c.enabled(),
       onclick: () => { this.hideTip(); this.cmds.run(cmd); },
-      onmouseenter: () => this.showTip(b, cmd), onmouseleave: () => this.hideTip(), onfocus: () => { if (b.matches(':focus-visible')) this.showTip(b, cmd); }, onblur: () => this.hideTip(),
+      onmouseenter: (e: Event) => this.showTip(e.currentTarget as HTMLElement, cmd), onmouseleave: () => this.hideTip(), onfocus: (e: Event) => { const b = e.currentTarget as HTMLElement; if (b.matches(':focus-visible')) this.showTip(b, cmd); }, onblur: () => this.hideTip(),
     }, icon(t.icon, 18), h('span', { class: 'tool-label' }, t.name));
-    return b;
   }
   private showTip(b: HTMLElement, cmd: string) {
     if (!store.prefs.showTips) return;

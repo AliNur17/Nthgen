@@ -4,24 +4,27 @@
   --bg-1: #191c21;      /* panels */
   --bg-2: #20242b;      /* inputs, cards */
   --bg-3: #2a2f38;      /* hover */
-  --panel: rgba(25, 28, 33, .95); /* panels floating over the 3D view */
+  --panel: #191c21;     /* panels over the 3D view: solid, so no line behind them runs through the text */
   --line: #2b3039;
   --line-strong: #434a57;
+  --line-field: #707a8b; /* edges of inputs: 3:1 or more on every background above */
   --text-0: #e9edf2;
   --text-1: #b4bcc8;
-  --text-2: #8b95a4;
+  --text-2: #939dac;    /* 4.9:1 on the lightest background */
   --accent: #4c9aff;    /* actions and focus, AI */
   --accent-fill: #1f6fd6; --accent-fill-hover: #1a5fb8; /* behind white text: 4.9:1 and more */
   --accent-soft: rgba(76, 154, 255, .2); --accent-text: #cfe3ff; --err-text: #ff8a8d;
   --select: #f08c2e;    /* selection, and nothing else */
+  --select-active: #ffa64d; --select-other: #c06a1c; /* the one picked last, which the panel shows; the rest of the selection */
+  --hover: #dfe6ee;     /* what the pointer is on, in the 3D view and the timeline */
+  /* 3D view: background, grid lines every 0.25, 1 and 5 m, and the axes, also on the axis ball and the move handles */
+  --scene: #1b1e23; --grid-1: #2a2f38; --grid-2: #454d59; --grid-3: #5a6474;
+  --axis-x: #e5686c; --axis-y: #5bcf86; --axis-z: #6aaeff;
   --ok: #3ecf6e;
   --warn: #e8c547;
+  --run: #3ecf6e; --run-paused: #e8c547; /* border of the 3D view while something runs in it, or waits */
   --err: #e5484d;
-  --ctl-stiff: #8a94a6;
-  --ctl-free: #d0d6de;
-  --ctl-ai: #4c9aff;
   --ctl-timeline: #e8c547;
-  --ctl-hybrid: #3ecf6e;
   --chart-1: #338ced;   /* validated dark categorical slots (dataviz palette), in fixed order */
   --chart-2: #e76624;
   --chart-3: #00a888;
@@ -35,14 +38,15 @@
   --mono: "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
   /* five text sizes; nothing is smaller than 12px */
   --fs-s: calc(12px * var(--ui)); --fs: calc(13px * var(--ui)); --fs-l: calc(14px * var(--ui)); --fs-xl: calc(18px * var(--ui)); --fs-2xl: calc(24px * var(--ui));
-  --ctl: calc(28px * var(--ui)); --ctl-s: calc(26px * var(--ui)); --row: var(--ctl); /* control heights */
-  --left-w: calc(256px * var(--ui)); --side-w: calc(316px * var(--ui));
+  --ctl: calc(28px * var(--ui)); --ctl-s: calc(26px * var(--ui)); --row: var(--ctl); --tool: calc(34px * var(--ui)); /* control heights */
+  --left-w: calc(240px * var(--ui)); --side-w: calc(300px * var(--ui));
   color-scheme: dark;
 }
 body.high-contrast {
   --panel: #0b0b0b; --accent-text: #fff;
   --bg-0: #000; --bg-1: #0b0b0b; --bg-2: #141414; --bg-3: #262626;
-  --line: #6b6b6b; --line-strong: #a0a0a0;
+  --line: #6b6b6b; --line-strong: #a0a0a0; --line-field: #c0c0c0;
   --text-0: #fff; --text-1: #f0f0f0; --text-2: #cfcfcf;
-  --accent: #66b2ff; --accent-fill: #1f6fd6; --select: #ffa040; --neg: #ff8a8d;
+  --accent: #66b2ff; --accent-fill: #1f6fd6; --select: #ffa040; --select-active: #ffc58a; --select-other: #e88a2a; --hover: #fff; --neg: #ff8a8d;
+  --scene: #000; --grid-1: #3d3d3d; --grid-2: #6e6e6e; --grid-3: #a6a6a6; --axis-x: #ff8a8d; --axis-y: #7ff0a8; --axis-z: #8cc4ff;
 }

@@ -22,7 +22,7 @@ describe('simulation', () => {
       expect(Number.isFinite(r.fitness), t.id).toBe(true);
       expect(r.duration).toBeGreaterThan(0);
     }
-  }, 30000);
+  });
 
   it('motor targets and measured joint angles agree in sign and size', () => {
     const p = templateById('reacher').build('r');
@@ -119,5 +119,5 @@ describe('simulation', () => {
     }
     expect(best).toBeGreaterThanOrEqual(first);
     expect(best).toBeGreaterThan(2);
-  }, 60000);
+  });
 });

@@ -21,6 +21,8 @@ export class Innovations {
     for (const c of g.conns) { this.conn.set(c.from + '>' + c.to, c.innov); this.nextInnov = Math.max(this.nextInnov, c.innov + 1); }
     for (const n of g.nodes) this.nextNode = Math.max(this.nextNode, n.id + 1);
   }
+  save() { return { conn: [...this.conn], split: [...this.split], nextInnov: this.nextInnov, nextNode: this.nextNode }; }
+  load(s: ReturnType<Innovations['save']>) { this.conn = new Map(s.conn); this.split = new Map(s.split); this.nextInnov = s.nextInnov; this.nextNode = s.nextNode; }
   connInnov(from: number, to: number) { const k = from + '>' + to; if (!this.conn.has(k)) this.conn.set(k, this.nextInnov++); return this.conn.get(k)!; }
   splitNode(innov: number) { if (!this.split.has(innov)) this.split.set(innov, this.nextNode++); return this.split.get(innov)!; }
 }
@@ -80,6 +82,14 @@ export const cloneGenome = (g: Genome): Genome => ({ activation: g.activation, n
 /** True if the genome's inputs/outputs match the given labels (a saved brain still fits the agent). */
 export function compatible(g: Genome, inputs: number, outputs: number) {
   return g.nodes.filter(n => n.kind === 'in').length === inputs && g.nodes.filter(n => n.kind === 'out').length === outputs;
+}
+
+/** Why a brain does not suit an agent with these inputs and outputs, in words; null when it does. `fatal`: it cannot run at all. */
+export function misfit(g: Genome, inputs: string[], outputs: string[]): { fatal: boolean; text: string } | null {
+  const own = (kind: 'in' | 'out') => g.nodes.filter(n => n.kind === kind).map(n => n.label), ins = own('in'), outs = own('out');
+  if (!compatible(g, inputs.length, outputs.length)) return { fatal: true, text: `the brain has ${ins.length} input${ins.length === 1 ? '' : 's'} and ${outs.length} output${outs.length === 1 ? '' : 's'}, the agent now ${inputs.length} and ${outputs.length}.` };
+  const at = [...ins, ...outs].findIndex((l, i) => l !== [...inputs, ...outputs][i]);
+  return at < 0 ? null : { fatal: false, text: `the brain learned with “${[...ins, ...outs][at]}” where the agent now has “${[...inputs, ...outputs][at]}”.` };
 }
 
 export function mutateWeights(g: Genome, r: Rng, rate: number, amount: number) {

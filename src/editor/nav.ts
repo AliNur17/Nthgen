@@ -45,15 +45,15 @@ export function flyPose(a: Pose, b: Pose, t: number): Pose {
 }
 
 /** The view that shows a sphere from the current direction. */
-export function framePose(pose: Pose, c: Vec3, r: number): Pose {
-  return { p: v3.add(c, v3.mul(v3.norm(v3.sub(pose.p, pose.target)), Math.max(0.5, r) * 2.6)), target: c };
+export function framePose(pose: Pose, c: Vec3, r: number, back = 1): Pose { // back: how much farther away, where there is less room
+  return { p: v3.add(c, v3.mul(v3.norm(v3.sub(pose.p, pose.target)), Math.max(0.5, r) * 2.6 * back)), target: c };
 }
 
 /** Double-click: centre the clicked object, or the clicked spot when that is bare or showing the whole object would back away. */
-export function focusPose(pose: Pose, hit: Vec3 | null, box: { c: Vec3; r: number } | null): Pose | null {
-  if (!hit) return box ? framePose(pose, box.c, box.r) : null;
+export function focusPose(pose: Pose, hit: Vec3 | null, box: { c: Vec3; r: number } | null, back = 1): Pose | null {
+  if (!hit) return box ? framePose(pose, box.c, box.r, back) : null;
   const d = v3.dist(pose.p, hit);
-  if (box) { const f = framePose(pose, box.c, box.r); if (v3.dist(f.p, f.target) <= d) return f; }
+  if (box) { const f = framePose(pose, box.c, box.r, back); if (v3.dist(f.p, f.target) <= d) return f; }
   if (d > MAX_HIT) return null;
   const off = v3.sub(pose.p, pose.target);
   return { p: v3.add(hit, v3.mul(v3.norm(off), Math.min(v3.len(off), Math.max(1, d / 2)))), target: hit };

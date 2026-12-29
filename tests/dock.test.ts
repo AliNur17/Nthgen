@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { dockFor, entryItems, TOOLS } from '../src/ui/dock';
+import { dockFor, entryItems, PRECISE, TOOLS } from '../src/ui/dock';
 import type { AppMode } from '../src/model/types';
 
 const MODES: AppMode[] = ['project', 'build', 'rig', 'animate', 'experiment', 'train', 'analyze'];
@@ -21,6 +21,12 @@ describe('dock', () => {
     expect(all('train')).not.toContain('tool.lines');
     expect(all('train', 'tool.lines').filter(c => c === 'tool.lines')).toHaveLength(1);
     expect(dockFor('build', 'tool.lines')).toEqual(dockFor('build', null));
+  });
+  it('leaves out on a phone what needs a precise pointer, and says so where it would be', () => {
+    const phone = (m: AppMode) => dockFor(m, null, true);
+    for (const m of MODES) { expect(phone(m).length).toBeLessThanOrEqual(7); for (const c of phone(m).flatMap(entryItems)) { expect(PRECISE).not.toContain(c.replace('tool.', '')); expect(TOOLS[c], c).toBeDefined(); } }
+    for (const m of ['build', 'rig', 'experiment'] as const) expect(phone(m).filter(e => typeof e === 'object' && 'note' in e && /larger screen/.test(e.note ?? ''))).toHaveLength(1);
+    expect(PRECISE.filter(t => !TOOLS['tool.' + t])).toEqual([]);
   });
   it('describes every tool it offers', () => {
     for (const m of MODES) for (const c of all(m)) expect(TOOLS[c], c).toBeDefined();

@@ -5,6 +5,9 @@ import { primitiveMesh } from '../geometry/MeshData';
 
 export const uid = (): string => Math.random().toString(36).slice(2, 10);
 
+/** The smallest and largest usable values, for the fields and for the check of stored projects. */
+export const LIMITS = { fps: [1, 240], frame: [0, 100000], population: [2, 1000], episode: [0.5, 3600], physicsHz: [20, 240], solver: [1, 20], workers: [0, 16], rays: [1, 32], segments: [3, 64], particles: [1, 20000] } as const;
+
 export const defaultPhysics = (body: PhysicsProps['body'] = 'static'): PhysicsProps => ({
   body, collider: 'auto', mass: 1, friction: 0.8, restitution: 0.1, damping: 0.05, layer: 0, mask: 0xffff,
 });
@@ -34,11 +37,16 @@ export function newObject(type: SceneObject['type'], name: string, p: Vec3 = [0,
   };
 }
 
+/** How finely a shape is made unless something else is chosen. */
+export const segmentsOf = (kind: PrimitiveKind) => (kind === 'roundedBox' ? 3 : kind === 'stairs' ? 5 : ['cube', 'plane', 'ramp', 'gap'].includes(kind) ? 1 : 16);
+export const SHAPE_NAMES: Record<PrimitiveKind, string> = { cube: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', plane: 'Plane', roundedBox: 'Rounded box', ramp: 'Ramp', stairs: 'Stairs', gap: 'Gap' };
+/** Size of a new shape. Ramps and stairs go up, and a gap is crossed, along +X: the way the agents of the templates walk. */
+const START: Partial<Record<PrimitiveKind, Vec3>> = { plane: [4, 0, 4], ramp: [2, 0.5, 2], stairs: [2, 1, 2], gap: [4.5, 0.5, 2] };
+export const startSize = (kind: PrimitiveKind): Vec3 => START[kind] ?? [1, 1, 1];
+
 export function newPrimitive(kind: PrimitiveKind, p: Vec3 = [0, 0.5, 0], size: Vec3 = [1, 1, 1]): SceneObject {
-  const names: Record<PrimitiveKind, string> = { cube: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', plane: 'Plane', roundedBox: 'Rounded box' };
-  const o = newObject('mesh', names[kind], p);
-  const segments = kind === 'cube' || kind === 'plane' ? 1 : kind === 'roundedBox' ? 3 : 16;
-  o.primitive = { kind, size: kind === 'plane' ? [size[0] * 4, 0, size[2] * 4] : [...size], segments };
+  const o = newObject('mesh', SHAPE_NAMES[kind], p);
+  o.primitive = { kind, size: startSize(kind).map((v, i) => v * size[i]) as Vec3, segments: segmentsOf(kind), ...(kind === 'gap' ? { gap: 0.5 } : {}) };
   o.mesh = primitiveMesh(o.primitive);
   return o;
 }
@@ -60,6 +68,22 @@ export function newZone(role: ZoneRole, p: Vec3 = [0, 0, 0], shape: ZoneProps['s
     pathWidth: 1, checkpoints: 8, timeLimit: 0,
   };
   return o;
+}
+
+/** Give a zone another role. What still has its role's usual sign and color follows; what was set by hand stays. */
+export function setRole(o: SceneObject, role: ZoneRole) {
+  const z = o.zone!, costs = (r: ZoneRole) => r === 'hazard' || r === 'penalty', pays = (r: ZoneRole) => r === 'goal' || r === 'finish' || r === 'reward';
+  if (o.material.color === zoneColors[z.role]) o.material.color = zoneColors[role];
+  if ((costs(role) && z.value > 0) || (pays(role) && z.value < 0)) z.value = -z.value;
+  z.role = role;
+  if (role === 'path' && z.points.length < 2) layPath(o);
+}
+
+/** A path is followed along a line: turn a box or ball zone into one along its longer side. */
+export function layPath(o: SceneObject) {
+  const z = o.zone!, t = o.transform, [x, y, w] = z.shape === 'sphere' ? t.s.map(v => v * 2) : t.s, long = x >= w, half = Math.max(x, w) / 2;
+  z.shape = 'polyline'; z.points = long ? [[-half, 0, 0], [half, 0, 0]] : [[0, 0, -half], [0, 0, half]]; z.pathWidth = Math.min(x, w);
+  t.p = [t.p[0], t.p[1] - y / 2 + 0.02, t.p[2]]; t.s = [1, 1, 1];
 }
 
 export const emitterDefaults = (): EmitterProps => ({
@@ -92,7 +116,7 @@ export function newSensor(type: SensorDef['type'], name: string = type): SensorD
   return {
     id: uid(), name, type, jointId: null, targetId: null, direction: [1, 0, 0],
     range: type === 'raycast' ? 6 : 10, angle: type === 'raycast' ? 90 : 0, resolution: type === 'raycast' ? 5 : 1,
-    frequency: 0, noise: 0, normalize: true, enabled: true, debug: true,
+    frequency: 0, noise: 0, normalize: true, enabled: true, debug: true, ...(type === 'targetDistance' || type === 'objectProximity' ? { height: true } : {}),
   };
 }
 
@@ -101,7 +125,7 @@ export function newAction(type: ActionDef['type'], jointIds: string[] = [], name
 }
 
 export function newReward(type: RewardRule['type'], value: number, name: string = type): RewardRule {
-  return { id: uid(), name, type, value, axis: 'x', targetId: null, jointId: null, formula: 'vx', rangeId: null, enabled: true };
+  return { id: uid(), name, type, value, axis: 'x', targetId: null, jointId: null, formula: 'vx', rangeId: null, enabled: true, ...(type === 'targetDistance' ? { height: true } : {}) };
 }
 
 export function newAgent(name = 'Agent', p: Vec3 = [0, 1, 0]): AgentDef {
@@ -130,7 +154,7 @@ export function newProject(name = 'Untitled experiment'): Project {
   return {
     schemaVersion: SCHEMA_VERSION, id: uid(),
     meta: { name, description: '', created: now, modified: now, template: 'blank' },
-    settings: { seed: 1, units: 'm', gravity: 9.81, physicsHz: 60, solverIterations: 4, groundFriction: 0.9, ground: true },
+    settings: { seed: 1, gravity: 9.81, physicsHz: 60, solverIterations: 4, groundFriction: 0.9, ground: true },
     objects: [], agents: [], rewards: [],
     animation: { fps: 30, start: 0, end: 120, loop: true, tracks: [], ranges: [], markers: [] },
     training: defaultTraining(), runs: [],

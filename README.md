@@ -21,7 +21,7 @@ npm test             # unit + simulation tests (vitest)
 
 ### Publish it on GitHub Pages
 
-The workflow in `.github/workflows/pages.yml` tests, builds and publishes `dist/` on every push to `main`. The build uses relative paths, so it works at `https://<user>.github.io/<repo>/` with no config change.
+The workflow in `.github/workflows/pages.yml` tests, builds and publishes `dist/` on every push to `main`. The build uses relative paths, so it works at `https://<user>.github.io/<repo>/` with no config change. The workflow in `.github/workflows/check.yml` runs the tests and the build on every pull request, without publishing anything.
 
 1. On GitHub, open the repository → **Settings → Pages**. Under **Build and deployment**, set **Source** to **GitHub Actions**. Pages on a free plan needs a public repository.
 2. Commit and push to `main`:
@@ -34,7 +34,7 @@ The workflow in `.github/workflows/pages.yml` tests, builds and publishes `dist/
 3. Watch **Actions → Deploy to GitHub Pages**. When it finishes, the site is at `https://<user>.github.io/<repo>/` (the link also shows on the run and under Settings → Pages). If the first run failed because Pages was not enabled yet, enable it (step 1) and press **Re-run all jobs**.
 4. Each later push to `main` republishes. A failing test stops the publish, and the last good build stays live. You can also publish by hand from **Actions → Deploy to GitHub Pages → Run workflow**.
 
-Visitors' projects stay in their own browser (localStorage); nothing is sent to GitHub.
+Visitors' projects stay in their own browser (IndexedDB); nothing is sent to GitHub.
 
 ## Using it
 
@@ -44,9 +44,9 @@ The 3D view fills the window and everything else floats over it: the **Scene** p
 2. **Build**: add primitives or import a model from **Add** (.obj, .glb, .gltf; each part becomes its own object). From **Draw**, draw points/lines/polygons on a chosen drawing plane (with exact coordinate entry), sketch walls, paths and regions freehand, and drag out objectives (goal, hazard, reward, penalty, boundary, finish, spawn, path). Select a mesh and press **Tab** to edit points, edges and faces (extrude, inset, fill, connect, subdivide, merge, dissolve, mirror, spin, flip/recalculate normals).
 3. **Rig**: build any body you like from your own objects. In Rig mode every object shows its **centre-of-mass node**. With the Joint tool, click an object to make it the first body. With a body selected, click another object to connect them **centre to centre**: it becomes a new body with its node at its centre of mass and its pivot where the two meet. The object's **Use as…** menu offers the same actions: **New body** and **Body joined to another…**. Each joint is a **hinge** (1 axis), **ball** (3 axes) or **slider** (linear), with its own pivot, limits (the filled wedge at the joint shows how far it can swing), motor and control mode, shown as a coloured badge with its letter in the Scene panel, in the inspector and on the joint itself in Rig mode (**S** gray stiff, **A** blue AI, **T** yellow timeline, **H** green hybrid, **P** white passive; orange = selected). Marker shapes tell the types apart: sphere hinge, octahedron ball, cube slider. A pivot away from the node shows as a small white dot: click it (Select or Joint tool) to get a move handle and drag it, or use **Drag in viewport** in the inspector. With **Snap** on, the dragged axis lands on the grid lines you see (world grid, the grid size in the View menu). You can also place bare joints, weld objects onto a body, mirror limbs, or convert a line structure into a skeleton.
 4. **Animate**: keyframe objects (position/rotation) and joint angles, define **time ranges** (drag to move, drag the edges to resize, double-click to rename) and markers. Ranges switch objects, joints, emitters and reward rules on and off during an episode.
-5. **Experiment**: sensors (13 types), actions (12 types, including **thrust**: a brain-controlled push on any single body, stiff joints included, that moves the whole model; its flame starts at a **mount** point, by default on the surface opposite the push, and a mount off the push axis also twists the body), reward rules (14 types including a safe formula), failure conditions, spawn randomisation, physics settings. **Run preview** simulates the agent live, with sensor, action, joint-angle and per-rule reward readouts. **Manual test** is the motion test: drive every action with sliders, and pose **any joint axis directly**, even ones no action controls (double-click a slider to release it). It needs no sensors, actions or rewards, so you can check what a body can physically do before setting up training.
-6. **Train**: genetic algorithm, evolution strategy or NEAT-style evolution. Start, pause, resume, stop, restart, skip a generation, continue from the champion. Watch the best individual, a random one, up to 24 at once, or the champion, each replayed with the exact seed it was scored with. The best one starts playing by itself after the first generation; turn that off with **Watch the best** if training or the picture is slow on your computer. Joint markers and limits are hidden in this mode (bring them back under **View**). Save runs and push the champion brain into the agent.
-7. **Analyze**: fitness, success rates, fitness distribution, reward breakdown, outcomes, action and sensor usage, diversity, timing. Pick any generation, compare saved runs (each line has its own colour, dash pattern and name), export CSV/JSON. The **brain viewer** shows the real network: click a connection to re-weight or disable it, watch live activations during a simulation, and save the edited brain into the agent.
+5. **Experiment**: sensors (13 types), actions (12 types, including **thrust**: a brain-controlled push on any single body, stiff joints included, that moves the whole model; its flame starts at a **mount** point, by default on the surface opposite the push, and a mount off the push axis also twists the body), reward rules (14 types including a safe formula), failure conditions, spawn randomisation, physics settings. **Run preview** simulates the agent live, with sensor, action, joint-angle and per-rule reward readouts. The view draws what each sensor and rule measures (lines to targets and nearest points, contacts, speeds, rays) and lists what each rule pays; point at a sensor or rule in the panel to see it alone, for a joint angle or a clock too. The **plot** in the preview's panel is a slider: click a spike in it and the view, the values and the marks show that moment, step by step with the arrow keys; Play goes on from there, and the button beside it shows the plot large. **View → Physics shapes** shows what the engine works with, at rest and during a run: the real collision shapes, the middle of each body's mass, the weight, and how far each joint may turn. **Manual test** is the motion test: drive every action with sliders, and pose **any joint axis directly**, even ones no action controls (double-click a slider to release it). It needs no sensors, actions or rewards, so you can check what a body can physically do before setting up training.
+6. **Train**: genetic algorithm, evolution strategy or NEAT-style evolution. Start, pause, resume, stop, restart, skip a generation, start again from the champion. A training that was stopped, has finished or was cut off with its tab can **go on** from its last checkpoint, with the same results as if it had never stopped. Watch the best individual, a random one, up to 24 at once, or the champion, each replayed with the exact seed it was scored with. The best one starts playing by itself after the first generation; turn that off with **Watch the best** if training or the picture is slow on your computer. While one agent plays, **Reward breakdown** lists every active rule with its weight and what it has paid; point at one to see in the view what it measures. Joint markers and limits are hidden in this mode (bring them back under **View**). Before **Start**, goals that the body cannot reach (or not in time) and rules that can never pay are named, with a button that repairs them; afterwards the results say in plain words how the episodes ended, which rules never paid and which one takes away more than the others give. Save runs and push the champion brain into the agent; **Export brain** and **Import brain…** in the agent’s Brain section move a brain between projects as a file, and say what is different when it does not fit the body.
+7. **Analyze**: fitness, success rates, fitness distribution, reward breakdown, outcomes, action and sensor usage, diversity, timing. Pick any generation, compare saved runs (each line has its own colour, dash pattern and name; a table lists the settings, rules, joints and objects that were different), export CSV/JSON. Every training is kept here when it ends: the last 20 without a name, and every run that has one. A run can be **trained again** with its project, settings and seed as they were, which gives the same curves in the same browser, or it can go on for more generations. The **brain viewer** shows the real network: click a connection to re-weight or disable it, watch live activations during a simulation, and save the edited brain into the agent.
 
 A first-run tour (reopen it from **⋯**) and one-line hints above the tools walk you through this loop on a sample walker. The **?** beside a setting explains it. **⋯ → Preferences** has a larger interface size, high contrast and reduced motion.
 
@@ -58,15 +58,45 @@ Everything about the view can be done with the mouse alone:
 |---|---|
 | Click | Select (Shift adds) |
 | Drag | Orbit, in every tool where dragging has no other use, even when the drag starts on an object |
+| Dragging an arrow, ring or box of the selection | Move, rotate, scale. Type a value meanwhile, such as `1.5`, `25 cm`, `90` or `50%`: Enter takes it, Esc cancels the drag |
 | Right-drag | Pan |
 | Wheel | Zoom toward the cursor |
 | Double-click | Fly to an object, or to a spot on the ground |
 | Right-click | Menu: focus, fit all, standard views, duplicate, hide, delete |
 | Axis ball (top right) | Drag to orbit; click an axis to look along it, click again for the other side |
 
-While an agent runs, the camera follows it; you can still orbit, pan and zoom, and the view returns when the run stops. Turn it off with **Follow the running agent** in the View menu (it starts off when **Reduce motion** is on).
+While an agent runs, the camera follows it, also upward when it climbs; you can still orbit, pan and zoom, and the view returns when the run stops. Turn it off with **Follow the running agent** in the View menu (it starts off when **Reduce motion** is on).
 
 Dragging draws a selection box with the Box select tool and in mesh edit mode, and draws with Freehand and Objective. Middle-drag and Alt+left-drag orbit there too. In the timeline, Ctrl+wheel zooms time and Shift+wheel scrolls it.
+
+### Exact building
+
+- **Typing during a drag** gives an exact move, turn or scale (see above). It wins over the grid.
+- **Several objects at once**: with more than one selected, the panel shows what they have in common. A field that differs reads “mixed”; a new value goes to all of them in one undo step.
+- **Snap** (status bar) lands on the grid and, close to another object, on its corners, edges and faces, so two walls meet with no gap; a yellow mark shows where. Hold **Ctrl** for the opposite. *Snap to objects too* and the grid size are in the View menu.
+- **Axes** (above the tools, with Move and Rotate): *World* follows the grid, *Own* the object itself, so a turned wall slides along its length. **Around** says whether several things turn and grow around the last selected one or around their middle.
+
+- **Measure** catches corners and edges near the pointer (a yellow mark shows which); the length is shown while the second point is still open. The status bar reads the **size** of what is selected.
+- **Right-click an object** for *Drop to ground* (it rests on whatever is below), *Row of copies…* (how many, which way, the free gap between them) and, with several selected, *Align and space…* (sides or middles in line with the last selected; equal or typed gaps).
+- **Course pieces** in *Add*: *Ramp*, *Stairs* and *Gap*. Length, height, number of steps and the gap are fields in Properties. They go up along +X, the way the template agents walk.
+- **A block from an outline**: choose *Draw → Polygon*, set a *Height* above the tools, click the corners and then the first one again. Height 0 draws a flat face.
+- **Library**: right-click an object or an agent and choose *Save to library…*; *Add → From library…* puts a copy into any project in this browser, a trained agent with its brain. Keys on the timeline and reward rules stay behind.
+- **Ctrl+K** also finds objects, agents and joints by name. **Right-click Undo** (or *Undo history…* in the search) lists every step to jump to.
+
+### Touch
+
+| | |
+|---|---|
+| Tap | Select |
+| One finger | Orbit; with Box select, Freehand and Objective it draws |
+| Two fingers | Zoom and pan; whatever the first finger had begun is taken back |
+| Hold still | The right-click menu |
+| Tap twice | Fly to an object, or to a spot on the ground |
+| Timeline | Drag a key, range or marker with one finger; two zoom and scroll the time |
+
+### On a phone
+
+The panels sit in one sheet at the bottom with the tabs **Scene**, **Properties** and **Run**; drag it up or down, or tap a tab. Starting a preview lowers it, so the view stays free. Work that needs precision is left out there and says so: editing a mesh, drawing points, lines and polygons, placing objectives and joints, editing keys, and changing single weights. A tablet has all of it.
 
 ### Keyboard shortcuts
 
@@ -95,7 +125,7 @@ Dragging draws a selection box with the Box select tool and in mesh edit mode, a
 | Ctrl+K or F3 | Command palette (every command is searchable) |
 | F1 | Help |
 | Alt+1 … Alt+7 | Switch mode |
-| Timeline (focused) | Delete deletes keys, Ctrl+C / Ctrl+V / Ctrl+D copy, paste, duplicate at playhead, Ctrl+A selects all keys, Alt+←/→ nudges keys |
+| Timeline (focused) | Delete deletes keys, Ctrl+C / Ctrl+V / Ctrl+D copy, paste, duplicate at playhead, Ctrl+A selects all keys, Ctrl+←/→ selects the key before or after, ↑/↓ goes to another track, Alt+←/→ nudges keys |
 
 ## Architecture
 
@@ -103,31 +133,36 @@ Dragging draws a selection box with the Box select tool and in mesh edit mode, a
 src/
   model/        types.ts (schema), defaults.ts
   geometry/     MeshData.ts: polygon mesh ops (extrude, inset, fill, subdivide, ...), centre of mass, validation
+  scene/        SceneUtil.ts: world transforms, zones; Tree.ts: parents, children, whole copies, free places
   skeleton/     Skeleton.ts: hierarchy ops, forward kinematics (shared with physics), bodies from objects, mesh→skeleton
   animation/    Timeline.ts: tracks, interpolation, key editing, ranges
-  physics/      Sim.ts: Rapier world per episode: agent bodies, hinge motors, sensors, actions, zones, rewards, failure
-  agents/       AgentIO.ts: sensor/action channel layout, brain shape, validation
+  physics/      Sim.ts: Rapier world per episode: agent bodies, hinge motors, sensors, actions, zones, rewards, failure;
+                Moment.ts: what a run shows at one moment, marks of what is measured, shapes and masses for the physics view
+  agents/       AgentIO.ts: sensor/action channel layout, brain shape; Setup.ts: the one check of whether an agent is ready, with repairs
   rewards/      Expr.ts: safe formula parser
   training/     NeuralNetwork.ts (graph genome), Evolution.ts (GA / ES / NEAT), Episode.ts,
-                TrainingSession.ts (optimiser on main thread, evaluation in a Web Worker pool), evalWorker.ts
+                Checkpoint.ts (state between two generations), TrainingSession.ts (optimiser on main thread, evaluation in a Web Worker pool), evalWorker.ts, diagnosis.ts
   particles/    ParticleSystem.ts: GPU point particles with presets and event triggers
-  persistence/  Serializer.ts (migrations), ProjectStorage.ts (IndexedDB + recovery), ModelImport.ts (OBJ/glTF), csv.ts
+  persistence/  Serializer.ts (migrations), ProjectStorage.ts (IndexedDB + recovery), RunStorage.ts, Checkpoints.ts,
+                BrainFile.ts, ModelImport.ts (OBJ/glTF), csv.ts
   templates/    the nine starter projects
   editor/       Viewport.ts (three.js), nav.ts (camera maths), Tools.ts (pointer tools, gizmos), AxisBall.ts,
-                MeshEditOps.ts, AgentVisual.ts
-  app/          Store (state, undo/redo, events), Commands (registry, shortcuts, palette), Ops, SimController,
+                MeshEditOps.ts, AgentVisual.ts, Marks.ts (marks and physics shapes)
+  app/          Store (state, undo/redo, events), Commands (registry, shortcuts, palette), Ops, SimController, Tape.ts (looking back at a run),
                 ProjectManager, App (shell)
-  ui/           dock.ts (which tools each mode shows), Toolbar, menu.ts (popovers), Hierarchy, Inspector, Cards, TimelinePanel, ExperimentPanel, TrainPanel, AnalyzePanel, Charts, Home, Onboarding
+  ui/           dock.ts (which tools each mode shows), Toolbar, menu.ts (popovers), EdgePanel (side panels),
+                Sheet and phone.ts (the panels on a phone), Hierarchy, Inspector, Cards, TimelinePanel, ExperimentPanel, EpisodePlot, TrainPanel, AnalyzePanel, Charts, Home, Onboarding
 ```
 
 - **Stack**: TypeScript, Vite, three.js for rendering, Rapier (WASM) for physics, vanilla DOM for UI (no framework).
 - **One source of truth**: the `Project` JSON in `Store`. Every edit goes through `store.commit(label, fn)`, which takes a snapshot for undo, rolls back if `fn` throws, and notifies listeners.
+- **The engine is one file**: Rapier's package carries its WebAssembly as text inside the script. `vite.config.ts` lets the served build load the same bytes as a separate file, once for the page and all training workers; the single-file build and the tests keep the text.
 - **Physics is real**: every preview, replay and training episode builds a Rapier world from the project and steps it at `physicsHz`. Training workers run the very same `Sim` code headlessly, so what you watch is what was scored.
 - **Data model**: see [docs/DATA_MODEL.md](docs/DATA_MODEL.md).
 
 ## Known limitations
 
-- Reinforcement learning is **not implemented**: it is listed but refused at start.
+- Reinforcement learning is **not implemented**: it is not offered, and an older project that uses it is refused at start.
 - Particle collision is against the ground plane only.
 - Ball-joint limits are enforced through motor targets (Rapier's JS API has no per-axis spherical limits), so a hard push can briefly exceed them.
 - Motor gains use the inertia of the built pose, so poses that swing a lot of mass outward respond more slowly.

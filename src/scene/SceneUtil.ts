@@ -14,6 +14,23 @@ export function worldTransform(p: Project, o: SceneObject, override?: Partial<{ 
   return { p: v3.add(pw.p, quat.rotate(pw.q, [local.p[0] * pw.s[0], local.p[1] * pw.s[1], local.p[2] * pw.s[2]])), q: quat.mul(pw.q, local.q), s: [local.s[0] * pw.s[0], local.s[1] * pw.s[1], local.s[2] * pw.s[2]] };
 }
 
+/** An object shows, and is part of a run, when neither it nor a group it is in is hidden. */
+export function isShown(p: Project, o: SceneObject): boolean {
+  for (let x: SceneObject | undefined = o, i = 0; x && i < 100; i++) { if (!x.visible) return false; const up: string | null = x.parentId; x = up ? p.objects.find(y => y.id === up) : undefined; }
+  return true;
+}
+
+/** The inverse: the transform an object needs under `parent` to stand at `w`. */
+export function toParent(parent: WorldTf, w: WorldTf): WorldTf {
+  const inv = quat.inv(parent.q), l = quat.rotate(inv, v3.sub(w.p, parent.p)), by = (v: Vec3) => v.map((c, i) => c / (parent.s[i] || 1)) as Vec3;
+  return { p: by(l), q: quat.mul(inv, w.q), s: by(w.s) };
+}
+/** Where dragging a handle `from` → `to` takes `x`: it keeps its place, turn and size relative to the handle. */
+export function follow(from: WorldTf, to: WorldTf, x: WorldTf): WorldTf {
+  const k = to.s.map((c, i) => c / (from.s[i] || 1)), l = quat.rotate(quat.inv(from.q), v3.sub(x.p, from.p));
+  return { p: v3.add(to.p, quat.rotate(to.q, l.map((c, i) => c * k[i]) as Vec3)), q: quat.mul(quat.mul(to.q, quat.inv(from.q)), x.q), s: x.s.map((c, i) => c * k[i]) as Vec3 };
+}
+
 export const toWorld = (tf: WorldTf, v: Vec3): Vec3 => v3.add(tf.p, quat.rotate(tf.q, [v[0] * tf.s[0], v[1] * tf.s[1], v[2] * tf.s[2]]));
 
 /** World-aligned box around a mesh object, grown by margin on every side: a hazard zone for it. Zones test each body's
@@ -56,6 +73,32 @@ export function zoneContains(z: ZoneProps, tf: WorldTf, p: Vec3): boolean {
   if (z.shape === 'polygon') return l[1] >= -0.05 && l[1] <= z.height && z.points.length >= 3 && pointInPolygonXZ(z.points, l[0], l[2]);
   if (z.shape === 'polyline') return z.points.length >= 2 && polylineInfo(z.points, l[0], l[2]).dist <= z.pathWidth / 2;
   return false;
+}
+
+/** Distance in metres from world point p to the nearest point of a zone; 0 inside it. For a squashed sphere: along the line to its middle. */
+export function zoneGap(z: ZoneProps, tf: WorldTf, p: Vec3): number {
+  const l = quat.rotate(quat.inv(tf.q), v3.sub(p, tf.p)), s = tf.s.map(k => Math.abs(k) || 1e-9) as Vec3;
+  if (z.shape === 'box') return Math.hypot(...l.map((x, i) => Math.max(0, Math.abs(x) - s[i] / 2)));
+  if (z.shape === 'sphere') { const unit = Math.hypot(l[0] / s[0], l[1] / s[1], l[2] / s[2]); return unit <= 0.5 ? 0 : v3.len(l) * (1 - 0.5 / unit); }
+  if (z.points.length < 2) return Infinity;
+  const line = polylineInfo(z.points.map(q => [q[0] * tf.s[0], 0, q[2] * tf.s[2]]), l[0], l[2], z.shape === 'polygon').dist;
+  if (z.shape === 'polyline') return Math.max(0, line - z.pathWidth / 2);
+  const over = z.points.length >= 3 && pointInPolygonXZ(z.points, l[0] / tf.s[0], l[2] / tf.s[2]);
+  return Math.hypot(over ? 0 : line, Math.max(0, -l[1], l[1] - z.height * s[1]));
+}
+
+/** Horizontal distance in metres from world point p to the edge of a zone; 0 outside it. For a drawn path: to its line. */
+export function edgeDistance(z: ZoneProps, tf: WorldTf, p: Vec3): number {
+  const l = quat.rotate(quat.inv(tf.q), v3.sub(p, tf.p)), [sx, sy, sz] = tf.s.map(Math.abs);
+  if (z.shape === 'polygon' || z.shape === 'polyline') {
+    if (z.points.length < 2) return Infinity;
+    if (z.shape === 'polygon' && !zoneContains(z, tf, p)) return 0;
+    return polylineInfo(z.points.map(q => [q[0] * tf.s[0], 0, q[2] * tf.s[2]]), l[0], l[2], z.shape === 'polygon').dist;
+  }
+  if (z.shape === 'box') return Math.max(0, Math.min(sx / 2 - Math.abs(l[0]), sz / 2 - Math.abs(l[2])));
+  // a slice through the sphere at the height of p; exact when it is not squashed
+  const slice = Math.sqrt(Math.max(0, 1 - (2 * l[1] / (sy || 1)) ** 2)) / 2, flat = Math.hypot(l[0], l[2]), unit = Math.hypot(l[0] / (sx || 1), l[2] / (sz || 1));
+  return Math.max(0, unit > 1e-9 ? slice * flat / unit - flat : slice * Math.min(sx, sz));
 }
 
 export function zoneCenter(z: ZoneProps, tf: WorldTf): Vec3 {

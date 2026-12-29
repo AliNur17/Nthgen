@@ -3,20 +3,9 @@
 import * as THREE from 'three';
 import type { AgentDef, Vec3 } from '../model/types';
 import type { Quat } from '../util/math';
-import { ctlColor, CTL_LETTER, defaultPartFor, partGeometry } from './threeUtil';
-import { ordered } from '../skeleton/Skeleton';
+import { creases, ctlColor, CTL_LETTER, defaultPartFor, partGeometry, shell, solidGray, type Look } from './threeUtil';
+import { jointFault, ordered } from '../skeleton/Skeleton';
 import type { Sel } from '../app/Store';
-
-/** A thin dark shell around a body part, so limbs that cross stay readable. */
-function outline(geo: THREE.BufferGeometry) {
-  geo.computeBoundingBox();
-  const size = geo.boundingBox!.getSize(new THREE.Vector3()), c = geo.boundingBox!.getCenter(new THREE.Vector3());
-  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x0b0d10, side: THREE.BackSide }));
-  m.scale.set(1 + 0.012 / Math.max(0.02, size.x), 1 + 0.012 / Math.max(0.02, size.y), 1 + 0.012 / Math.max(0.02, size.z));
-  m.position.set(c.x * (1 - m.scale.x), c.y * (1 - m.scale.y), c.z * (1 - m.scale.z));
-  m.raycast = () => {}; // never picked
-  return m;
-}
 
 const letters = new Map<string, THREE.Texture>();
 /** A joint's control-mode letter, drawn on its marker in Rig mode. */
@@ -28,7 +17,7 @@ function letter(ch: string, size: number) {
     letters.set(ch, map = new THREE.CanvasTexture(c));
   }
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false }));
-  s.scale.setScalar(size); s.renderOrder = 22; s.visible = false; s.raycast = () => {};
+  s.scale.setScalar(size); s.renderOrder = 22; s.visible = false; s.name = ch; s.raycast = () => {};
   return s;
 }
 
@@ -40,31 +29,35 @@ export class AgentVisual {
   private parentOf = new Map<string, string>();
   private pivots = new Map<string, THREE.Vector3>(); // child-local pivot offset per joint
   readonly pickables: THREE.Object3D[] = [];
+  /** The body shapes, without markers and bones. A joint without parts has its default shape here, under no part. */
+  readonly solids: { mesh: THREE.Mesh; joint: string; part?: string }[] = [];
 
-  constructor(readonly agent: AgentDef, opts: { ghost?: number; pickable?: boolean; wire?: boolean; markers?: number } = {}) {
-    const op = opts.ghost ?? 1, mark = opts.markers ?? 1;
+  constructor(readonly agent: AgentDef, opts: { ghost?: number; pickable?: boolean; look: Look }) {
+    const op = opts.ghost ?? 1, { shading, edges } = opts.look, wireframe = shading === 'wire';
+    const body = (id: string, color: THREE.ColorRepresentation, opacity: number) => { const m = { transparent: opacity < 1, opacity, wireframe, polygonOffset: edges, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }; return shading === 'solid' ? new THREE.MeshLambertMaterial({ color: solidGray(id), ...m }) : new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.05, ...m }); };
     for (const j of ordered(agent)) {
       const f = new THREE.Group(); f.name = j.name;
       this.frames.set(j.id, f); this.group.add(f);
       if (j.parentId) this.parentOf.set(j.id, j.parentId);
       const parts = agent.parts.filter(p => p.jointId === j.id);
       if (parts.length) for (const pt of parts) {
-        const mat = new THREE.MeshStandardMaterial({ color: pt.color, roughness: 0.6, metalness: 0.05, transparent: op < 1, opacity: op, wireframe: !!opts.wire });
-        const m = new THREE.Mesh(partGeometry(pt), mat);
+        const m = new THREE.Mesh(partGeometry(pt), body(pt.id, pt.color, op));
         m.position.set(...pt.offset); m.rotation.set(...(pt.rotation.map(d => (d * Math.PI) / 180) as Vec3));
         m.castShadow = op === 1;
-        if (op === 1 && !opts.wire) m.add(outline(m.geometry));
+        if (op === 1 && !wireframe) m.add(shell(m.geometry));
+        if (op === 1 && edges) m.add(creases(m.geometry));
         if (opts.pickable) { m.userData.sel = { kind: 'part', id: pt.id, agentId: agent.id } satisfies Sel; this.pickables.push(m); }
-        f.add(m);
+        this.solids.push({ mesh: m, joint: j.id, part: pt.id }); f.add(m);
       } else {
         const d = defaultPartFor(agent, j);
-        const m = new THREE.Mesh(d.geo, new THREE.MeshStandardMaterial({ color: 0x9aa5b4, roughness: 0.7, transparent: true, opacity: 0.55 * op, wireframe: !!opts.wire }));
+        const m = new THREE.Mesh(d.geo, body(j.id, 0x9aa5b4, 0.55 * op));
+        if (op === 1 && edges) m.add(creases(m.geometry));
         m.position.set(...d.pos); m.quaternion.copy(d.quat);
         if (opts.pickable) { m.userData.sel = { kind: 'joint', id: j.id, agentId: agent.id } satisfies Sel; this.pickables.push(m); }
-        f.add(m);
+        this.solids.push({ mesh: m, joint: j.id }); f.add(m);
       }
       // marker shape tells the joint type apart without relying on colour: sphere hinge, octahedron ball, cube slider
-      const r = (j.parentId ? 0.035 : 0.05) * mark;
+      const r = j.parentId ? 0.035 : 0.05; // sizeMarkers sets the size that is seen
       const geo = j.kind === 'ball' ? new THREE.OctahedronGeometry(r * 1.5) : j.kind === 'slider' ? new THREE.BoxGeometry(r * 1.8, r * 1.8, r * 1.8) : new THREE.SphereGeometry(r, 12, 8);
       const mk = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: ctlColor[j.controlMode], depthTest: false, transparent: true, opacity: op }));
       if (j.parentId && j.pivot && j.kind !== 'slider') {
@@ -77,8 +70,8 @@ export class AgentVisual {
       }
       mk.renderOrder = 20;
       if (opts.pickable) { mk.userData.sel = { kind: 'joint', id: j.id, agentId: agent.id } satisfies Sel; this.pickables.push(mk); }
-      if (opts.pickable && j.parentId) mk.add(letter(CTL_LETTER[j.controlMode], r * 1.9));
-      this.markers.set(j.id, mk); f.add(mk);
+      if (opts.pickable && j.parentId) mk.add(letter(jointFault(agent, j) ? '!' : CTL_LETTER[j.controlMode], r * 1.9));
+      mk.userData.r = r; this.markers.set(j.id, mk); f.add(mk);
     }
     const pos = new Float32Array(Math.max(1, this.parentOf.size) * 12);
     this.bones = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.LineBasicMaterial({ color: 0xdfe6ee, depthTest: false, transparent: true, opacity: 0.8 * op }));
@@ -98,13 +91,29 @@ export class AgentVisual {
     arr.needsUpdate = true;
   }
 
+  private chosen = new Set<string>();
   setJointColors(selected: Set<string>, invalid: Set<string>) {
-    for (const j of this.agent.joints) {
-      const m = this.markers.get(j.id); if (!m) continue;
-      (m.material as THREE.MeshBasicMaterial).color.setHex(selected.has(j.id) ? ctlColor.selected : invalid.has(j.id) ? ctlColor.invalid : ctlColor[j.controlMode]);
-      m.scale.setScalar(selected.has(j.id) ? 1.5 : 1);
+    this.chosen = selected;
+    for (const j of this.agent.joints) (this.markers.get(j.id)?.material as THREE.MeshBasicMaterial | undefined)?.color.setHex(selected.has(j.id) ? ctlColor.selected : invalid.has(j.id) ? ctlColor.invalid : ctlColor[j.controlMode]);
+  }
+  /** Markers are as many pixels wide at any distance; seen from far away they shrink with the body instead of covering it. */
+  sizeMarkers(px: number, meters: (at: THREE.Vector3) => number) {
+    const at = new THREE.Vector3();
+    for (const [id, m] of this.markers) {
+      if (!m.visible) continue;
+      const w = Math.min(0.12, px * meters(m.getWorldPosition(at))) * (this.parentOf.has(id) ? 1 : 1.3), pv = this.pivots.has(id) ? this.frames.get(id)!.getObjectByName('pivot') : null;
+      m.scale.setScalar((w / 2 / (m.userData.r as number)) * (this.chosen.has(id) ? 1.4 : 1)); pv?.scale.setScalar(w / 3 / 0.022);
+    }
+  }
+  /** See through the body to its joints. */
+  seeThrough(on: boolean) {
+    for (const { mesh, part } of this.solids) {
+      const m = mesh.material as THREE.Material, opacity = part ? (on ? 0.5 : 1) : on ? 0.35 : 0.55;
+      if (m.opacity === opacity) continue;
+      if (part) { m.transparent = on; m.needsUpdate = true; } // the default bodies always are
+      m.opacity = opacity; for (const c of mesh.children) c.visible = !on;
     }
   }
 
-  showSkeleton(on: boolean, modes = false) { this.bones.visible = on; for (const m of this.markers.values()) { m.visible = on; for (const l of m.children) l.visible = modes; } for (const f of this.frames.values()) { const pv = f.getObjectByName('pivot'); if (pv) pv.visible = on; } }
+  showSkeleton(on: boolean, modes = false) { this.bones.visible = on; for (const m of this.markers.values()) { m.visible = on; for (const l of m.children) l.visible = modes || l.name === '!'; } for (const f of this.frames.values()) { const pv = f.getObjectByName('pivot'); if (pv) pv.visible = on; } }
 }

@@ -1,14 +1,18 @@
 // Runs simulations on the main thread for preview/testing and for watching trained genomes.
 import { store } from './Store';
-import { Sim, initPhysics, type SimEvent } from '../physics/Sim';
+import { Sim, initPhysics, SIMULATION, type SimEvent } from '../physics/Sim';
+import { momentOf } from '../physics/Moment';
+import { Tape } from './Tape';
 import type { Viewport } from '../editor/Viewport';
 import type { Genome } from '../training/NeuralNetwork';
-import { createMLP, compatible } from '../training/NeuralNetwork';
-import { brainShape, agentIssues } from '../agents/AgentIO';
+import { createMLP, compatible, misfit } from '../training/NeuralNetwork';
+import { brainShape } from '../agents/AgentIO';
+import { setupIssues } from '../agents/Setup';
+import { spawnJitter } from '../training/Episode';
 import { rng, quat, v3, type Quat } from '../util/math';
-import type { SceneObject, Vec3 } from '../model/types';
+import type { AgentDef, SceneObject, TrainingConfig, Vec3 } from '../model/types';
 import { forwardKinematics, thrustSurface } from '../skeleton/Skeleton';
-import { worldTransform, zoneCenter } from '../scene/SceneUtil';
+import { isShown, worldTransform, zoneCenter } from '../scene/SceneUtil';
 import { rangeActive, trackValue } from '../animation/Timeline';
 import { toast } from '../ui/dom';
 import { centroid } from '../geometry/MeshData';
@@ -18,8 +22,8 @@ import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 // thrust exhaust: a short, fast flame; rate and speed are at output 1 and scale with the thrust level
 const EXHAUST = { rate: 140, speed: 3, spread: 12, gravity: 0, drag: 1.5, lifespan: 0.35, size: 0.12, sizeEnd: 0.02, maxParticles: 300 };
 
-export type BrainSource = 'auto' | 'random' | 'saved' | 'champion' | 'manual';
-export interface WatchItem { genome: Genome; seed: number; label: string; score?: number; gen?: number }
+export type BrainSource = 'auto' | 'random' | 'saved' | 'champion' | 'default' | 'manual';
+export interface WatchItem { genome: Genome; seed: number; label: string; score?: number; gen?: number; /** The training settings it was scored with, when these are not the current ones. */ config?: TrainingConfig }
 
 export class SimController {
   sims: Sim[] = [];
@@ -35,6 +39,8 @@ export class SimController {
   championProvider: () => Genome | null = () => null;
   nextWatchProvider: (() => WatchItem[] | null) | null = null;
   private acc = 0;
+  /** Everything the agent on show has done in this run. With several agents only the newest moment is kept. */
+  readonly tape = new Tape();
   private firedThresholds = new Set<string>();
   manual: number[] = [];
   /** Motion-test joint targets, kept across restarts of a manual preview. */
@@ -47,25 +53,38 @@ export class SimController {
 
   get active() { return this.kind !== 'none'; }
   get primary() { return this.sims[0] ?? null; }
+  /** One agent is running, so its run can be looked back at. */
+  get single() { return this.sims.length === 1; }
+  get lookingBack() { return this.tape.at !== null; }
+  /** Stop and look at another moment of this run. At its end, that is where the run goes on. */
+  seek(t: number) { if (!this.single) return; this.paused = true; this.tape.seek(t); this.show(); store.emit('sim'); }
+  private show() { this.vp.updateSims(this.tape.shown, !this.lookingBack); }
+  /** Keep what the last step did. */
+  private record() {
+    if (this.single) this.tape.add(momentOf(this.sims[0], this.tape.ago(0.25)));
+    else this.tape.now = this.sims.length && this.vp.marking ? momentOf(this.sims[0]) : null;
+  }
 
   /** Start a single-agent preview of the current agent. */
   async preview(source: BrainSource = 'auto') {
     await initPhysics();
     const p = store.project, a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
-    const errs = agentIssues(a ?? null).filter(i => i.level === 'error');
+    const errs = setupIssues(p, a ?? null).filter(i => i.level === 'error');
     if (!a || (errs.length && source !== 'manual')) { toast(errs[0]?.text ?? 'No agent to preview.', 'error'); return; }
-    const shape = brainShape(a);
+    const shape = brainShape(a), outs = a.actions.filter(x => x.enabled);
     let g: Genome | null = null;
     const champ = this.championProvider();
     const fits = (x: Genome | null) => !!x && compatible(x, shape.inputs.length, shape.outputs.length);
     if (source === 'manual') { this.brainLabel = 'Manual control'; }
-    else if ((source === 'saved' || source === 'auto') && fits(a.savedBrain)) { g = a.savedBrain; this.brainLabel = 'Saved brain'; }
+    else if ((source === 'saved' || source === 'auto') && fits(a.savedBrain)) { g = a.savedBrain; this.brainLabel = 'Saved brain'; this.warnAbout(a.savedBrain!, a); }
     else if ((source === 'champion' || source === 'auto') && fits(champ)) { g = champ; this.brainLabel = 'Training champion'; }
+    else if (!outs.length) this.brainLabel = 'Timeline only';
+    else if (source === 'default' || (source === 'auto' && outs.some(x => x.defaultValue))) this.brainLabel = 'Default outputs';
     else { g = createMLP(shape.inputs, shape.outputs, shape.hidden, shape.activation, rng(p.training.seed)); this.brainLabel = 'Random (untrained) brain'; if (source !== 'random' && source !== 'auto') toast('No compatible trained brain yet; using a random brain.', 'info'); }
     try {
       const sim = new Sim(p, a.id, g, { episodeSeconds: p.training.episodeSeconds });
       if (source === 'manual') {
-        if (!(this.kind === 'preview' && this.brainLabel === 'Manual control' && this.manual.length === sim.actionLabels.length)) this.manual = new Array(sim.actionLabels.length).fill(0);
+        if (!(this.kind === 'preview' && this.brainLabel === 'Manual control' && this.manual.length === sim.actionLabels.length)) this.manual = outs.map(x => x.defaultValue);
         sim.manualActions = this.manual; sim.manualJoints = this.manualJoints;
       } else this.manualJoints = {};
       this.watchScore = null;
@@ -74,48 +93,82 @@ export class SimController {
     } catch (e) { toast((e as Error).message, 'error'); }
   }
 
+  private warned: Genome | null = null;
+  /** Say once what keeps a saved brain from doing what it learned: other sensors or actions, or another simulation. */
+  warnAbout(g: Genome, a: AgentDef) {
+    if (this.warned === g) return;
+    const bad = misfit(g, brainShape(a).inputs, brainShape(a).outputs);
+    if (bad) toast(`The saved brain may act differently: ${bad.text}`, 'warn', 8000);
+    else if ((g.simulation ?? 1) !== SIMULATION) toast(`The saved brain learned in simulation ${g.simulation ?? 1}; this is simulation ${SIMULATION}. It still runs, but it may score lower until it is trained further.`, 'info', 8000);
+    this.warned = g;
+  }
+
+  private items: WatchItem[] = []; // what is being watched, to start it again
   /** Watch genomes from training (best / random / all). */
   async watch(items: WatchItem[]) {
     await initPhysics();
     const p = store.project, a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
     if (!a || !items.length) { toast('Nothing to watch yet: train at least one generation.', 'info'); return; }
     try {
-      const sims = items.map(it => new Sim(p, a.id, it.genome, { seed: it.seed, jitter: a.spawn.jitter || (p.training.randomizeSpawn ? 0.25 : 0) }));
+      const sims = items.map(it => { const cfg = it.config ?? p.training; return new Sim(p, a.id, it.genome, { seed: it.seed, episodeSeconds: cfg.episodeSeconds, jitter: spawnJitter(a, cfg) }); });
       this.brainLabel = items.length === 1 ? items[0].label : `${items[0].gen === undefined ? '' : `Generation ${items[0].gen} · `}${items.length} agents`;
       this.watchScore = items.length === 1 ? items[0].score ?? null : null;
+      this.items = items;
       this.setSims(sims, 'watch');
     } catch (e) { toast((e as Error).message, 'error'); }
   }
 
   private setSims(sims: Sim[], kind: 'preview' | 'watch') {
     for (const s of this.sims) s.dispose();
+    store.playing = 0; // a run has a clock of its own
     this.sims = sims; this.kind = kind; this.paused = false; this.acc = 0; this.lastOutcome = ''; this.firedThresholds.clear();
-    this.vp.particles.clear(); this.clearExhaust();
-    this.vp.setSims(sims);
+    this.vp.particles.clear(); this.clearExhaust(); this.tape.clear(); this.record();
+    this.vp.setSims(sims, this.tape.shown);
     for (const s of sims.slice(0, 1)) this.handleEvents(s.events);
     store.emit('sim');
   }
 
   stop() {
     for (const s of this.sims) s.dispose();
-    this.sims = []; this.kind = 'none'; this.paused = false;
+    this.sims = []; this.kind = 'none'; this.paused = false; this.tape.clear();
     this.vp.setSims([]); this.vp.particles.clear(); this.clearExhaust(); this.vp.sync();
     store.emit('sim');
   }
-  restart() { if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : 'random'); }
-  togglePause() { if (this.active) { this.paused = !this.paused; store.emit('sim'); } }
-  stepOnce() { if (!this.active) return; this.paused = true; this.advance(); this.vp.updateSims(); store.emit('sim'); }
+  restart() {
+    if (this.kind === 'watch') this.watch(this.nextWatchProvider?.() ?? this.items); // after training has ended there is no newer generation
+    else if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : this.brainLabel === 'Default outputs' ? 'default' : 'random');
+  }
+  togglePause() {
+    if (this.paused && !this.lookingBack && this.sims.every(s => s.done)) this.restart(); // at the end there is nothing left to go on with
+    else if (this.active) { this.paused = !this.paused; store.emit('sim'); } }
+  /** Look at the moment before this one. */
+  stepBack() { const m = this.tape.shown; if (m && this.single) this.seek(m.t - this.sims[0].dt / 2); }
+  /** One step on: through what has been, then through what comes next. */
+  stepOnce() {
+    if (!this.active) return;
+    this.paused = true;
+    const { tape } = this; if (tape.at !== null) tape.at = tape.at + 1 < tape.list.length ? tape.at + 1 : null; else { this.advance(); if (!this.single) this.record(); }
+    this.show(); store.emit('sim');
+  }
 
   private advance() {
     let alive = false;
-    this.sims.forEach((s, i) => { if (!s.done) { s.step(); alive = true; if (i === 0) { this.handleEvents(s.events); this.emitExhaust(s); } } });
+    this.sims.forEach((s, i) => { if (!s.done) { s.step(); alive = true; if (i === 0) { this.handleEvents(s.events); this.emitExhaust(s); if (this.single) this.record(); } } });
     return alive;
   }
 
-  private tick(dt: number) {
-    this.updateParticles(dt);
-    if (!this.active) { this.playTimeline(dt); return; }
-    if (this.paused) return;
+  /** One frame further. Returns whether anything still moves, so that the view can rest when nothing does. */
+  private tick(dt: number): boolean {
+    const flying = this.updateParticles(dt);
+    if (!this.active) { this.playTimeline(dt); return flying || !!store.playing; }
+    if (this.paused) return false;
+    const { tape } = this;
+    if (tape.at !== null) { // play what has been, up to where the run stands
+      this.acc += dt * this.speed; const from = tape.list[tape.at].t, t = from + this.acc; tape.seek(t);
+      if (tape.at === null || tape.list[tape.at].t > from) this.acc = tape.at === null ? 0 : t - tape.list[tape.at].t;
+      if (tape.at === null && this.sims[0].done) this.paused = true;
+      this.show(); store.emit('sim'); return !this.paused;
+    }
     const step = this.sims[0].dt;
     this.acc += dt * this.speed;
     // capped: at most ~1/4 s of wall-clock work per frame worth of steps, so slow machines degrade gracefully
@@ -123,19 +176,27 @@ export class SimController {
     let n = 0, alive = true;
     while (this.acc >= step && n < maxSteps) { alive = this.advance(); this.acc -= step; n++; if (!alive) break; }
     if (n >= maxSteps) this.acc = 0;
-    this.vp.updateSims();
+    if (!this.single) this.record();
+    this.show();
     const s0 = this.sims[0];
     if (s0 && store.mode === 'animate') store.setFrame(Math.round(s0.frame()));
     if (!alive) {
       this.lastOutcome = s0.outcome;
-      if (this.kind === 'watch' && this.loopWatch && this.nextWatchProvider) { const next = this.nextWatchProvider(); if (next) { this.watch(next); return; } }
+      if (this.kind === 'watch' && this.loopWatch && this.nextWatchProvider) { const next = this.nextWatchProvider(); if (next) { this.watch(next); return true; } }
       this.paused = true;
     }
     store.emit('sim');
+    return !this.paused;
   }
 
   /** Animate mode playback without a simulation. */
   private tAcc = 0;
+  /** Play the timeline forward (1) or backward (-1), or stop it (0). Without a loop it starts over when it stands at the end of its way. */
+  play(dir: number) {
+    const a = store.project.animation; store.playing = dir; this.tAcc = 0;
+    if (dir && !a.loop && store.frame === (dir > 0 ? a.end : a.start)) store.setFrame(dir > 0 ? a.start : a.end);
+    store.emit('sim');
+  }
   private playTimeline(dt: number) {
     if (!store.playing) return;
     const a = store.project.animation;
@@ -146,6 +207,7 @@ export class SimController {
     if (f > a.end) { if (a.loop) f = a.start; else { f = a.end; store.playing = 0; } }
     if (f < a.start) { if (a.loop) f = a.end; else { f = a.start; store.playing = 0; } }
     store.setFrame(f);
+    if (!store.playing) store.emit('sim'); // it reached the end: the buttons show Play again
   }
 
   // ---------------- particles ----------------
@@ -153,13 +215,13 @@ export class SimController {
   private emitterPos(o: SceneObject): Vec3 {
     const p = store.project, at = o.emitter!.attach, sim = this.primary;
     if (at.kind === 'joint' && at.agentId) {
-      if (sim && sim.agent.id === at.agentId) return sim.bodyPos(at.id);
+      if (sim && sim.agent.id === at.agentId) return this.tape.shown?.bodies.get(at.id)?.p ?? sim.bodyPos(at.id);
       const a = p.agents.find(x => x.id === at.agentId); const f = a && forwardKinematics(a).get(at.id); if (f) return f.p;
     }
     if (at.kind === 'object' || at.kind === 'zone' || at.kind === 'vertex' || at.kind === 'face') {
       const t = p.objects.find(x => x.id === at.id);
       if (t) {
-        const tf = worldTransform(p, t), live = sim?.envTransforms().get(t.id);
+        const tf = worldTransform(p, t), live = sim && (this.tape.shown?.env ?? sim.envTransforms()).get(t.id);
         const base = live ? { ...tf, p: live.p, q: live.q as Quat } : tf;
         if ((at.kind === 'vertex' || at.kind === 'face') && t.mesh) {
           const idx = at.index ?? 0;
@@ -172,7 +234,8 @@ export class SimController {
     return worldTransform(p, o).p;
   }
 
-  private updateParticles(dt: number) {
+  /** Returns whether there is anything to move. */
+  private updateParticles(dt: number): boolean {
     const p = store.project, sources = new Map<string, { at: Vec3; continuous: boolean }>();
     const live = (this.active && !this.paused) || store.playing !== 0 || this.particlePreview;
     const frame = this.primary ? this.primary.frame() : store.frame;
@@ -186,6 +249,7 @@ export class SimController {
     this.vp.particles.update(this.paused ? 0 : dt * Math.min(this.speed, 4), sources);
     this.vp.exhaust.maxTotal = store.prefs.maxParticles;
     this.vp.exhaust.update(this.paused ? 0 : dt * Math.min(this.speed, 4), new Map());
+    return !this.paused && (this.particlePreview || this.vp.particles.total + this.vp.exhaust.total > 0);
   }
 
   private exhaustDefs = new Map<string, SceneObject>(); private exhaustAcc = new Map<string, number>();
@@ -212,7 +276,7 @@ export class SimController {
     if (!evs.length || !this.vp.overlays.particles) return;
     const p = store.project;
     for (const ev of evs) for (const o of p.objects) {
-      const e = o.emitter; if (o.type !== 'emitter' || !e || !o.visible) continue;
+      const e = o.emitter; if (o.type !== 'emitter' || !e || !isShown(p, o)) continue;
       const at = e.attach;
       let fire = false;
       if (ev.kind === 'particleAction') fire = ev.targetId === o.id;
@@ -230,10 +294,11 @@ export class SimController {
   /** Burst every 'generation' emitter (called by training when a generation completes). */
   generationBurst() {
     if (!this.vp.overlays.particles) return;
-    for (const o of store.project.objects) if (o.type === 'emitter' && o.emitter?.trigger === 'generation' && o.visible) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o));
+    for (const o of store.project.objects) if (o.type === 'emitter' && o.emitter?.trigger === 'generation' && isShown(store.project, o)) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o));
+    this.vp.request();
   }
 
-  previewBurst(o: SceneObject) { if (o.emitter) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o)); }
+  previewBurst(o: SceneObject) { if (o.emitter) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o)); this.vp.request(); }
 }
 
 const rotate = (q: Quat, v: Vec3): Vec3 => {

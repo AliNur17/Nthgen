@@ -7,14 +7,14 @@ import { rng } from '../src/util/math';
 import { defaultTraining, newAgent, newJoint, newProject } from '../src/model/defaults';
 import { deserialize, serialize, migrate, ImportError } from '../src/persistence/Serializer';
 import { evaluateTrack, setKey, shiftKeys, copyKeys, pasteKeys, rangeActive, scaleKeys, deleteKeys } from '../src/animation/Timeline';
-import { reparent, duplicateBranch, forwardKinematics, meshToSkeleton, validateSkeleton, SkeletonError, deleteJoint } from '../src/skeleton/Skeleton';
+import { reparent, duplicateBranch, forwardKinematics, meshToSkeleton, SkeletonError, deleteJoint } from '../src/skeleton/Skeleton';
 import { TEMPLATES } from '../src/templates/templates';
 import { zoneContains, polylineInfo } from '../src/scene/SceneUtil';
 import { quat } from '../src/util/math';
 
 describe('mesh editing', () => {
   it('builds valid primitives', () => {
-    for (const kind of ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as const) {
+    for (const kind of ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox', 'ramp', 'stairs', 'gap'] as const) {
       const m = M.primitiveMesh({ kind, size: [1, 1, 1], segments: 12 });
       expect(M.validate(m), kind).toEqual([]);
       expect(M.triangulate(m).length).toBeGreaterThan(0);
@@ -47,7 +47,7 @@ describe('mesh editing', () => {
     M.merge(m, [2, 3]); expect(M.validate(m)).toEqual([]); expect(m.V.length).toBe(7);
     const c = M.box(1, 1, 1); M.deleteVerts(c, [0]); expect(c.V.length).toBe(7); expect(c.F.length).toBe(3);
     const d = M.subdivide(M.box(1, 1, 1), null); const n = d.V.length; M.dissolve(d, [n - 1]); expect(d.V.length).toBe(n - 1);
-    const h = M.box(1, 1, 1, [0.5, 0, 0]); M.mirror(h, 0); expect(h.V.length).toBe(12); expect(h.F.length).toBe(12);
+    const h = M.box(1, 1, 1, [0.5, 0, 0]); M.mirror(h, 0); expect(h.V.length).toBe(12); expect(h.F.length).toBe(10); // the two faces on the mirror would be inside
     const f = M.box(1, 1, 1); const before = [...f.F[0]]; M.flip(f, [0]); expect(f.F[0]).toEqual(before.reverse());
     const prof: ReturnType<typeof M.box> = { V: [[0.5, 0, 0], [0.5, 1, 0]], E: [[0, 1]], F: [] };
     M.spin(prof, [0, 1], 1, 8); expect(prof.F.length).toBe(8); expect(M.validate(prof)).toEqual([]);
@@ -156,7 +156,6 @@ describe('skeleton', () => {
     const fk = forwardKinematics(a, { [h.id]: [90] });
     const kp = fk.get(k.id)!.p; // hip swung 90° about Z: knee moves from below to +X
     expect(kp[0]).toBeCloseTo(0.5); expect(kp[1]).toBeCloseTo(1);
-    expect(validateSkeleton(a).some(s => s.includes('no controllable'))).toBe(false);
     expect(() => deleteJoint(a, r.id)).toThrow(SkeletonError);
     deleteJoint(a, h.id); expect(a.joints.find(j => j.id === k.id)!.parentId).toBe(r.id);
   });

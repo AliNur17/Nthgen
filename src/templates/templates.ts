@@ -162,7 +162,7 @@ export const TEMPLATES: TemplateInfo[] = [
       const h = J(a, 'Hand', e, [1.1, 0, 0], { controlMode: 'stiff' });
       a.parts.push(Object.assign(newPart(h.id, 'sphere', [0.1, 0.1, 0.1], [0, 0, 0], '#ffcc55'), { name: 'Hand' }));
       a.actions = [newAction('jointTarget', [s.id], 'Shoulder'), newAction('jointTarget', [e.id], 'Elbow')];
-      const tgt = newZone('goal', [0.3, 0.6, 0.75], 'sphere'); tgt.name = 'Target'; tgt.transform.s = [0.25, 0.25, 0.25];
+      const tgt = newZone('goal', [0.3, 0.6, 0.75], 'sphere'); tgt.name = 'Target'; tgt.transform.s = [0.25, 0.25, 0.25]; tgt.zone!.body = h.id;
       a.sensors = [newSensor('jointAngle', 'Arm angles'), newSensor('jointVelocity', 'Arm speed'), Object.assign(newSensor('targetDistance', 'To target'), { jointId: h.id, targetId: tgt.id, range: 2 })];
       a.brain.hidden = [8];
       p.agents.push(a); p.objects.push(tgt);
