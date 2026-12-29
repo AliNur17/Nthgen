@@ -21,7 +21,7 @@ npm test             # unit + simulation tests (vitest)
 
 ### Publish it on GitHub Pages
 
-The workflow in `.github/workflows/pages.yml` tests, builds and publishes `dist/` on every push to `main`. The build uses relative paths, so it works at `https://<user>.github.io/<repo>/` with no config change.
+The workflow in `.github/workflows/pages.yml` tests, builds and publishes `dist/` on every push to `main`. The build uses relative paths, so it works at `https://<user>.github.io/<repo>/` with no config change. The workflow in `.github/workflows/check.yml` runs the tests and the build on every pull request, without publishing anything.
 
 1. On GitHub, open the repository → **Settings → Pages**. Under **Build and deployment**, set **Source** to **GitHub Actions**. Pages on a free plan needs a public repository.
 2. Commit and push to `main`:
