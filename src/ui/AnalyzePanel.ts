@@ -11,8 +11,9 @@ import { statsCSV } from '../persistence/csv';
 import type { Genome } from '../training/NeuralNetwork';
 import { cloneGenome, misfit } from '../training/NeuralNetwork';
 import { SIMULATION } from '../physics/Sim';
-import { addRun, agentOfRun, championSeed, deletedRuns, deleteRun, projectOfRun, renameRun, scoreAgain, simulationOf } from '../app/Runs';
-import { withCopies } from '../persistence/RunStorage';
+import { addRun, agentOfRun, championSeed, deletedRuns, deleteRun, projectOfRun, renameRun, scoreAgain, simulationOf, UNNAMED } from '../app/Runs';
+import { differences, partAt } from '../app/runDiff';
+import { sizeOfRuns, withCopies } from '../persistence/RunStorage';
 import { uid } from '../model/defaults';
 import type { TrainController } from './TrainPanel';
 import type { SimController } from '../app/SimController';
@@ -27,15 +28,19 @@ export class AnalyzePanel {
   private gen = -1;
   private compare = new Set<string>();
   private nn: NNView;
+  /** The projects the ticked runs were trained in; null for a run without a copy. */
+  private trained = new Map<string, Project | null>();
+  private space = { of: '', bytes: 0 };
   /** Open a project that is not stored yet. */
   openCopy: (p: Project) => void = () => {};
   constructor(private tc: TrainController, sim: SimController) {
     this.nn = new NNView(sim);
+    tc.onRecord = r => { if (r.of && this.compare.has(r.of)) this.compare.add(r.id); };
     store.on('training', () => { if (this.el.isConnected && this.source === 'session' && (this.gen === -1)) this.queue(); });
     store.on('project', () => { if (this.el.isConnected) this.queue(); });
   }
   /** Another project opens: show its own session, not a generation or run picked in the last one. */
-  reset() { this.source = 'session'; this.gen = -1; this.compare.clear(); this.nn.reset(); }
+  reset() { this.source = 'session'; this.gen = -1; this.compare.clear(); this.trained.clear(); this.nn.reset(); }
   /** What leaving the project would lose here, in words; empty when nothing. */
   get unsaved() { return this.nn.edited ? 'Your changes to a brain in Analyze are not saved. To keep them, choose Cancel, then “Save into agent” in Analyze.' : ''; }
   private pending = false; private lastRender = 0;
@@ -107,28 +112,53 @@ export class AnalyzePanel {
 
   private compareChart() {
     const runs = store.project.runs.filter(r => this.compare.has(r.id));
-    if (runs.length < 1) return h('div', { class: 'panel short' }, h('div', { class: 'chart-title' }, h('h2', {}, 'Compare runs')), h('p', { class: 'sec-help', style: 'padding:0' }, 'Tick two or more saved runs below to overlay their best fitness.'));
     // color follows the run's position in the project's run list, so toggling others never repaints it
     const all = store.project.runs;
+    if (runs.length < 1) return h('div', { class: 'panel short' }, h('div', { class: 'chart-title' }, h('h2', {}, 'Compare runs')), h('p', { class: 'sec-help', style: 'padding:0' }, 'Tick two or more saved runs below to overlay their best fitness and to see what was different.'),
+      all.length > 1 ? h('div', { class: 'btn-row' }, btn('Compare the last two', () => { for (const r of all.slice(-2)) this.compare.add(r.id); this.render(); }, { cls: 'small' })) : null);
     return h('div', { class: 'panel span2' }, lineChart('Best fitness: run comparison', runs.slice(0, 6).map(r => ({ name: r.name, values: r.stats.map(s => s.best), slot: all.indexOf(r) % 6, dash: DASH[all.indexOf(r) % 6] })), { xLabel: 'Generation', xOffset: 1, height: 180 }),
       runs.length > 6 ? note('Only the first six selected runs are drawn.', 'info') : null,
-      new Set(runs.map(simulationOf)).size > 1 ? note('These runs were scored by different versions of the simulation, so their heights cannot be compared. The list below says which version each run used.', 'warn') : null);
+      new Set(runs.map(simulationOf)).size > 1 ? note('These runs were scored by different versions of the simulation, so their heights cannot be compared. The list below says which version each run used.', 'warn') : null,
+      this.changes(runs.slice(0, 6)));
+  }
+
+  /** What was different between the ticked runs, and whether a repeated run went the same way. */
+  private changes(runs: SavedRun[]) {
+    if (runs.length < 2) return h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Tick another run to see what was different.');
+    const missing = runs.filter(r => !this.trained.has(r.id));
+    if (missing.length) { Promise.all(missing.map(async r => this.trained.set(r.id, await projectOfRun(r)))).then(() => this.queue()); return h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Reading what these runs were trained with…'); }
+    const rows = differences(runs.map(r => ({ config: r.config, simulation: simulationOf(r), project: this.trained.get(r.id)! }))), shown = rows.slice(0, 40), blind = runs.filter(r => !this.trained.get(r.id));
+    const same = runs.flatMap(r => { const of = r.of && runs.find(x => x.id === r.of); if (!of) return []; const at = partAt(of.stats, r.stats); return [note(at ? `“${r.name}” repeats “${of.name}”, but the scores differ from generation ${at} on.${r.skipped || of.skipped ? ' A generation was skipped in one of them.' : ''}` : `“${r.name}” repeats “${of.name}” with the same scores in every generation.`, at ? 'warn' : 'info')]; });
+    return h('div', { class: 'run-diff' }, h('h3', { class: 'field-label' }, 'What was different'), same,
+      rows.length ? h('div', { style: 'overflow:auto' }, h('table', { class: 'data-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Setting'), runs.map(r => h('th', {}, r.name)))),
+        h('tbody', {}, shown.map(d => h('tr', {}, h('td', {}, d.what), d.values.map(v => h('td', {}, v))))))) : h('p', { class: 'sec-help', style: 'padding:0' }, 'Nothing: the same settings and the same project.'),
+      rows.length > shown.length ? h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, `and ${rows.length - shown.length} more`) : null,
+      blind.length ? note(`${blind.map(r => `“${r.name}”`).join(', ')} ${blind.length === 1 ? 'was' : 'were'} saved without a copy of the project, so only the training settings are compared there.`, 'info') : null);
+  }
+
+  /** How much of the browser's storage the runs take, measured again when they have changed. */
+  private used() {
+    const p = store.project, of = p.id + p.runs.map(r => r.id + (r.changed ?? 0)).join();
+    if (this.space.of !== of) { this.space.of = of; sizeOfRuns(p.id).then(n => { if (this.space.bytes !== n) { this.space.bytes = n; if (this.el.isConnected) this.queue(); } }); }
+    const n = this.space.bytes; return n ? ` They take up ${n < 1e6 ? `${Math.ceil(n / 1e3)} KB` : `${(n / 1e6).toFixed(1)} MB`} in this browser.` : '';
   }
 
   private runsPanel() {
     const runs = store.project.runs, gone = deletedRuns(), old = runs.some(r => simulationOf(r) !== SIMULATION);
     const tool = (icon: string, title: string, fn: () => void, cls = '') => btn('', fn, { icon, iconOnly: true, cls: 'small ' + cls, title });
     return h('div', { class: 'panel span2' }, h('div', { class: 'chart-title' }, h('h2', {}, `Saved runs (${runs.length})`)),
-      !runs.length ? h('p', { class: 'sec-help', style: 'padding:0' }, 'Use “Save run…” in Train mode to keep a run for comparison.') : null,
+      !runs.length ? h('p', { class: 'sec-help', style: 'padding:0' }, 'Every training is kept here when it ends.') : h('p', { class: 'sec-help', style: 'padding:0 0 6px' }, `Every training is kept here when it ends: the last ${UNNAMED} without a name, and all that you give one.${this.used()}`),
       old ? note(`Runs marked “simulation ${Math.min(...runs.map(simulationOf))}” were scored by an earlier version of the simulation. Their scores cannot be compared with new ones; “Score again” runs their champion in the current version.`, 'info') : null,
-      h('div', { class: 'proj-list' }, runs.map(r => {
+      h('div', { class: 'proj-list' }, [...runs].reverse().map(r => { // the newest first
         const cb = h('input', { type: 'checkbox', checked: this.compare.has(r.id), 'aria-label': `Compare ${r.name}` });
         listen(cb, 'change', e => { (e.currentTarget as HTMLInputElement).checked ? this.compare.add(r.id) : this.compare.delete(r.id); this.render(); });
-        const best = r.stats.length ? Math.max(...r.stats.map(s => s.best)) : 0, sim = simulationOf(r), again = r.again?.find(s => s.simulation === SIMULATION);
+        const best = r.stats.length ? Math.max(...r.stats.map(s => s.best)) : 0, sim = simulationOf(r), again = r.again?.find(s => s.simulation === SIMULATION), of = runs.find(x => x.id === r.of);
         return h('div', { class: 'proj-item', 'data-key': r.id }, cb,
           h('div', { class: 'nm', onclick: () => { this.source = r.id; this.gen = -1; this.render(); } }, h('strong', {}, r.name),
-            h('span', {}, `${r.algorithm.toUpperCase()} · ${r.stats.length} generation${r.stats.length === 1 ? '' : 's'} · best ${best.toFixed(2)}${sim === SIMULATION ? '' : ` in simulation ${sim}`}${again ? `, scored again: ${again.fitness.toFixed(2)}` : ''} · pop ${r.config.populationSize} · ${new Date(r.created).toLocaleString()}`)),
+            h('span', {}, `${r.auto ? 'no name yet · ' : ''}${of ? `repeats “${of.name}” · ` : ''}${r.algorithm.toUpperCase()} · ${r.stats.length} generation${r.stats.length === 1 ? '' : 's'} · best ${best.toFixed(2)}${sim === SIMULATION ? '' : ` in simulation ${sim}`}${again ? `, scored again: ${again.fitness.toFixed(2)}` : ''} · pop ${r.config.populationSize} · ${new Date(r.created).toLocaleString()}`)),
           sim !== SIMULATION && r.champion && !again ? btn('Score again', () => tell(scoreAgain(r).then(f => toast(`The champion of “${r.name}” scores ${f.toFixed(2)} in the current simulation.`, 'success'))), { cls: 'small', title: 'Run this champion once in the current version of the simulation' }) : null,
+          r.simulation === undefined ? null : tool('rotate', 'Train this run again, with its project and settings as they were', () => { this.compare.add(r.id); tell(this.tc.again(r)); }),
           tool('edit', 'Rename', async () => { const n = await promptDialog('Rename run', 'Name', r.name); if (n) await renameRun(r, n); }),
           tool('brain', 'Load this run’s champion into the agent', () => guard(() => this.loadChampion(r))),
           r.simulation === undefined ? null : tool('open', 'Open the project as it was when this run was trained', () => tell(this.openProject(r))),

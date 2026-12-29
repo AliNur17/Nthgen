@@ -49,6 +49,9 @@
 .data-table th, .data-table td { padding: 2px 6px; text-align: right; border-bottom: 1px solid var(--line); }
 .data-table th { color: var(--text-2); position: sticky; top: 0; background: var(--bg-1); font-weight: 600; }
 .data-table th:first-child, .data-table td:first-child { text-align: left; }
+.run-diff { display: grid; gap: 6px; margin-top: 10px; }
+.run-diff .data-table { font-family: inherit; font-variant-numeric: tabular-nums; }
+.run-diff .data-table th:not(:first-child), .run-diff .data-table td:not(:first-child) { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .hbars { display: grid; gap: 3px; }
 .bar-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) 58px; gap: 6px; align-items: center; font-size: var(--fs-s); }
 .bar-label { color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

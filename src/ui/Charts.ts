@@ -39,7 +39,7 @@ export function lineChart(title: string, series: Series[], opts: { height?: numb
   const body = h('div', {});
   wrap.append(body);
   const render = () => {
-    W = Math.max(200, Math.round(wrap.clientWidth || W));
+    W = Math.max(200, Math.round(body.clientWidth || W));
     // each line's end carries its name, so colour is never the only way to tell lines apart; a narrow chart leaves that to the legend
     const named = (x: Series) => `${short(x.name)} ${last(x)}`;
     endText = series.length > 1 && margin(named) < W * 0.3 ? named : last; R = margin(endText);
@@ -103,7 +103,8 @@ export function lineChart(title: string, series: Series[], opts: { height?: numb
   };
   render();
   let lastW = 0;
-  new ResizeObserver(() => { const w = Math.round(wrap.clientWidth); if (w && Math.abs(w - lastW) > 8) { lastW = w; render(); } }).observe(wrap);
+  // the drawing is measured, not the frame: when the frame's button has the focus, an update keeps the old frame and puts the new drawing in it (patch)
+  new ResizeObserver(() => { const w = Math.round(body.clientWidth); if (w && Math.abs(w - lastW) > 8) { lastW = w; render(); } }).observe(body);
   return wrap;
 }
 

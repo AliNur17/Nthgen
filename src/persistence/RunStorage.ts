@@ -76,6 +76,15 @@ export async function deleteRuns(pid: string) {
   for (const k of [...kept.keys()]) if (k.startsWith(pid + '/')) kept.delete(k);
   try { await db.tx('readwrite', s => { for (const name of [RUNS, COPIES, DELETED]) s(name).delete(all(pid)); }); } catch (e) { if (db.open) throw e; }
 }
+/** How many characters the runs of a project take up in the database; one is about a byte. */
+export async function sizeOfRuns(pid: string): Promise<number> {
+  try {
+    return await db.tx<number>('readonly', (s, result) => {
+      let n = 0;
+      for (const name of [RUNS, COPIES]) { const q = s(name).openCursor(all(pid)); q.onsuccess = () => { const c = q.result; if (!c) return result(n); n += (typeof c.value === 'string' ? c.value : JSON.stringify(c.value)).length; c.continue(); }; }
+    });
+  } catch { return 0; }
+}
 /** How many runs each project has, from the keys alone. `withProject` lists the ids of the runs stored with a project. */
 export async function countRuns(): Promise<(pid: string, withProject: string[]) => number> {
   let held: string[] = [], gone = new Set<string>();

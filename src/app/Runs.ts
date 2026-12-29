@@ -14,7 +14,11 @@ export const forgetDeletedRuns = () => { deleted = []; };
 
 /** The run is stored with the project, or belongs to a project that was never saved: then Save is needed to keep it. */
 async function done(p: Project, safe: boolean) {
-  if (store.project.id === p.id) { if (!safe || store.savedAt === undefined) store.markUnsaved(); store.emit('project'); }
+  if (store.project.id === p.id) {
+    if (!safe) store.markUnsaved();
+    else if (store.savedAt === undefined) { store.dirty = true; store.emit('saved'); } // no change of the project: a save that is under way still leaves nothing unsaved
+    store.emit('project');
+  }
   return safe && store.savedAt !== undefined;
 }
 const write = async (run: SavedRun) => { const p = store.project; run.changed = Date.now(); return done(p, await keepRun(p.id, run)); };
@@ -25,7 +29,20 @@ export async function addRun(run: SavedRun) {
   store.project.runs = [...store.project.runs, run].sort((a, b) => a.created - b.created);
   return write(run);
 }
-export function renameRun(run: SavedRun, name: string) { run.name = name; return write(run); }
+/** Every training that ends is kept. Of those without a name only the last ones stay, so that they do not fill the browser's storage. */
+export const UNNAMED = 20;
+/** Keep a run that nobody asked to keep. False, and nothing is added, when the browser has no room or no database for it. */
+export async function recordRun(run: SavedRun) {
+  const p = store.project;
+  run.auto = true; run.name = `Run ${1 + Math.max(0, ...p.runs.map(r => +(/^Run (\d+)$/.exec(r.name)?.[1] ?? 0)))}`; run.changed = Date.now();
+  if (!(await keepRun(p.id, run))) return false;
+  for (const q of new Set([p, store.project])) if (q.id === p.id && !q.runs.some(r => r.id === run.id)) q.runs = [...q.runs, run]; // the project may have been opened anew meanwhile
+  const unnamed = p.runs.filter(r => r.auto);
+  for (const old of unnamed.slice(0, Math.max(0, unnamed.length - UNNAMED))) { p.runs = p.runs.filter(r => r !== old); await dropRun(p.id, old.id); }
+  await done(p, true);
+  return true;
+}
+export function renameRun(run: SavedRun, name: string) { run.name = name; delete run.auto; return write(run); }
 export async function deleteRun(run: SavedRun) {
   const p = store.project;
   p.runs = p.runs.filter(r => r !== run); deleted.push(run);

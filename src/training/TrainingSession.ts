@@ -5,7 +5,7 @@ import { createEvolver, type Evolver } from './Evolution';
 import { cloneGenome, compatible, type Genome } from './NeuralNetwork';
 import { brainShape } from '../agents/AgentIO';
 import { evaluate, spawnJitter, type EpisodeResult } from './Episode';
-import { initPhysics } from '../physics/Sim';
+import { initPhysics, SIMULATION } from '../physics/Sim';
 
 export type TrainState = 'idle' | 'running' | 'paused' | 'stopped' | 'finished' | 'error';
 export interface Individual { genome: Genome; result: EpisodeResult; seed: number }
@@ -27,12 +27,16 @@ export class TrainingSession {
   project!: Project;
   cfg!: TrainingConfig;
   private skipRequested = false;
+  /** Some generation was cut short, so the same settings can give other results next time. */
+  skipped = false;
+  /** Generations to train; 0 = until stopped. */
+  limit = 0;
 
   get running() { return this.state === 'running'; }
   /** The generation to name, counted from 1: the one in progress, else the last that finished. */
   get shownGen() { return this.gen + (this.state === 'running' || this.state === 'paused' ? 1 : 0); }
 
-  start(project: Project, seed?: Genome | null) {
+  start(project: Project, seed?: Genome | null, limit = project.training.generations) {
     this.stopWorkers();
     this.project = structuredClone({ ...project, runs: [] });
     this.cfg = { ...project.training };
@@ -41,10 +45,11 @@ export class TrainingSession {
     if (!this.cfg.populationSize || this.cfg.populationSize < 2) throw new Error('Training cannot begin until a population size of at least 2 is set.');
     if (this.cfg.algorithm === 'es' && !(this.cfg.mutationAmount > 0)) throw new Error('The evolution strategy cannot work without noise: set Noise (σ) above 0, for example to 0.1.');
     if (this.cfg.algorithm === 'es' && this.cfg.populationSize < 3) throw new Error('The evolution strategy needs a population of at least 3: the current brain and two variations of it.');
-    this.cfg.agentId = agent.id;
+    this.cfg.agentId = agent.id; this.limit = limit; this.skipped = false;
     const shape = brainShape(agent);
     if (!shape.outputs.length) throw new Error('This agent has no enabled actions, so there is nothing to learn.');
     const s = seed && compatible(seed, shape.inputs.length, shape.outputs.length) ? seed : null;
+    if (s && s !== agent.savedBrain) this.project.agents.find(a => a.id === agent.id)!.savedBrain = { ...cloneGenome(s), simulation: SIMULATION }; // the copy says what training started from
     this.evolver = createEvolver(this.cfg, shape, s ?? undefined);
     this.gen = 0; this.stats = []; this.champion = null; this.lastGeneration = []; this.error = '';
     const n = this.cfg.workers || Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
@@ -88,7 +93,7 @@ export class TrainingSession {
 
   private runGeneration() {
     if (this.state !== 'running') return;
-    if (this.cfg.generations > 0 && this.gen >= this.cfg.generations) { this.state = 'finished'; this.stopWorkers(); this.onUpdate(); return; }
+    if (this.limit > 0 && this.gen >= this.limit) { this.state = 'finished'; this.stopWorkers(); this.onUpdate(); return; }
     const pop = this.evolver.population, job = ++this.job, seedBase = this.seedBase(), jitter = this.jitter();
     this.pending = { results: new Array(pop.length).fill(null), left: pop.length, seedBase, t0: performance.now() };
     if (this.useWorkers && this.workers.length) {
@@ -122,7 +127,7 @@ export class TrainingSession {
   private completeIfDone(): boolean {
     const p = this.pending;
     if (!p || (p.left > 0 && !(this.skipRequested && p.left < p.results.length))) return false; // skipping waits for one result, so that a tested brain wins
-    this.skipRequested = false;
+    this.skipRequested = false; if (p.left > 0) this.skipped = true;
     this.pending = null; this.job++;
     const run = this.evolver.population.map((genome, i) => ({ genome, result: p.results[i] })).filter((x): x is { genome: Genome; result: EpisodeResult } => !!x.result);
     const results = run.map(x => x.result), scores = results.map(r => r.fitness), worst = Math.min(...scores), below = worst - (Math.max(...scores) - worst) * 0.01 - 1e-6;

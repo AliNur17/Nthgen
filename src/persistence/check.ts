@@ -12,7 +12,7 @@ const isId = (x: unknown): x is string => typeof x === 'string' && x !== '';
 const isVec = (x: unknown): x is Vec3 => Array.isArray(x) && x.length === 3 && x.every(isNum);
 
 const WORDS: Record<string, string> = { p: 'position', r: 'rotation', s: 'scale', episodeSeconds: 'episode length', populationSize: 'population', physicsHz: 'physics rate', fps: 'frame rate', V: 'points' };
-const words = (key: string) => WORDS[key] ?? key.replace(/[A-Z]/g, c => ' ' + c.toLowerCase());
+export const words = (key: string) => WORDS[key] ?? key.replace(/[A-Z]/g, c => ' ' + c.toLowerCase());
 
 class Checker {
   at = ''; // the thing being checked, in the user's words
@@ -192,6 +192,7 @@ function run(c: Checker, x: Raw): SavedRun | null {
   return c.fill<SavedRun>(x, { id: '', name: 'Run', created: 0, algorithm: 'ga', config: defaultTraining(), stats: [], champion: null, championFitness: 0 }, 'run', {
     // the project copy is checked when it is used (RunStorage.projectOf)
     project: v => (isObj(v) ? (v as unknown as Project) : c.bad('project copy', undefined)), simulation: (v, w) => c.num(v, 1, w, 1), championSeed: (v, w) => c.num(v, 0, w), changed: (v, w) => c.num(v, 0, w),
+    auto: (v, w) => c.like(v, false, w), of: v => (isId(v) ? v : undefined), skipped: (v, w) => c.like(v, false, w),
     again: (v, w) => c.list(v, w, s => (isObj(s) && isNum(s.simulation) && isNum(s.fitness) && isNum(s.at) ? (s as unknown as NonNullable<SavedRun['again']>[number]) : c.bad(w, null))),
     name: v => c.name(v, 'Run'), algorithm: (v, w) => c.one(v, ALGORITHMS, 'ga', w), config: v => training(c, v), champion: v => genome(c, v, 'champion brain'),
     stats: v => c.list(v, 'results', s => (isObj(s) ? c.fill<SavedRun['stats'][number]>(s, { ...NO_STATS, breakdown: {}, bestBreakdown: {}, failures: {}, histogram: [], actionActivity: [], sensorActivity: [] }, 'results', { breakdown: rec, bestBreakdown: rec, failures: rec, histogram: nums, actionActivity: nums, sensorActivity: nums }) : c.bad('results', null))),

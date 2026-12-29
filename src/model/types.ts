@@ -292,6 +292,12 @@ export interface SavedRun {
   project?: Project;
   /** When it was last changed after it was saved, to tell two copies apart. */
   changed?: number;
+  /** Kept by itself when its training ended, and not named since. Only the last of these are kept. */
+  auto?: boolean;
+  /** The run this one repeats. */
+  of?: ID;
+  /** A generation was cut short, so another training with the same settings can go differently from there on. */
+  skipped?: boolean;
   /** What the champion scores in later versions of the simulation. */
   again?: { simulation: number; fitness: number; at: number }[];
 }
