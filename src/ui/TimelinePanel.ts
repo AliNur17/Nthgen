@@ -2,9 +2,10 @@
 import { h, icon, btn, guard, toast, promptDialog, numInput, type NumOpts } from './dom';
 import { menuItem, menuSep, popover } from './menu';
 import { store } from '../app/Store';
+import type { Command } from '../app/Commands';
 import { setKey, deleteKeys, shiftKeys, scaleKeys, copyKeys, pasteKeys, describeTarget, type KeyRef, type Clipboard } from '../animation/Timeline';
 import { LIMITS, newRange, uid } from '../model/defaults';
-import { objectOf, agentOf } from '../app/Ops';
+import { objectOf, agentOf, deleteSelection } from '../app/Ops';
 import { jointById } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
 import type { SimController } from '../app/SimController';
@@ -51,7 +52,6 @@ export class TimelinePanel {
     this.canvas.addEventListener('pointerup', e => this.up(e));
     this.canvas.addEventListener('dblclick', e => this.dbl(e));
     this.canvas.addEventListener('wheel', e => this.wheel(e), { passive: false });
-    this.canvas.addEventListener('keydown', e => this.key(e));
     this.renderTracks();
   }
   private queue() { if (this.pending) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; this.timeEl.textContent = this.timeText(); this.draw(); }); }
@@ -164,16 +164,17 @@ export class TimelinePanel {
     if (e.button === 1) { this.drag = { kind: 'pan', x0: x, y0: y, f0: this.view0 }; return; }
     if (y < RULER) {
       const m = this.hitMarker(x);
-      if (m && !e.shiftKey) { store.select({ kind: 'marker', id: m.id }); this.drag = { kind: 'marker', x0: x, y0: y, f0: m.frame, id: m.id, moved: 0 }; return; }
+      if (m && !e.shiftKey) { this.selKeys = []; store.select({ kind: 'marker', id: m.id }); this.drag = { kind: 'marker', x0: x, y0: y, f0: m.frame, id: m.id, moved: 0 }; return; }
       this.drag = { kind: 'scrub', x0: x, y0: y, f0: f }; store.setFrame(f); return;
     }
     if (y < RULER + RANGE_ROW) {
       const hit = this.hitRange(x);
-      if (hit) { store.select({ kind: 'range', id: hit.r.id }); this.drag = { kind: hit.part, x0: x, y0: y, f0: f, id: hit.r.id, orig: [hit.r.start, hit.r.end], moved: 0 }; }
+      if (hit) { this.selKeys = []; store.select({ kind: 'range', id: hit.r.id }); this.drag = { kind: hit.part, x0: x, y0: y, f0: f, id: hit.r.id, orig: [hit.r.start, hit.r.end], moved: 0 }; }
       return;
     }
     const k = this.hitKey(x, y);
     if (k) {
+      if (store.active?.kind === 'marker' || store.active?.kind === 'range') store.select(null); // Delete means the keys from here on
       if (e.shiftKey || e.ctrlKey) { this.selKeys = this.isSel(k.trackId, k.frame) ? this.selKeys.filter(s => !(s.trackId === k.trackId && s.frame === k.frame)) : [...this.selKeys, k]; }
       else if (!this.isSel(k.trackId, k.frame)) this.selKeys = [k];
       this.drag = { kind: 'keys', x0: x, y0: y, f0: f, id: k.trackId, moved: 0 };
@@ -242,15 +243,20 @@ export class TimelinePanel {
     else { const max = Math.max(0, this.tracks().length * ROW - (this.canvas.clientHeight - RULER - RANGE_ROW)); this.scrollY = Math.max(0, Math.min(max, this.scrollY + e.deltaY)); this.renderTracks(); }
     this.draw();
   }
-  private key(e: KeyboardEvent) {
-    const a = store.project.animation;
-    const ctrl = e.ctrlKey || e.metaKey;
-    if (e.key === 'Delete' || e.key === 'Backspace' || e.key === 'x' || e.key === 'X') { if (ctrl) return; e.stopPropagation(); e.preventDefault(); const free = this.freeKeys(); if (free.length) guard(() => store.commit('Delete keyframes', pr => { deleteKeys(pr.animation, free); })); return; }
-    if (ctrl && e.key.toLowerCase() === 'c') { e.preventDefault(); e.stopPropagation(); if (this.selKeys.length) { this.clip = copyKeys(a, this.selKeys); toast(`Copied ${this.selKeys.length} keyframe(s).`, 'info', 1500); } return; }
-    if (ctrl && e.key.toLowerCase() === 'v') { e.preventDefault(); e.stopPropagation(); const c = this.clip; if (c) guard(() => store.commit('Paste keyframes', pr => { this.selKeys = pasteKeys(pr.animation, c, store.frame); })); return; }
-    if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); e.stopPropagation(); if (this.selKeys.length) { const c = copyKeys(a, this.selKeys); guard(() => store.commit('Duplicate keyframes', pr => { this.selKeys = pasteKeys(pr.animation, c, store.frame); })); } return; }
-    if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); e.stopPropagation(); this.selKeys = this.tracks().flatMap(t => t.keys.map(k => ({ trackId: t.id, frame: k.frame }))); this.draw(); return; }
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); const d = e.key === 'ArrowLeft' ? -1 : 1; if (e.altKey && this.selKeys.length) this.moveKeys('Nudge keyframes', d); else store.setFrame(store.frame + d); }
+  /** The timeline's own keys: they act on keyframes, markers and ranges, and the scene never hears them while the timeline has the focus. */
+  commands(): Command[] {
+    const own = (id: string, label: string, keys: string, run: () => void, enabled: () => boolean): Command => ({ id: 'keys.' + id, label, group: 'Timeline', keys, run, enabled: () => store.mode === 'animate' && enabled(), where: 'timeline' });
+    const some = () => this.selKeys.length > 0, flag = () => store.active?.kind === 'marker' || store.active?.kind === 'range', copied = () => copyKeys(store.project.animation, this.selKeys);
+    const paste = (label: string, c: typeof this.clip) => store.commit(label, pr => { this.selKeys = pasteKeys(pr.animation, c!, store.frame); });
+    return [
+      own('delete', 'Delete keyframes, marker or time range', 'Delete / Backspace / X', () => { if (!some()) { deleteSelection(); return; } const free = this.freeKeys(); if (free.length) store.commit('Delete keyframes', pr => { deleteKeys(pr.animation, free); }); }, () => some() || flag()),
+      own('copy', 'Copy keyframes', 'Ctrl+C', () => { this.clip = copied(); toast(`Copied ${this.selKeys.length} keyframe(s).`, 'info', 1500); }, some),
+      own('paste', 'Paste keyframes', 'Ctrl+V', () => paste('Paste keyframes', this.clip), () => !!this.clip),
+      own('duplicate', 'Duplicate keyframes', 'Ctrl+D', () => paste('Duplicate keyframes', copied()), some),
+      own('selectAll', 'Select all keyframes', 'Ctrl+A', () => { this.selKeys = this.tracks().flatMap(t => t.keys.map(k => ({ trackId: t.id, frame: k.frame }))); this.draw(); }, () => true),
+      own('back', 'Move keyframes one frame back', 'Alt+ArrowLeft', () => this.moveKeys('Nudge keyframes', -1), some),
+      own('forth', 'Move keyframes one frame forth', 'Alt+ArrowRight', () => this.moveKeys('Nudge keyframes', 1), some),
+    ];
   }
 
   // ---------------- actions ----------------

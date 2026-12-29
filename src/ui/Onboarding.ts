@@ -21,7 +21,7 @@ export function startTour(onDone: () => void = () => {}) {
   const card = h('div', { class: 'tour-card', role: 'dialog', 'aria-live': 'polite', 'aria-label': 'Tour' });
   const startMode = store.mode;
   const end = () => { ring.remove(); card.remove(); document.removeEventListener('keydown', key, true); store.prefs.tutorialDone = true; store.savePrefs(); if (store.mode !== startMode) store.setMode(startMode === 'project' ? 'build' : startMode); onDone(); };
-  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); end(); } else if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); go(i + 1); } else if (e.key === 'ArrowLeft') { e.stopPropagation(); go(i - 1); } };
+  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); end(); } else if (e.key === 'ArrowRight' || (e.key === 'Enter' && !card.contains(e.target as Node))) { e.preventDefault(); e.stopPropagation(); go(i + 1); } else if (e.key === 'ArrowLeft') { e.stopPropagation(); go(i - 1); } };
   const go = (n: number) => {
     if (n >= STEPS.length) { end(); return; }
     i = Math.max(0, n);

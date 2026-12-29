@@ -78,7 +78,7 @@ export class App {
       h('div', { id: 'left' }, new Hierarchy().el, this.test.el), this.test.caption, new AxisBall(this.vp).el, this.side,
       h('div', { id: 'dock' }, this.guide, this.options, toolbar.el), h('div', { id: 'corner' }, this.alerts, viewBtn));
     this.root.append(this.topBar(), main, this.bottom);
-    this.cmds.bindKeyboard();
+    this.cmds.add(...this.timeline.commands()); this.cmds.bindKeyboard();
 
     // viewport <-> store
     store.on('project', () => { this.vp.sync(); this.tools.attachGizmo(); this.refreshChrome(); });
@@ -323,6 +323,7 @@ export class App {
       checkField('Snap to grid', pr.snap, v => { pr.snap = v; save(); }),
       numField('Grid size', pr.gridSize, v => { pr.gridSize = v; save(); }, { min: 0.01, step: 0.05, unit: 'm' }),
       numField('Max particles', pr.maxParticles, v => { pr.maxParticles = v; save(); }, { min: 100, max: LIMITS.particles[1], int: true, step: 500, help: 'Global cap on live particles for performance.' }),
+      checkField('Single-key shortcuts', pr.singleKeys, v => { pr.singleKeys = v; save(); }, { help: 'Letters and digits work in the 3D view, such as G for Move. Ctrl, Alt and function keys always work.' }),
       checkField('Recovery copy', pr.autosave, v => { pr.autosave = v; save(); }, { help: 'Keep a recovery copy of unsaved changes in case the page closes unexpectedly.' }),
     ], [{ label: 'Close', cls: 'primary' }]);
   }
@@ -364,7 +365,7 @@ export class App {
     // mesh-edit commands first so their keys win while editing
     c.add(...Object.entries(meshOps).map(([k, o]) => ({ id: 'mesh.' + k, label: o.label, group: 'Mesh edit', keys: o.keys, run: o.run, enabled: edit })));
     c.add(
-      { id: 'mesh.toggle', label: 'Toggle edit mode', group: 'Mesh edit', keys: 'Tab', run: toggleEditMode, enabled: () => !!store.meshSel || (store.active?.kind === 'object' && Ops.objectOf(store.active.id)?.type === 'mesh') },
+      { id: 'mesh.toggle', label: 'Toggle edit mode', group: 'Mesh edit', keys: 'Tab', where: 'view', run: toggleEditMode, enabled: () => !!store.meshSel || (store.active?.kind === 'object' && Ops.objectOf(store.active.id)?.type === 'mesh') },
       { id: 'mesh.vertex', label: 'Point select', group: 'Mesh edit', keys: '1', run: () => setSelectMode('vertex'), enabled: edit },
       { id: 'mesh.edge', label: 'Edge select', group: 'Mesh edit', keys: '2', run: () => setSelectMode('edge'), enabled: edit },
       { id: 'mesh.face', label: 'Face select', group: 'Mesh edit', keys: '3', run: () => setSelectMode('face'), enabled: edit },
