@@ -25,7 +25,7 @@ import { nextStep } from './guide';
 import { ops as meshOps, setSelectMode, toggleEditMode, exitEditMode } from '../editor/MeshEditOps';
 import { EdgePanel } from '../ui/EdgePanel';
 import { Sheet, STOPS, type SheetTab } from '../ui/Sheet';
-import { isPhone, largerScreen, onPhone } from '../ui/phone';
+import { isPhone, isTouch, largerScreen, onPhone } from '../ui/phone';
 import { PRECISE } from '../ui/dock';
 import { setupIssues } from '../agents/Setup';
 import { pickAnyFile } from '../persistence/ProjectStorage';
@@ -295,7 +295,7 @@ export class App {
     let text = '', error = false, action: HTMLElement | null = null, progress: HTMLElement | null = null;
     const errs = store.mode !== 'project' && store.mode !== 'build' ? setupIssues(p, a, store.mode === 'train' ? 'train' : 'preview').filter(i => i.level === 'error') : [];
     if (document.querySelector('.tour-card')) text = '';
-    else if (store.meshSel) text = 'Editing points: click or drag a box to select, then use the panel on the right. Tab to finish.';
+    else if (store.meshSel) text = 'Editing points: click or drag a box to select, then use the panel on the right. Press Tab or Done to finish.';
     else if (t.isDrawing && t.draft.length) text = `${t.draft.length} point${t.draft.length > 1 ? 's' : ''}. ${t.draft.length > 2 ? 'Click the first point to close the shape, or Finish.' : 'Go on, or Finish.'}`;
     else if (t.tool === 'points') text = 'Click to place points, or type exact coordinates.';
     else if (t.tool === 'lines') text = 'Click to place connected points.';
@@ -325,6 +325,7 @@ export class App {
       else if (!p.agents.length && isPhone()) { text = 'There is no agent yet. Start from a template.'; action = btn('Templates', () => this.cmds.run('file.new'), { cls: 'small' }); }
       else if (!p.agents.length) { text = 'Next, build an agent.'; action = btn('Joint tool', () => { store.setMode('rig'); this.tools.setTool('joint'); }, { cls: 'small' }); }
     }
+    if (isTouch()) text = text.replace(/\bClick\b/g, 'Tap').replace(/\bclick\b/g, 'tap');
     this.guide.className = 'guide' + (error ? ' error' : '');
     this.guide.hidden = !text;
     if (text && text !== this.guideSaid) say(this.guideSaid = text); // only when it is new: this is drawn again after every change
@@ -406,6 +407,8 @@ export class App {
       h('div', { class: 'btn-row', style: 'margin-bottom:12px' }, btn('Take the tour', () => { m.close(); this.tour(); }, { icon: 'help', cls: 'primary' }), btn('Command palette', () => { m.close(); this.cmds.palette(); }, { icon: 'cmd' })),
       h('h3', { style: 'margin:8px 0 4px' }, 'Mouse'),
       h('table', { class: 'data-table' }, h('tbody', {}, [['Left click', 'Select (Shift adds to selection)'], ['Left drag / middle drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom toward the cursor'], ['Double-click', 'Fly to an object, or to a spot on the ground'], ['Right-click', 'Menu: focus, views, duplicate, hide, delete'], ['Axis ball', 'Drag to orbit; click an axis to look along it, again for the other side'], ['Left drag (Box select tool, mesh edit mode)', 'Box select'], ['Alt + left drag', 'Orbit in any tool'], ['Ctrl while dragging a handle', 'Turns Snap off, or on if it is off'], ['Timeline: Ctrl + wheel', 'Zoom time; Shift + wheel scrolls']].map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))),
+      h('h3', { style: 'margin:12px 0 4px' }, 'Touch'),
+      h('table', { class: 'data-table' }, h('tbody', {}, [['Tap', 'Select'], ['One finger', 'Orbit; draws with a drawing tool'], ['Two fingers', 'Zoom, and move sideways'], ['Hold still', 'Menu: focus, views, duplicate, hide, delete'], ['Tap twice', 'Fly to an object, or to a spot on the ground'], ['Timeline: two fingers', 'Zoom and move the time']].map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))),
       ...[...groups].map(([g, cs]) => h('div', {}, h('h3', { style: 'margin:12px 0 4px' }, g), h('table', { class: 'data-table' }, h('tbody', {}, cs.map(c => h('tr', {}, h('td', {}, c.label), h('td', {}, h('kbd', {}, c.keys!)))))))),
       h('p', { style: 'margin-top:12px;color:var(--text-2)' }, `Nthgen Lab · project schema v${SCHEMA_VERSION} · projects are stored in this browser (IndexedDB). Export files to back them up or move them.`),
     ], [{ label: 'Close', cls: 'primary' }], { wide: true });

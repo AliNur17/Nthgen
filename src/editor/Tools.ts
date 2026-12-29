@@ -32,17 +32,36 @@ export class Tools {
   /** A right-click: a right press that was not a pan. */
   onContext: (e: PointerEvent) => void = () => {};
 
+  /** The fingers on the view. One works like the left mouse button, and held still like the right one. A second one takes back what the first began: two move the camera. */
+  private fingers = new Set<number>(); private hold = 0;
+  /** Fingers that came while another one holds a handle: they do nothing until they are lifted. */
+  private idle = new Set<number>();
+  private takeBack() { clearTimeout(this.hold); this.press = this.down = this.stroke = null; this.boxEl?.remove(); this.boxEl = null; this.drawPreview(); }
+  private finger(e: PointerEvent) {
+    this.fingers.add(e.pointerId); if (this.fingers.size > 1) { this.takeBack(); return; }
+    clearTimeout(this.hold); if (this.tool === 'freehand' || this.tool === 'objective') return; // there a finger may rest before it draws
+    this.hold = window.setTimeout(() => { if (this.gizmoStart || this.boxEl) return; this.takeBack(); this.onContext(e); }, 500);
+  }
+
   constructor(private vp: Viewport) {
     const el = vp.renderer.domElement;
     // Left-drag orbits unless dragging means something in the current tool; Alt+left-drag always does.
     // Runs before OrbitControls via capture.
     vp.host.addEventListener('pointerdown', e => {
       if (e.target !== el) return;
+      if (e.pointerType === 'touch') {
+        if (this.gizmoStart && this.fingers.size) { this.idle.add(e.pointerId); e.stopPropagation(); return; }
+        this.finger(e); if (this.fingers.size > 1) return;
+      }
       this.orbiting = e.button === 0 && (e.altKey || this.dragOrbits());
       this.press = { x: e.clientX, y: e.clientY, button: e.button, rotates: this.orbiting || e.button === 1 };
       vp.controls.mouseButtons.LEFT = (this.orbiting ? THREE.MOUSE.ROTATE : null) as unknown as THREE.MOUSE;
+      vp.controls.touches.ONE = (this.orbiting ? THREE.TOUCH.ROTATE : null) as unknown as THREE.TOUCH;
       this.setSnap(e);
     }, true);
+    for (const type of ['pointermove', 'pointerup', 'pointercancel'] as const) vp.host.addEventListener(type, e => { if (this.idle.has(e.pointerId)) { e.stopPropagation(); if (type !== 'pointermove') this.idle.delete(e.pointerId); } }, true);
+    for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, e => { if (this.fingers.delete(e.pointerId)) clearTimeout(this.hold); }, true);
+    el.addEventListener('pointercancel', () => this.takeBack());
     // also before the gizmo sees the move, so pressing or releasing Ctrl takes effect during the drag
     vp.host.addEventListener('pointermove', e => { if (this.gizmoStart) this.setSnap(e); }, true);
     el.addEventListener('pointermove', e => { const p = this.press; if (p?.rotates && Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3) { p.rotates = false; vp.leaveAxisView(); } });
@@ -101,7 +120,7 @@ export class Tools {
   // ---------------- pointer ----------------
 
   private onDown(e: PointerEvent) {
-    if (e.button !== 0 || e.altKey) return;
+    if (e.button !== 0 || e.altKey || this.fingers.size > 1) return;
     if (this.onGizmo) return; // gizmo handle grabbed
     const view = this.vp.renderer.domElement;
     // the ring around the view is for people who reach it with Tab; after a click it would look like the border of a run
@@ -112,6 +131,7 @@ export class Tools {
   }
 
   private onMove(e: PointerEvent) {
+    if (this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 8) clearTimeout(this.hold);
     if (this.stroke) { const p = this.vp.planePoint(e, 'ground'); if (p) { this.stroke.push(p); this.drawPreview(); } return; }
     if (this.isDrawing && this.draft.length) { const p = this.planeHit(e); if (p) this.drawPreview(p); }
     if (!this.down) return;

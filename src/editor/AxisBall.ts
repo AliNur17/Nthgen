@@ -22,7 +22,7 @@ export class AxisBall {
   constructor(private vp: Viewport) {
     this.el.append(...this.arms, ...this.knobs);
     let at: { x: number; y: number; moved: boolean; knob: number } | null = null;
-    this.el.addEventListener('pointerdown', e => { if (e.button !== 0) return; at = { x: e.clientX, y: e.clientY, moved: false, knob: this.knobs.indexOf(e.target as HTMLButtonElement) }; this.el.setPointerCapture(e.pointerId); });
+    this.el.addEventListener('pointerdown', e => { if (e.button !== 0) return; at = { x: e.clientX, y: e.clientY, moved: false, knob: e.pointerType === 'touch' ? this.near(e) : this.knobs.indexOf(e.target as HTMLButtonElement) }; this.el.setPointerCapture(e.pointerId); });
     this.el.addEventListener('pointermove', e => {
       if (!at) return;
       const dx = e.clientX - at.x, dy = e.clientY - at.y;
@@ -32,6 +32,11 @@ export class AxisBall {
     this.el.addEventListener('pointerup', () => { if (at && !at.moved && at.knob >= 0) this.look(AXES[at.knob]); at = null; });
     this.el.addEventListener('pointercancel', () => { at = null; });
     vp.onFrame.push(() => this.update());
+  }
+  /** The axis a finger means: the nearest one within reach. */
+  private near(e: PointerEvent) {
+    const far = this.knobs.map(k => { const r = k.getBoundingClientRect(); return k.style.visibility ? Infinity : Math.hypot(e.clientX - r.x - r.width / 2, e.clientY - r.y - r.height / 2); }), least = Math.min(...far);
+    return least <= 24 ? far.indexOf(least) : -1;
   }
   private look(a: (typeof AXES)[number]) { this.vp.toggleView(a.view, a.opposite); }
 

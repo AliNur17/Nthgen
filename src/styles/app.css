@@ -30,7 +30,7 @@ kbd { font: var(--fs-s) var(--mono); background: var(--bg-3); border: 1px solid 
 #left > * { pointer-events: auto; }
 /* a panel is as tall as what it holds; its inner edge is a grip, and the tab beside it folds it into a strip */
 .edge { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 38px; }
-.edge.right { position: absolute; right: 0; top: 108px; width: var(--side-w); max-height: calc(100% - 130px - 36px * var(--ui)); }
+.edge.right { position: absolute; right: 0; top: 108px; width: var(--side-w); max-height: calc(100% - 132px - var(--tool)); }
 #side { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .edge-grip { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; touch-action: none; user-select: none; z-index: 3; }
 .edge.left .edge-grip { right: -4px; } .edge.right .edge-grip { left: -4px; }
@@ -160,7 +160,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 
 /* ---------- dock ---------- */
 #toolbar { display: flex; align-items: center; gap: 2px; padding: 4px; }
-.tool { height: calc(34px * var(--ui)); min-width: calc(36px * var(--ui)); display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 7px; background: none; color: var(--text-1); cursor: pointer; flex: none; padding: 0; }
+.tool { height: var(--tool); min-width: calc(36px * var(--ui)); display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 7px; background: none; color: var(--text-1); cursor: pointer; flex: none; padding: 0; }
 .tool:hover:not(:disabled), .tool[aria-expanded=true] { background: var(--bg-3); color: var(--text-0); }
 .tool.active { background: var(--accent-soft); color: var(--accent-text); }
 .tool:disabled { opacity: .4; cursor: not-allowed; }
@@ -280,7 +280,7 @@ body:has(.caption:not([hidden])) .toasts { top: calc(var(--top, 40px) + 84px); }
 .tl-track-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-track-row.head { color: var(--text-2); }
 .tl-canvas-wrap { position: relative; min-width: 0; overflow: hidden; }
-.tl-canvas-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: default; }
+.tl-canvas-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: default; touch-action: none; }
 
 /* ---------- modal ---------- */
 .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; z-index: 100; }
@@ -350,7 +350,7 @@ body:has(.caption:not([hidden])) .toasts { top: calc(var(--top, 40px) + 84px); }
 #side .section:last-child, #side .pad:last-child { border-bottom: 0; }
 body.reduced-motion *, body.reduced-motion *::before { animation: none !important; transition: none !important; }
 /* narrow windows: the panels give way before the scene does */
-@media (max-width: 1100px) { :root { --left-w: 204px; --side-w: 272px; } #topbar { gap: 6px; } .modes button { padding: 4px 8px; } .proj-name { max-width: 130px; } .field { grid-template-columns: calc(100px * var(--ui)) minmax(0, 1fr); } }
+@media (max-width: 1100px) { :root { --left-w: 204px; --side-w: 272px; } #topbar { gap: 6px; } .modes button { padding: 4px 8px; } .proj-name { max-width: 130px; } .field { grid-template-columns: calc(100px * var(--ui)) minmax(0, 1fr); } .field .help-dot { margin: 0 -4px; } }
 @media (max-width: 940px) {
   .modes button { padding: 4px 6px; }
   /* the hint gets a line of its own */
@@ -368,7 +368,7 @@ body.reduced-motion *, body.reduced-motion *::before { animation: none !importan
 /* ---------- phone layout (ui/phone.ts decides): one sheet at the bottom instead of panels at the edges ---------- */
 #sheet { display: none; }
 .phone .modes button { padding: 4px 3px; }
-.phone .tl-edit { display: none; } .phone .tl-time { min-width: 0; } .phone .tl-body { grid-template-columns: calc(130px * var(--ui)) 1fr; }
+.phone .timeline:not(.collapsed) { height: 216px; } .phone .tl-edit { display: none; } .phone .tl-time { min-width: 0; } .phone .tl-body { grid-template-columns: calc(130px * var(--ui)) 1fr; }
 .phone #app { grid-template-rows: auto minmax(min(110px, 20dvh), 1fr) auto minmax(calc(60px * var(--ui)), auto) auto; }
 .phone #main { grid-row: 2; --free-l: 0px !important; --free-r: 0px !important; } .phone #bottom { grid-row: 3; } .phone #sheet { grid-row: 4; } .phone #status { grid-row: 5; }
 .phone :is(#left, .edge) { display: none; }
@@ -394,7 +394,26 @@ body.reduced-motion *, body.reduced-motion *::before { animation: none !importan
 .phone .modal-back { place-items: end stretch; } .phone .modal { width: 100%; max-height: calc(100dvh - 104px); border-radius: 12px 12px 0 0; border-width: 1px 0 0; }
 .phone :is(.st-sel, .st-run:not(.running, .paused)) { display: none; } .phone .view-only { margin-left: auto; gap: 6px; } .phone .st-run { margin-left: 0; }
 .phone #status:has(:is(.st-run, .st-item):is(.running, .paused):not([hidden])) .st-snap { display: none; } /* its place is needed; the View menu has it too */
-@media (max-height: 500px) { .phone .timeline { height: 34dvh; } .phone #status { flex-wrap: nowrap; } .phone .guide { flex-basis: auto; } .phone .guide-text { white-space: nowrap; } }
+@media (max-height: 500px) { .phone #topbar { padding-block: 0; } .phone .timeline:not(.collapsed) { height: 34dvh; } .phone #status { flex-wrap: nowrap; } .phone .guide { flex-basis: auto; } .phone .guide-text { white-space: nowrap; } }
+/* ---------- touch: a finger needs about 44 px, at every interface size ---------- */
+/* without a pointer that hovers, the row that was tapped shows its buttons */
+@media (hover: none) { .node:not(.sel, .active) .node-btn:not(.on) { display: none; } .node:is(.sel, .active) .node-btn, .card-head .node-btn { opacity: 1; } }
+@media (pointer: coarse) {
+  :root { --tool: 44px; --ctl: 44px; --ctl-s: 44px; --row: 48px; }
+  input:not([type=checkbox], [type=range]), select, textarea { font-size: max(16px, var(--fs)); } /* below 16 px a phone zooms into the field */
+  .brand { width: 40px; height: 44px; } .proj-name, .st-item, .alert, #status .btn, .btn.small { height: 44px; } #status { min-height: 44px; }
+  .modes [data-mode=rig] { min-width: 40px; } .modes button, .menu-item, .card-title, .sec-head, .sec-title, .side-tab, .tree-head, .st-item { min-height: 44px; }
+  .tool { min-width: 44px; } .tool.caret { min-width: 32px; } .btn.small { min-width: 44px; } .node, .node-btn, .node-twist, .toast-x { height: 44px; } .node-btn, .toast-x { min-width: 44px; } .node-twist { width: 34px; }
+  .help-dot::after { content: ''; position: absolute; inset: -11px -8px -11px -14px; }
+  .edge-tab { min-width: 36px; min-height: 44px; } .edge.folded, .edge.folded .edge-tab { width: 36px; }
+  .edge-grip { top: 48px; width: 28px; } .edge.left .edge-grip { right: -24px; } .edge.right .edge-grip { left: -24px; } .edge-grip::after { inset: 0 auto 0 3px; width: 2px; } .edge.right .edge-grip::after { inset: 0 3px 0 auto; }
+  input[type=checkbox] { width: 26px; height: 26px; } input[type=color] { height: 44px; } input[type=range] { height: 44px; }
+  #app { grid-template-rows: 52px minmax(0, 1fr) auto auto; }
+  .timeline { grid-template-rows: 52px 1fr; height: 280px; } .timeline.collapsed { height: 52px; }
+}
+@media (pointer: coarse) and (max-width: 940px) and (min-height: 501px) { /* the larger buttons need two rows on an upright tablet too */
+  #app { grid-template-rows: auto minmax(0, 1fr) auto auto; } #topbar { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 6px; padding: 4px 8px; } .modes { grid-area: 2 / 1 / auto / -1; min-width: 0; } .proj-name { max-width: none; }
+}
 /* forced colours drop backgrounds and shadows: what is on is shown in the system's own highlight */
 @media (forced-colors: active) {
   :is(.modes button.active, .side-tab.on) { forced-color-adjust: none; background: Highlight; color: HighlightText; }

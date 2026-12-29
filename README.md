@@ -68,6 +68,17 @@ While an agent runs, the camera follows it; you can still orbit, pan and zoom, a
 
 Dragging draws a selection box with the Box select tool and in mesh edit mode, and draws with Freehand and Objective. Middle-drag and Alt+left-drag orbit there too. In the timeline, Ctrl+wheel zooms time and Shift+wheel scrolls it.
 
+### Touch
+
+| | |
+|---|---|
+| Tap | Select |
+| One finger | Orbit; with Box select, Freehand and Objective it draws |
+| Two fingers | Zoom and pan; whatever the first finger had begun is taken back |
+| Hold still | The right-click menu |
+| Tap twice | Fly to an object, or to a spot on the ground |
+| Timeline | Drag a key, range or marker with one finger; two zoom and scroll the time |
+
 ### On a phone
 
 The panels sit in one sheet at the bottom with the tabs **Scene**, **Properties** and **Run**; drag it up or down, or tap a tab. Starting a preview lowers it, so the view stays free. Work that needs precision is left out there and says so: editing a mesh, drawing points, lines and polygons, placing objectives and joints, editing keys, and changing single weights. A tablet has all of it.

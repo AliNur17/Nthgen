@@ -38,7 +38,7 @@
   --mono: "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
   /* five text sizes; nothing is smaller than 12px */
   --fs-s: calc(12px * var(--ui)); --fs: calc(13px * var(--ui)); --fs-l: calc(14px * var(--ui)); --fs-xl: calc(18px * var(--ui)); --fs-2xl: calc(24px * var(--ui));
-  --ctl: calc(28px * var(--ui)); --ctl-s: calc(26px * var(--ui)); --row: var(--ctl); /* control heights */
+  --ctl: calc(28px * var(--ui)); --ctl-s: calc(26px * var(--ui)); --row: var(--ctl); --tool: calc(34px * var(--ui)); /* control heights */
   --left-w: calc(240px * var(--ui)); --side-w: calc(300px * var(--ui));
   color-scheme: dark;
 }

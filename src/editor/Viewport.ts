@@ -1,6 +1,7 @@
 // The 3D viewport: renders the project, overlays and live simulations, and answers picking queries.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { isTouch } from '../ui/phone';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { Project, SceneObject, Vec3 } from '../model/types';
 import type { Sel, Store } from '../app/Store';
@@ -103,7 +104,7 @@ export class Viewport {
     for (const t of ['mode', 'prefs'] as const) store.on(t, () => this.setLayers());
     store.on('prefs', () => { this.colorsRead = false; });
     this.renderer.domElement.addEventListener('webglcontextrestored', () => this.request());
-    this.gizmo = new TransformControls(this.persp, this.renderer.domElement);
+    this.gizmo = new TransformControls(this.persp, this.renderer.domElement); if (isTouch()) this.gizmo.setSize(1.3);
     this.gizmo.addEventListener('dragging-changed', e => { this.controls.enabled = !(e as unknown as { value: boolean }).value; });
     this.scene.add(this.gizmo.getHelper(), this.gizmoProxy);
 

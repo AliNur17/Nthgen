@@ -1,5 +1,5 @@
 // Bottom timeline: ruler + markers, time ranges (first-class, draggable), keyframe tracks.
-import { isPhone, largerScreen, onPhone } from './phone';
+import { isPhone, isTouch, largerScreen, onPhone } from './phone';
 import { h, icon, btn, guard, say, toast, promptDialog, numInput, type NumOpts } from './dom';
 import { menuItem, menuSep, popover } from './menu';
 import { store } from '../app/Store';
@@ -12,7 +12,7 @@ import { jointPose } from '../agents/AgentIO';
 import type { SimController } from '../app/SimController';
 
 let RULER = 34, RANGE_ROW = 22, ROW = 24; // at the normal interface size; the ruler has one line for numbers and one for markers
-const setSizes = () => { const k = store.prefs.uiScale; RULER = Math.round(34 * k); RANGE_ROW = Math.round(22 * k); ROW = Math.round(24 * k); };
+const setSizes = () => { const k = store.prefs.uiScale, touch = isTouch(); RULER = Math.round(34 * k); RANGE_ROW = Math.round((touch ? 34 : 22) * k); ROW = Math.round((touch ? 36 : 24) * k); };
 
 /** Insert keyframes for whatever is selected (object transform or joint angle) at the current frame. */
 export function keySelection() {
@@ -53,7 +53,8 @@ export class TimelinePanel {
     this.filter.addEventListener('input', () => { this.pickKeys(this.selKeys); this.renderTracks(); this.draw(); });
     this.canvas.addEventListener('pointerdown', e => this.down(e));
     this.canvas.addEventListener('pointermove', e => this.move(e)); this.canvas.addEventListener('pointerleave', () => { if (!this.drag) this.hover(null); });
-    this.canvas.addEventListener('pointerup', e => this.up(e));
+    this.canvas.addEventListener('pointerup', e => { this.fingers.delete(e.pointerId); this.up(e); });
+    this.canvas.addEventListener('pointercancel', e => { this.fingers.delete(e.pointerId); this.takeBack(); });
     this.canvas.addEventListener('dblclick', e => this.dbl(e));
     this.canvas.addEventListener('wheel', e => this.wheel(e), { passive: false });
     this.renderTracks();
@@ -106,7 +107,7 @@ export class TimelinePanel {
       h('span', { class: 'spacer' }), fit, more);
     let level = -1;
     const arrange = () => {
-      const w = bar.clientWidth / store.prefs.uiScale, now = !w ? Math.max(0, level) : w < 540 ? 2 : w < 940 ? 1 : 0;
+      const w = bar.clientWidth / store.prefs.uiScale - (isTouch() ? 180 : 0), now = !w ? Math.max(0, level) : w < 540 ? 2 : w < 940 ? 1 : 0;
       if (now === level) return;
       level = now; bar.dataset.level = String(level);
       if (level) extra.append(say2('Filter tracks'), this.filter, say2('Speed'), speed); else { extra.replaceChildren(); fit.before(this.filter, speed); }
@@ -145,19 +146,19 @@ export class TimelinePanel {
   }
   private hitKey(x: number, y: number): KeyRef | null {
     const t = this.trackAt(y); if (!t || y < RULER + RANGE_ROW) return null;
-    const k = t.keys.find(k => Math.abs(this.fx(k.frame) - x) <= 5);
+    const off = (k: { frame: number }) => Math.abs(this.fx(k.frame) - x), k = t.keys.reduce<(typeof t.keys)[number] | null>((a, b) => (off(b) <= this.reach && (!a || off(b) < off(a)) ? b : a), null);
     return k ? { trackId: t.id, frame: k.frame } : null;
   }
   private hitRange(x: number) {
     for (const r of [...store.project.animation.ranges].reverse()) {
-      const a = this.fx(r.start), b = this.fx(r.end);
-      if (Math.abs(x - a) <= 4) return { r, part: 'range-l' as const };
-      if (Math.abs(x - b) <= 4) return { r, part: 'range-r' as const };
+      const a = this.fx(r.start), b = this.fx(r.end), end = Math.max(4, Math.min(this.reach - 1, (b - a) / 4)); // the middle stays free to move it
+      if (Math.abs(x - a) <= end) return { r, part: 'range-l' as const };
+      if (Math.abs(x - b) <= end) return { r, part: 'range-r' as const };
       if (x > a && x < b) return { r, part: 'range-move' as const };
     }
     return null;
   }
-  private hitMarker(x: number) { return store.project.animation.markers.find(m => Math.abs(this.fx(m.frame) - x) <= 5) ?? null; }
+  private hitMarker(x: number) { return store.project.animation.markers.find(m => Math.abs(this.fx(m.frame) - x) <= this.reach) ?? null; }
   /** Select these keys: only those that exist and are shown, each once. */
   private pickKeys(refs: KeyRef[]) { this.selKeys = refs.length ? this.tracks().flatMap(t => t.keys.filter(k => refs.some(r => r.trackId === t.id && r.frame === k.frame)).map(k => ({ trackId: t.id, frame: k.frame }))) : []; }
   /** The selected keys that may be changed. Says so when a locked track holds some back. */
@@ -170,11 +171,30 @@ export class TimelinePanel {
   private isSel(trackId: string, frame: number) { return this.selKeys.some(k => k.trackId === trackId && k.frame === frame); }
 
   // ---------------- input ----------------
+  /** How far beside a key, a marker or the end of a range a press still counts. */
+  private reach = 5;
+  /** Where the fingers are. A second one takes back what the first began: two move and stretch the time. */
+  private fingers = new Map<number, [x: number, y: number]>();
+  private pinch([a, b]: [number, number][], [c, d]: [number, number][]) {
+    const left = this.canvas.getBoundingClientRect().left, f = this.xf((a[0] + b[0]) / 2 - left);
+    this.stretch((this.ppf * Math.max(24, Math.abs(d[0] - c[0]))) / Math.max(24, Math.abs(b[0] - a[0])));
+    this.view0 = f - ((c[0] + d[0]) / 2 - left) / this.ppf; this.scroll((a[1] + b[1] - c[1] - d[1]) / 2); this.draw();
+  }
+  private stretch(ppf: number) { this.ppf = Math.max(Math.min(0.5, this.fitting()), Math.min(60, ppf)); }
+  private scroll(by: number) { const y = Math.max(0, Math.min(Math.max(0, this.tracks().length * ROW - (this.canvas.clientHeight - RULER - RANGE_ROW)), this.scrollY + by)); if (y !== this.scrollY) { this.scrollY = y; this.renderTracks(); } }
+  /** Markers and ranges move while they are dragged: put this one where it was. */
+  private putBack(d: NonNullable<typeof this.drag>) {
+    const a = store.project.animation, m = d.kind === 'marker' && a.markers.find(m => m.id === d.id), r = d.orig && a.ranges.find(r => r.id === d.id);
+    if (m) m.frame = d.f0; if (r) [r.start, r.end] = d.orig!;
+  }
+  private takeBack() { if (this.drag) { this.putBack(this.drag); store.emit('selection'); } this.drag = null; this.draw(); }
   private pos(e: MouseEvent) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 
   private down(e: PointerEvent) {
     this.canvas.focus();
     if (e.button > 1) return; // the right button drags nothing
+    this.reach = e.pointerType === 'touch' ? 18 : 5;
+    if (e.pointerType === 'touch') { this.fingers.set(e.pointerId, [e.clientX, e.clientY]); if (this.fingers.size > 1) { this.canvas.setPointerCapture(e.pointerId); this.takeBack(); return; } }
     const { x, y } = this.pos(e), f = Math.round(this.xf(x));
     this.canvas.setPointerCapture(e.pointerId);
     if (e.button === 1) { this.drag = { kind: 'pan', x0: x, y0: y, f0: this.view0 }; return; }
@@ -201,6 +221,7 @@ export class TimelinePanel {
     this.draw();
   }
   private move(e: PointerEvent) {
+    if (this.fingers.has(e.pointerId)) { const was = [...this.fingers.values()]; this.fingers.set(e.pointerId, [e.clientX, e.clientY]); if (was.length > 1) { this.pinch(was, [...this.fingers.values()]); return; } }
     const d = this.drag; if (!d) { this.hover(e); return; }
     const { x, y } = this.pos(e), f = Math.round(this.xf(x)), df = f - d.f0;
     const a = store.project.animation;
@@ -231,7 +252,7 @@ export class TimelinePanel {
     else if ((d.kind === 'marker' || d.kind.startsWith('range')) && d.moved) {
       // live-dragged in place: commit a snapshot of the final state as one undo step
       const final = structuredClone(d.kind === 'marker' ? a.markers.find(m => m.id === d.id) : a.ranges.find(r => r.id === d.id));
-      if (d.kind === 'marker') a.markers.find(m => m.id === d.id)!.frame = d.f0; else { const r = a.ranges.find(r => r.id === d.id)!; [r.start, r.end] = d.orig!; }
+      this.putBack(d);
       store.commit(d.kind === 'marker' ? 'Move marker' : 'Edit time range', pr => { if (d.kind === 'marker') Object.assign(pr.animation.markers.find(m => m.id === d.id)!, final); else Object.assign(pr.animation.ranges.find(r => r.id === d.id)!, final); });
     }
   }
@@ -259,10 +280,10 @@ export class TimelinePanel {
     e.preventDefault();
     if (e.ctrlKey || e.metaKey) {
       const { x } = this.pos(e), f = this.xf(x);
-      this.ppf = Math.max(Math.min(0.5, this.fitting()), Math.min(60, this.ppf * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+      this.stretch(this.ppf * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
       this.view0 = f - x / this.ppf;
     } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) this.view0 += (e.deltaX || e.deltaY) / this.ppf;
-    else { const max = Math.max(0, this.tracks().length * ROW - (this.canvas.clientHeight - RULER - RANGE_ROW)); this.scrollY = Math.max(0, Math.min(max, this.scrollY + e.deltaY)); this.renderTracks(); }
+    else this.scroll(e.deltaY);
     this.draw();
   }
   /** The timeline's own keys: they act on keyframes, markers and ranges, and the scene never hears them while the timeline has the focus. */

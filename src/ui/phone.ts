@@ -6,3 +6,6 @@ export const onPhone = (changed: () => void) => rule?.addEventListener('change',
 
 /** Left out of the phone layout is what needs a precise pointer: mesh editing, drawing, the Joint tool, keys and brain weights. This line stands where it would be. */
 export const largerScreen = (what: string) => `${what} needs a larger screen, such as a tablet.`;
+
+/** Whether the main pointer is a finger, also on a tablet. */
+export const isTouch = () => !!globalThis.matchMedia?.('(pointer: coarse)').matches;
