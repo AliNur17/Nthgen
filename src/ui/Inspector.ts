@@ -7,7 +7,7 @@ import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObje
 import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
 import { forwardKinematics, jointById, meshToSkeleton, setJointKind } from '../skeleton/Skeleton';
 import { LIMITS, segmentsOf, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
-import { setKey, rangeMembers } from '../animation/Timeline';
+import { placeAt, setKey, rangeMembers } from '../animation/Timeline';
 import { ops as meshOps, MAX_SPIN, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
 import { sensorCard, actionCard, rewardCard, issueNotes } from './Cards';
 import { setupIssues } from '../agents/Setup';
@@ -104,11 +104,12 @@ export class Inspector {
     ], { open: false });
   }
   private transform(o: SceneObject) {
-    const t = o.transform, dis = o.locked;
+    const now = placeAt(store.project.animation, o, store.frame), disabled = o.locked;
+    const set = (label: string, to: Partial<SceneObject['transform']>) => { upd(label, () => Ops.placeObject(o, to)); store.check('changeObject'); };
     return section('Transform', [
-      vecField('Position', t.p, v => { upd('Move', () => { t.p = v; }); store.check('changeObject'); }, { disabled: dis }),
-      vecField('Rotation', t.r, v => { upd('Rotate', () => { t.r = v; }); store.check('changeObject'); }, { step: 5, disabled: dis, help: 'Euler angles in degrees (X, Y, Z order).' }),
-      vecField('Scale', t.s, v => { upd('Scale', () => { t.s = v; }); store.check('changeObject'); }, { disabled: dis }),
+      vecField('Position', now.p, p => set('Move', { p }), { disabled }),
+      vecField('Rotation', now.r, r => set('Rotate', { r }), { step: 5, disabled, help: 'Euler angles in degrees (X, Y, Z order).' }),
+      vecField('Scale', now.s, s => set('Scale', { s }), { disabled }),
     ]);
   }
   private appearance(o: SceneObject) {
@@ -135,7 +136,7 @@ export class Inspector {
   }
   private animation(o: SceneObject) {
     const keyed = (k: string) => store.project.animation.tracks.some(t => t.target === `obj:${o.id}:${k}`);
-    const key = (k: 'position' | 'rotation' | 'scale') => upd(`Key ${k}`, () => { setKey(store.project.animation, `obj:${o.id}:${k}`, store.frame, k === 'position' ? o.transform.p : k === 'rotation' ? o.transform.r : o.transform.s); });
+    const key = (k: 'position' | 'rotation' | 'scale') => upd(`Key ${k}`, () => { const now = placeAt(store.project.animation, o, store.frame); setKey(store.project.animation, `obj:${o.id}:${k}`, store.frame, k === 'position' ? now.p : k === 'rotation' ? now.r : now.s); });
     return section('Animation', [
       h('div', { class: 'btn-row' }, (['position', 'rotation', 'scale'] as const).map(k => btn(`Key ${k}`, () => key(k), { icon: 'key', cls: keyed(k) ? 'on small' : 'small', title: `Insert a ${k} keyframe at frame ${store.frame}` }))),
       o.physics.body !== 'kinematic' && (keyed('position') || keyed('rotation')) && o.type === 'mesh' ? note('Set Body to Kinematic so the physics follows these keyframes during simulation.', 'warn') : null,

@@ -450,7 +450,7 @@ export class App {
         else if (m === 'project' || m === 'analyze') return;
         // without keyframes there is nothing to see outside Animate, where the timeline is: preview the agent instead
         else if (m === 'experiment' || m === 'train' || (m !== 'animate' && !store.project.animation.tracks.length)) this.sim.preview('auto');
-        else { store.playing = store.playing ? 0 : 1; store.emit('sim'); }
+        else this.sim.play(store.playing ? 0 : 1);
       } },
       { id: 'sim.stop', label: 'Stop simulation', group: 'Simulation', run: () => { this.sim.stop(); store.playing = 0; store.emit('sim'); }, enabled: () => this.sim.active || !!store.playing },
       { id: 'sim.preview', label: 'Run preview', group: 'Simulation', run: () => this.sim.preview('auto') },

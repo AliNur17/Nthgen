@@ -105,6 +105,7 @@ export class SimController {
 
   private setSims(sims: Sim[], kind: 'preview' | 'watch') {
     for (const s of this.sims) s.dispose();
+    store.playing = 0; // a run has a clock of its own
     this.sims = sims; this.kind = kind; this.paused = false; this.acc = 0; this.lastOutcome = ''; this.firedThresholds.clear();
     this.vp.particles.clear(); this.clearExhaust();
     this.vp.setSims(sims);
@@ -159,6 +160,12 @@ export class SimController {
 
   /** Animate mode playback without a simulation. */
   private tAcc = 0;
+  /** Play the timeline forward (1) or backward (-1), or stop it (0). Without a loop it starts over when it stands at the end of its way. */
+  play(dir: number) {
+    const a = store.project.animation; store.playing = dir; this.tAcc = 0;
+    if (dir && !a.loop && store.frame === (dir > 0 ? a.end : a.start)) store.setFrame(dir > 0 ? a.start : a.end);
+    store.emit('sim');
+  }
   private playTimeline(dt: number) {
     if (!store.playing) return;
     const a = store.project.animation;
@@ -169,6 +176,7 @@ export class SimController {
     if (f > a.end) { if (a.loop) f = a.start; else { f = a.end; store.playing = 0; } }
     if (f < a.start) { if (a.loop) f = a.end; else { f = a.start; store.playing = 0; } }
     store.setFrame(f);
+    if (!store.playing) store.emit('sim'); // it reached the end: the buttons show Play again
   }
 
   // ---------------- particles ----------------

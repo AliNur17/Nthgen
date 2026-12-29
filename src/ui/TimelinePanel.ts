@@ -1,9 +1,9 @@
 // Bottom timeline: ruler + markers, time ranges (first-class, draggable), keyframe tracks.
-import { h, icon, btn, guard, toast, promptDialog, numInput, type NumOpts } from './dom';
+import { h, icon, btn, guard, say, toast, promptDialog, numInput, type NumOpts } from './dom';
 import { menuItem, menuSep, popover } from './menu';
 import { store } from '../app/Store';
 import type { Command } from '../app/Commands';
-import { setKey, deleteKeys, shiftKeys, scaleKeys, copyKeys, pasteKeys, describeTarget, type KeyRef, type Clipboard } from '../animation/Timeline';
+import { clampFrame, clampKeys, clampMove, hasTarget, placeAt, setKey, deleteKeys, shiftKeys, scaleKeys, stepKey, copyKeys, pasteKeys, describeTarget, findTrack, type KeyRef, type Clipboard } from '../animation/Timeline';
 import { LIMITS, newRange, uid } from '../model/defaults';
 import { objectOf, agentOf, deleteSelection } from '../app/Ops';
 import { jointById } from '../skeleton/Skeleton';
@@ -20,7 +20,7 @@ export function keySelection() {
   if (!sels.length) throw new Error('Select an object or a joint to insert a keyframe.');
   store.commit('Insert keyframe', () => {
     for (const s of sels) {
-      if (s.kind === 'object') { const o = objectOf(s.id)!; setKey(a, `obj:${o.id}:position`, f, o.transform.p); setKey(a, `obj:${o.id}:rotation`, f, o.transform.r); }
+      if (s.kind === 'object') { const o = objectOf(s.id)!, now = placeAt(a, o, f); setKey(a, `obj:${o.id}:position`, f, now.p); setKey(a, `obj:${o.id}:rotation`, f, now.r); if (findTrack(a, `obj:${o.id}:scale`)) setKey(a, `obj:${o.id}:scale`, f, now.s); }
       else { const ag = agentOf(s.agentId)!, j = jointById(ag, s.id)!; setKey(a, `joint:${ag.id}:${j.id}:angle`, f, jointPose(store.project, ag, j, f)); }
     }
   });
@@ -29,7 +29,7 @@ export function keySelection() {
 
 export class TimelinePanel {
   readonly el = h('div', { class: 'timeline', role: 'region', 'aria-label': 'Timeline' });
-  private canvas = h('canvas', { tabIndex: 0, 'aria-label': 'Timeline keyframes. Click to scrub, drag keys to move, Delete removes selected keys.' });
+  private canvas = h('canvas', { tabIndex: 0, role: 'application', 'aria-roledescription': 'timeline', 'aria-label': 'Keyframes. Left and Right move the playhead. Ctrl with Left or Right selects the key before or after, Up and Down go to another track. Alt with Left or Right moves the selected keys, Delete removes them.' });
   private trackList = h('div', { class: 'tl-tracks' });
   private timeEl = h('span', { class: 'tl-time' });
   private filter = h('input', { type: 'text', placeholder: 'Filter tracks', 'aria-label': 'Filter tracks' });
@@ -47,7 +47,7 @@ export class TimelinePanel {
     let fitted = false;
     new ResizeObserver(() => { if (!fitted && wrap.clientWidth) { fitted = true; this.fit(); } else this.draw(); }).observe(wrap);
     for (const t of ['project', 'frame', 'selection', 'sim'] as const) store.on(t, () => this.queue());
-    store.on('project', () => { this.pickKeys(this.selKeys); this.renderTracks(); });
+    store.on('project', () => { if (clampFrame(store.project.animation, store.frame) !== store.frame) store.setFrame(store.frame); this.pickKeys(this.selKeys); this.renderTracks(); });
     this.filter.addEventListener('input', () => { this.pickKeys(this.selKeys); this.renderTracks(); this.draw(); });
     this.canvas.addEventListener('pointerdown', e => this.down(e));
     this.canvas.addEventListener('pointermove', e => this.move(e)); this.canvas.addEventListener('pointerleave', () => { if (!this.drag) this.hover(null); });
@@ -71,7 +71,7 @@ export class TimelinePanel {
       draw(); store.on('project', () => { if (!cell.contains(document.activeElement)) draw(); });
       return [h('span', { class: 'lbl' }, label), cell];
     };
-    const play = (dir: number) => { if (this.sim.active) { this.sim.togglePause(); return; } store.playing = store.playing === dir ? 0 : dir; store.emit('sim'); };
+    const play = (dir: number) => { if (this.sim.active) { this.sim.togglePause(); return; } this.sim.play(store.playing === dir ? 0 : dir); };
     const loopBtn = btn('', () => store.commit('Toggle loop', () => { a().loop = !a().loop; }), { icon: 'loop', iconOnly: true, title: 'Loop playback', cls: 'small' });
     store.on('project', () => loopBtn.classList.toggle('on', a().loop)); loopBtn.classList.toggle('on', a().loop);
     const collapse = btn('', () => { this.collapsed = !this.collapsed; this.el.classList.toggle('collapsed', this.collapsed); shape(); window.dispatchEvent(new Event('resize')); }, { icon: 'down', iconOnly: true, title: 'Collapse the timeline', cls: 'small' });
@@ -84,8 +84,8 @@ export class TimelinePanel {
     store.on('sim', () => { playBtn.querySelector('svg')!.replaceWith(icon((this.sim.active && !this.sim.paused) || store.playing > 0 ? 'pause' : 'play')); speed.value = String(this.sim.speed); });
     const settings = h('div', { class: 'menu-fields' },
       ...num('Frame rate', 'Frames per second', () => a().fps, v => { a().fps = v; }, () => ({ min: LIMITS.fps[0], max: LIMITS.fps[1] })),
-      ...num('Start', 'Start frame', () => a().start, v => { a().start = v; }, () => ({ max: a().end - 1 })),
-      ...num('End', 'End frame', () => a().end, v => { a().end = v; }, () => ({ min: a().start + 1 })));
+      ...num('Start', 'Start frame', () => a().start, v => { a().start = v; }, () => ({ min: Math.min(a().start, LIMITS.frame[0]), max: a().end - 1 })),
+      ...num('End', 'End frame', () => a().end, v => { a().end = v; }, () => ({ min: a().start + 1, max: LIMITS.frame[1] })));
     // what does not fit moves into the menu: first the less used things, then all of the transport but Play
     const say2 = (t: string) => h('span', { class: 'lbl' }, t), extra = h('div', { class: 'menu-fields' });
     const first = () => store.setFrame(a().start), last = () => store.setFrame(a().end), range = () => this.addRange(), marker = () => this.addMarker();
@@ -205,16 +205,16 @@ export class TimelinePanel {
     else if (d.kind === 'pan') { this.view0 = d.f0 - (x - d.x0) / this.ppf; this.draw(); }
     else if (d.kind === 'box') { d.x1 = x; d.y1 = y; this.draw(); }
     else if (d.kind === 'keys') {
-      d.moved = Math.round((x - d.x0) / this.ppf);
-      if (d.moved && this.isLocked(d.id!)) { this.drag = null; toast('This track is locked. Unlock it first.', 'warn'); }
+      const by = Math.round((x - d.x0) / this.ppf); d.moved = clampKeys(a, this.selKeys, by);
+      if (by && this.isLocked(d.id!)) { this.drag = null; toast('This track is locked. Unlock it first.', 'warn'); }
       this.draw();
     }
-    else if (d.kind === 'marker') { const m = a.markers.find(m => m.id === d.id)!; d.moved = 1; m.frame = d.f0 + Math.round((x - d.x0) / this.ppf); this.draw(); }
+    else if (d.kind === 'marker') { const m = a.markers.find(m => m.id === d.id)!; d.moved = 1; m.frame = d.f0 + clampMove(a, d.f0, d.f0, Math.round((x - d.x0) / this.ppf)); this.draw(); }
     else if (d.id) {
       const r = a.ranges.find(r => r.id === d.id)!, [s0, e0] = d.orig!; d.moved = 1;
-      if (d.kind === 'range-move') { r.start = s0 + df; r.end = e0 + df; }
-      if (d.kind === 'range-l') r.start = Math.min(e0 - 1, s0 + df);
-      if (d.kind === 'range-r') r.end = Math.max(s0 + 1, e0 + df);
+      if (d.kind === 'range-move') { const by = clampMove(a, s0, e0, df); r.start = s0 + by; r.end = e0 + by; }
+      if (d.kind === 'range-l') r.start = Math.min(e0 - 1, s0 + clampMove(a, s0, s0, df));
+      if (d.kind === 'range-r') r.end = Math.max(s0 + 1, e0 + clampMove(a, e0, e0, df));
       this.draw();
     }
   }
@@ -255,7 +255,7 @@ export class TimelinePanel {
     e.preventDefault();
     if (e.ctrlKey || e.metaKey) {
       const { x } = this.pos(e), f = this.xf(x);
-      this.ppf = Math.max(0.5, Math.min(60, this.ppf * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+      this.ppf = Math.max(Math.min(0.5, this.fitting()), Math.min(60, this.ppf * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
       this.view0 = f - x / this.ppf;
     } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) this.view0 += (e.deltaX || e.deltaY) / this.ppf;
     else { const max = Math.max(0, this.tracks().length * ROW - (this.canvas.clientHeight - RULER - RANGE_ROW)); this.scrollY = Math.max(0, Math.min(max, this.scrollY + e.deltaY)); this.renderTracks(); }
@@ -265,13 +265,30 @@ export class TimelinePanel {
   commands(): Command[] {
     const own = (id: string, label: string, keys: string, run: () => void, enabled: () => boolean): Command => ({ id: 'keys.' + id, label, group: 'Timeline', keys, run, enabled: () => store.mode === 'animate' && enabled(), where: 'timeline' });
     const some = () => this.selKeys.length > 0, flag = () => store.active?.kind === 'marker' || store.active?.kind === 'range', copied = () => copyKeys(store.project.animation, this.selKeys);
-    const paste = (label: string, c: typeof this.clip) => store.commit(label, pr => { this.selKeys = pasteKeys(pr.animation, c!, store.frame); });
+    const paste = (label: string, c: Clipboard) => {
+      const items = c.items.filter(i => hasTarget(store.project, i.target)), left = c.items.length - items.length;
+      if (!items.length) throw new Error('What these keys belong to is no longer in the project, so there is nowhere to paste them.');
+      store.commit(label, pr => { this.selKeys = pasteKeys(pr.animation, { ...c, items }, store.frame); });
+      if (left) toast(`${left} of the copied keys left out: what they belong to is no longer in the project.`, 'warn');
+    };
+    const step = (dir: Parameters<typeof stepKey>[2]) => {
+      const ts = this.tracks(), k = stepKey(ts, this.selKeys.at(-1) ?? null, dir, store.frame), row = ts.findIndex(t => t.id === k?.trackId), t = ts[row]; if (!k) return;
+      if (flag()) store.select(null); // Delete means the keys from here on
+      this.selKeys = [k];
+      const x = this.fx(k.frame), W = this.canvas.clientWidth, room = this.canvas.clientHeight - RULER - RANGE_ROW; if (x < 4 || x > W - 4) this.view0 = k.frame - W / 2 / this.ppf;
+      const y = Math.max(0, Math.min(row * ROW, Math.max((row + 1) * ROW - room, this.scrollY))); if (y !== this.scrollY) { this.scrollY = y; this.renderTracks(); }
+      say(`${describeTarget(store.project, t.target)}, key ${t.keys.findIndex(x => x.frame === k.frame) + 1} of ${t.keys.length}, frame ${k.frame}`); this.draw();
+    };
     return [
       own('delete', 'Delete keyframes, marker or time range', 'Delete / Backspace / X', () => { if (!some()) { deleteSelection(); return; } const free = this.freeKeys(); if (free.length) store.commit('Delete keyframes', pr => { deleteKeys(pr.animation, free); }); }, () => some() || flag()),
       own('copy', 'Copy keyframes', 'Ctrl+C', () => { this.clip = copied(); toast(`Copied ${this.selKeys.length} keyframe(s).`, 'info', 1500); }, some),
-      own('paste', 'Paste keyframes', 'Ctrl+V', () => paste('Paste keyframes', this.clip), () => !!this.clip),
+      own('paste', 'Paste keyframes', 'Ctrl+V', () => paste('Paste keyframes', this.clip!), () => !!this.clip),
       own('duplicate', 'Duplicate keyframes', 'Ctrl+D', () => paste('Duplicate keyframes', copied()), some),
       own('selectAll', 'Select all keyframes', 'Ctrl+A', () => { this.selKeys = this.tracks().flatMap(t => t.keys.map(k => ({ trackId: t.id, frame: k.frame }))); this.draw(); }, () => true),
+      own('next', 'Select the next keyframe', 'Ctrl+ArrowRight', () => step('next'), () => true),
+      own('prev', 'Select the previous keyframe', 'Ctrl+ArrowLeft', () => step('prev'), () => true),
+      own('down', 'Select a keyframe on the next track', 'ArrowDown', () => step('down'), () => true),
+      own('up', 'Select a keyframe on the previous track', 'ArrowUp', () => step('up'), () => true),
       own('back', 'Move keyframes one frame back', 'Alt+ArrowLeft', () => this.moveKeys('Nudge keyframes', -1), some),
       own('forth', 'Move keyframes one frame forth', 'Alt+ArrowRight', () => this.moveKeys('Nudge keyframes', 1), some),
     ];
@@ -291,7 +308,7 @@ export class TimelinePanel {
     store.select({ kind: 'range', id: r.id });
   }
   private addMarker(at = store.frame) {
-    const m = { id: uid(), name: `Marker ${store.project.animation.markers.length + 1}`, frame: at };
+    const m = { id: uid(), name: `Marker ${store.project.animation.markers.length + 1}`, frame: clampFrame(store.project.animation, at) };
     store.commit('Add marker', pr => { pr.animation.markers.push(m); });
     store.select({ kind: 'marker', id: m.id });
   }
@@ -302,7 +319,9 @@ export class TimelinePanel {
     const k = parseFloat(v);
     guard(() => { if (!(k > 0)) throw new Error('The scale factor must be a positive number.'); const free = this.freeKeys(); if (free.length) store.commit('Scale keyframes', pr => { this.selKeys = scaleKeys(pr.animation, free, k, store.frame); }); });
   }
-  private fit() { const a = store.project.animation, w = this.canvas.clientWidth || 600; this.ppf = Math.max(0.5, (w - 20) / Math.max(1, a.end - a.start)); this.view0 = a.start - 10 / this.ppf; this.draw(); }
+  /** Pixels per frame that show the whole timeline. */
+  private fitting() { const a = store.project.animation; return ((this.canvas.clientWidth || 600) - 20) / Math.max(1, a.end - a.start); }
+  private fit() { const a = store.project.animation; this.ppf = this.fitting(); this.view0 = a.start - 10 / this.ppf; this.draw(); }
 
   // ---------------- drawing ----------------
   draw() {
@@ -318,15 +337,15 @@ export class TimelinePanel {
     g.fillStyle = 'rgba(0,0,0,.25)';
     g.fillRect(0, 0, Math.max(0, this.fx(a.start)), H); g.fillRect(this.fx(a.end), 0, W, H);
     // ruler ticks
-    const stepChoices = [1, 2, 5, 10, 20, 50, 100, 200, 500];
-    const step = stepChoices.find(s => s * this.ppf >= 52 * store.prefs.uiScale) ?? 1000;
+    const wide = Math.max(1, (52 * store.prefs.uiScale) / this.ppf), ten = 10 ** Math.floor(Math.log10(wide)), step = [1, 2, 5, 10].map(k => k * ten).find(s => s >= wide)!; // 1, 2, 5, 10, 20, 50 and so on
     g.font = `${12 * store.prefs.uiScale}px ${col('--mono')}`; g.textBaseline = 'middle';
     g.strokeStyle = col('--line'); g.fillStyle = col('--text-2');
-    const first = Math.floor(this.view0 / step) * step;
+    const first = Math.floor(this.view0 / step) * step; let taken = -Infinity; // up to where the last number reaches
     for (let f = first; this.fx(f) < W; f += step) {
       const x = Math.round(this.fx(f)) + 0.5;
       g.beginPath(); g.moveTo(x, 2); g.lineTo(x, RULER * 0.45); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke();
-      const label = String(f), tw = g.measureText(label).width; g.fillText(label, x + 3 + tw > W ? x - 4 - tw : x + 4, RULER * 0.26);
+      const label = String(f), tw = g.measureText(label).width, at = x + 3 + tw > W ? x - 4 - tw : x + 4; if (at < taken + 4) continue;
+      g.fillText(label, at, RULER * 0.26); taken = at + tw;
     }
     g.strokeStyle = col('--line'); g.beginPath(); g.moveTo(0, RULER + 0.5); g.lineTo(W, RULER + 0.5); g.moveTo(0, RULER + RANGE_ROW + 0.5); g.lineTo(W, RULER + RANGE_ROW + 0.5); g.stroke();
     // ranges

@@ -379,8 +379,8 @@ export class Tools {
       const m = mover(o), node = this.vp.objectNode(o.id); if (!m || !node) continue;
       const parent = o.parentId ? this.vp.objectNode(o.parentId) : null;
       out.push({ label: `Transform ${o.name}`, from: tfOf(node), node, write: m !== o ? undefined : (w, turned, sized) => {
-        const l = parent ? toParent(tfOf(parent), w) : w, t = o.transform;
-        t.p = l.p.map(r6) as Vec3; if (turned) t.r = degrees(l.q); if (sized) t.s = l.s.map(r6) as Vec3;
+        const l = parent ? toParent(tfOf(parent), w) : w;
+        Ops.placeObject(o, { p: l.p.map(r6) as Vec3, ...(turned ? { r: degrees(l.q) } : {}), ...(sized ? { s: l.s.map(r6) as Vec3 } : {}) });
       } });
     }
     for (const a of p.agents) {

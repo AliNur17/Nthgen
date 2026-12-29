@@ -103,14 +103,16 @@ export class Store {
   redo() { return this.step(this.redoStack, this.undoStack); }
 
   load(p: Project) {
-    this.project = p; this.rev++; this.undoStack = []; this.redoStack = []; this.dirty = false; this.savedAt = undefined; this.selection = []; this.meshSel = null; this.frame = p.animation.start;
+    this.halt(); this.project = p; this.rev++; this.undoStack = []; this.redoStack = []; this.dirty = false; this.savedAt = undefined; this.selection = []; this.meshSel = null; this.frame = p.animation.start;
     this.emit('project'); this.emit('selection'); this.emit('frame'); this.emit('saved');
   }
   /** `rev` is the change that was written; anything later is still unsaved. */
   markSaved(rev = this.rev) { this.dirty = rev !== this.rev; this.emit('saved'); }
   markUnsaved() { this.touch(); this.emit('saved'); }
 
-  setMode(m: AppMode) { if (this.mode === m) return; this.mode = m; this.project.editor.mode = m; session.set('nthgen.mode', m); if (m !== 'build') this.meshSel = null; this.emit('mode'); this.emit('meshsel'); }
+  /** Stop the timeline: whoever leaves it could not see it play, nor stop it. */
+  private halt() { if (this.playing) { this.playing = 0; this.emit('sim'); } }
+  setMode(m: AppMode) { if (this.mode === m) return; this.halt(); this.mode = m; this.project.editor.mode = m; session.set('nthgen.mode', m); if (m !== 'build') this.meshSel = null; this.emit('mode'); this.emit('meshsel'); }
   setFrame(f: number) { const a = this.project.animation; this.frame = Math.max(a.start, Math.min(a.end, f)); this.emit('frame'); }
 
   select(s: Sel | null, additive = false) {

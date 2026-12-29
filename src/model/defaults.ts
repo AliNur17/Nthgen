@@ -6,7 +6,7 @@ import { primitiveMesh } from '../geometry/MeshData';
 export const uid = (): string => Math.random().toString(36).slice(2, 10);
 
 /** The smallest and largest usable values, for the fields and for the check of stored projects. */
-export const LIMITS = { fps: [1, 240], population: [2, 1000], episode: [0.5, 3600], physicsHz: [20, 240], solver: [1, 20], workers: [0, 16], rays: [1, 32], segments: [3, 64], particles: [1, 20000] } as const;
+export const LIMITS = { fps: [1, 240], frame: [0, 100000], population: [2, 1000], episode: [0.5, 3600], physicsHz: [20, 240], solver: [1, 20], workers: [0, 16], rays: [1, 32], segments: [3, 64], particles: [1, 20000] } as const;
 
 export const defaultPhysics = (body: PhysicsProps['body'] = 'static'): PhysicsProps => ({
   body, collider: 'auto', mass: 1, friction: 0.8, restitution: 0.1, damping: 0.05, layer: 0, mask: 0xffff,

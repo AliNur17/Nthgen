@@ -95,7 +95,7 @@ Dragging draws a selection box with the Box select tool and in mesh edit mode, a
 | Ctrl+K or F3 | Command palette (every command is searchable) |
 | F1 | Help |
 | Alt+1 … Alt+7 | Switch mode |
-| Timeline (focused) | Delete deletes keys, Ctrl+C / Ctrl+V / Ctrl+D copy, paste, duplicate at playhead, Ctrl+A selects all keys, Alt+←/→ nudges keys |
+| Timeline (focused) | Delete deletes keys, Ctrl+C / Ctrl+V / Ctrl+D copy, paste, duplicate at playhead, Ctrl+A selects all keys, Ctrl+←/→ selects the key before or after, ↑/↓ goes to another track, Alt+←/→ nudges keys |
 
 ## Architecture
 
@@ -103,10 +103,11 @@ Dragging draws a selection box with the Box select tool and in mesh edit mode, a
 src/
   model/        types.ts (schema), defaults.ts
   geometry/     MeshData.ts: polygon mesh ops (extrude, inset, fill, subdivide, ...), centre of mass, validation
+  scene/        SceneUtil.ts: world transforms, zones; Tree.ts: parents, children, whole copies, free places
   skeleton/     Skeleton.ts: hierarchy ops, forward kinematics (shared with physics), bodies from objects, mesh→skeleton
   animation/    Timeline.ts: tracks, interpolation, key editing, ranges
   physics/      Sim.ts: Rapier world per episode: agent bodies, hinge motors, sensors, actions, zones, rewards, failure
-  agents/       AgentIO.ts: sensor/action channel layout, brain shape, validation
+  agents/       AgentIO.ts: sensor/action channel layout, brain shape; Setup.ts: the one check of whether an agent is ready, with repairs
   rewards/      Expr.ts: safe formula parser
   training/     NeuralNetwork.ts (graph genome), Evolution.ts (GA / ES / NEAT), Episode.ts,
                 TrainingSession.ts (optimiser on main thread, evaluation in a Web Worker pool), evalWorker.ts

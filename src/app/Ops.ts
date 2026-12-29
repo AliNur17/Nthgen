@@ -6,6 +6,7 @@ import { agentFromObject, deleteJoint, descendants, duplicateBranch, forwardKine
 import { dofLabel, undrivenDofs } from '../agents/AgentIO';
 import { toast } from '../ui/dom';
 import { bounds, wallFromPolyline } from '../geometry/MeshData';
+import { setPlace } from '../animation/Timeline';
 import { hazardBox } from '../scene/SceneUtil';
 import { quat, v3 } from '../util/math';
 import { copyBranch, freePlace, moveUnder, releaseChildren, tops } from '../scene/Tree';
@@ -133,6 +134,12 @@ export function addJointAt(world: Vec3) {
   });
   store.select({ kind: 'joint', id: j.id, agentId: a.id });
   return j;
+}
+
+/** Give an object a new place, inside a commit. An animated one gets a key at the current frame, which would go unnoticed where the timeline is not in sight. */
+export function placeObject(o: SceneObject, to: Partial<SceneObject['transform']>) {
+  const keyed = setPlace(p().animation, o, to, store.frame);
+  if (keyed.length && store.mode !== 'animate') toast(`“${o.name}” is animated, so this set a key at frame ${store.frame}. Animate shows all its keys.`, 'info');
 }
 
 /** Whether what is selected may not be changed: a locked object, or a locked agent and anything of it. */
