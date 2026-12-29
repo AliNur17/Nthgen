@@ -58,13 +58,3 @@ export function renameIn(a: AgentDef, rename: () => void) {
   const now = brainShape(a), names = { in: [...now.inputs], out: [...now.outputs] };
   for (const n of b.nodes) if (n.kind === 'in' || n.kind === 'out') n.label = names[n.kind].shift()!;
 }
-
-/** Readiness checks for the guidance banner and before preview/training. */
-export function agentIssues(a: AgentDef | null): { level: 'error' | 'warn'; text: string }[] {
-  if (!a) return [{ level: 'error', text: 'No agent exists yet. Use “Add skeleton” in Rig mode or start from a template.' }];
-  const out: { level: 'error' | 'warn'; text: string }[] = [];
-  if (!a.joints.length) out.push({ level: 'error', text: `“${a.name}” has no skeleton. Add a root joint in Rig mode.` });
-  if (!a.sensors.some(s => s.enabled)) out.push({ level: 'warn', text: 'Your agent has no sensors, so it cannot observe the environment.' });
-  if (!a.actions.some(x => x.enabled)) out.push({ level: 'error', text: 'Your agent has no actions, so the brain cannot move anything. Add actions in Experiment mode.' });
-  return out;
-}

@@ -1,5 +1,6 @@
 // Application shell: layout, mode switching, commands & shortcuts, top bar, floating viewport chrome, menus.
 import { LIMITS } from '../model/defaults';
+import { fixButton } from '../ui/Cards';
 import { store } from './Store';
 import { Commands, type Command } from './Commands';
 import { ProjectManager, CHECKLIST } from './ProjectManager';
@@ -23,7 +24,7 @@ import { startTour } from '../ui/Onboarding';
 import { nextStep } from './guide';
 import { ops as meshOps, setSelectMode, toggleEditMode, exitEditMode } from '../editor/MeshEditOps';
 import { EdgePanel } from '../ui/EdgePanel';
-import { agentIssues } from '../agents/AgentIO';
+import { setupIssues } from '../agents/Setup';
 import { pickAnyFile } from '../persistence/ProjectStorage';
 import { parseGLTF, parseOBJParts } from '../persistence/ModelImport';
 import { SCHEMA_VERSION, type AppMode, type PrimitiveKind, type Vec3, type ZoneRole } from '../model/types';
@@ -263,7 +264,7 @@ export class App {
   private renderGuide() {
     const t = this.tools, p = store.project, a = Ops.currentAgent();
     let text = '', error = false, action: HTMLElement | null = null, progress: HTMLElement | null = null;
-    const errs = store.mode !== 'project' && store.mode !== 'build' ? agentIssues(a).filter(i => i.level === 'error') : [];
+    const errs = store.mode !== 'project' && store.mode !== 'build' ? setupIssues(p, a, store.mode === 'train' ? 'train' : 'preview').filter(i => i.level === 'error') : [];
     if (document.querySelector('.tour-card')) text = '';
     else if (store.meshSel) text = 'Editing points: click or drag a box to select, then use the panel on the right. Tab to finish.';
     else if (t.isDrawing && t.draft.length) text = `${t.draft.length} point${t.draft.length > 1 ? 's' : ''}. Click the first point to close the shape, or Finish.`;
@@ -275,7 +276,7 @@ export class App {
     else if (t.tool === 'joint') text = a ? 'Click an object to connect it to the selected body, or empty space for a bare joint. Click a joint to build from it.' : 'Click an object to make it the first body, or empty space for a bare joint.';
     else if (t.tool === 'measure') text = 'Click two points to measure between them.';
     else if (this.sim.active) text = ''; // the preview panel says it all
-    else if (errs.length) { text = errs[0].text; error = true; }
+    else if (errs.length) { text = errs[0].text; error = true; if (errs[0].fix) action = fixButton(errs[0]); }
     else if (!this.stepsHidden && store.mode === 'train' && this.tc.session.lastGeneration.length) {
       text = 'Watch the best agent of the last generation.'; action = btn('Watch best', () => this.tc.watch('best'), { cls: 'small', icon: 'eye' });
     } else if (!this.stepsHidden) {
@@ -297,7 +298,7 @@ export class App {
     this.guide.hidden = !text;
     if (text && text !== this.guideSaid) say(this.guideSaid = text); // only when it is new: this is drawn again after every change
     patch(this.guide, error ? icon('warn', 16) : progress ?? '', h('span', { class: 'guide-text' }, text), action ?? '',
-      action || progress ? h('button', { class: 'node-btn on', title: 'Hide these hints', 'aria-label': 'Hide these hints', onclick: () => { this.stepsHidden = true; this.renderGuide(); } }, icon('x', 12)) : '');
+      !error && (action || progress) ? h('button', { class: 'node-btn on', title: 'Hide these hints', 'aria-label': 'Hide these hints', onclick: () => { this.stepsHidden = true; this.renderGuide(); } }, icon('x', 12)) : '');
   }
 
   /** Once a second: training state, warnings, and the statistics in the View menu. */
@@ -317,7 +318,7 @@ export class App {
     return name ? `${name} (${s.kind})` : `1 ${s.kind} selected`;
   }
   private refreshStatus() {
-    const p = store.project, s = this.tc.session, a = Ops.currentAgent(), pr = store.prefs, issues = store.mode === 'project' || store.mode === 'analyze' ? [] : agentIssues(a);
+    const p = store.project, s = this.tc.session, a = Ops.currentAgent(), pr = store.prefs, issues = store.mode === 'project' || store.mode === 'analyze' ? [] : setupIssues(p, a, store.mode === 'train' ? 'train' : 'preview');
     const joints = p.agents.reduce((n, x) => n + x.joints.length, 0), idle = this.vp.idle, fps = Math.round(this.vp.fps), n = (c: number, w: string) => `${c} ${w}${c === 1 ? '' : 's'}`;
     this.stats.textContent = `${idle ? 'idle' : `${fps} fps`} · ${n(p.objects.length, 'object')} · ${n(p.agents.length, 'agent')} · ${n(joints, 'joint')}`;
     const slow = !idle && fps < 25 && (this.sim.sims.length > 4 || this.vp.particles.total > 5000);

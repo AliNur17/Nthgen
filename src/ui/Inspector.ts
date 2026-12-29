@@ -5,12 +5,13 @@ import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
 import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
 import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
-import { forwardKinematics, jointById, meshToSkeleton, validateSkeleton } from '../skeleton/Skeleton';
-import { LIMITS, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
+import { forwardKinematics, jointById, meshToSkeleton } from '../skeleton/Skeleton';
+import { LIMITS, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
 import { setKey, rangeMembers } from '../animation/Timeline';
 import { ops as meshOps, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
-import { sensorCard, actionCard, rewardCard } from './Cards';
-import { agentIssues, brainShape, dofCount, dofUnit, jointPose, renameIn, undrivenDofs } from '../agents/AgentIO';
+import { sensorCard, actionCard, rewardCard, issueNotes } from './Cards';
+import { setupIssues } from '../agents/Setup';
+import { brainShape, dofCount, dofUnit, jointPose, renameIn, undrivenDofs } from '../agents/AgentIO';
 import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 import { quat } from '../util/math';
 import { ctlDot } from './Hierarchy';
@@ -237,7 +238,7 @@ export class Inspector {
     const emitters = store.project.objects.filter(e => e.emitter?.attach.kind === 'zone' && e.emitter.attach.id === o.id);
     return section('Objective', [
       h('div', { class: 'sec-help', style: 'padding:0 0 6px' }, roleHelp[z.role]),
-      selectField('Role', z.role, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish'], v => upd('Zone role', () => { z.role = v; })),
+      selectField('Role', z.role, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish'], v => upd('Zone role', () => setRole(o, v))),
       selectField('Shape', z.shape, [['box', 'Box'], ['sphere', 'Sphere'], ['polygon', 'Drawn polygon'], ['polyline', 'Drawn path']], v => upd('Zone shape', () => { z.shape = v; }), { disabled: (z.shape === 'polygon' || z.shape === 'polyline') && !z.points.length }),
       numField('Value', z.value, v => upd('Zone value', () => { z.value = v; }), { step: 0.5, help: 'Reward (+) or penalty (−) applied automatically when an agent triggers this zone.' }),
       ['goal', 'hazard', 'finish', 'path'].includes(z.role) ? checkField('Ends episode', z.endEpisode, v => upd('Ends episode', () => { z.endEpisode = v; })) : null,
@@ -291,13 +292,13 @@ export class Inspector {
   // ---------------- agents ----------------
 
   private agent(a: AgentDef): Node[] {
-    const issues = [...agentIssues(a), ...validateSkeleton(a).map(t => ({ level: 'warn' as const, text: t }))];
+    const issues = setupIssues(store.project, a, store.mode === 'train' ? 'train' : 'preview');
     const shape = brainShape(a);
     const trained = store.project.training.agentId === a.id;
     return [this.head('skeleton', 'agent', a.name, v => upd('Rename agent', () => { a.name = v; })),
       h('div', { class: 'pad' },
         h('div', { style: 'color:var(--text-2)' }, `${a.joints.length} joints · ${a.parts.length} parts · ${shape.inputs.length} inputs · ${shape.outputs.length} outputs`),
-        ...issues.map(i => note(i.text, i.level)),
+        ...issueNotes(issues),
         h('div', { class: 'btn-row' }, trained ? h('span', { class: 'tag' }, 'Used for training') : btn('Use for training', () => upd('Training agent', () => { store.project.training.agentId = a.id; }), { cls: 'small' }), btn('Sensors & actions', () => store.setMode('experiment'), { cls: 'small', icon: 'sensor' })),
       ),
       section('Spawn', [

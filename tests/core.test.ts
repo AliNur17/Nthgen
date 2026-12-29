@@ -7,7 +7,7 @@ import { rng } from '../src/util/math';
 import { defaultTraining, newAgent, newJoint, newProject } from '../src/model/defaults';
 import { deserialize, serialize, migrate, ImportError } from '../src/persistence/Serializer';
 import { evaluateTrack, setKey, shiftKeys, copyKeys, pasteKeys, rangeActive, scaleKeys, deleteKeys } from '../src/animation/Timeline';
-import { reparent, duplicateBranch, forwardKinematics, meshToSkeleton, validateSkeleton, SkeletonError, deleteJoint } from '../src/skeleton/Skeleton';
+import { reparent, duplicateBranch, forwardKinematics, meshToSkeleton, SkeletonError, deleteJoint } from '../src/skeleton/Skeleton';
 import { TEMPLATES } from '../src/templates/templates';
 import { zoneContains, polylineInfo } from '../src/scene/SceneUtil';
 import { quat } from '../src/util/math';
@@ -156,7 +156,6 @@ describe('skeleton', () => {
     const fk = forwardKinematics(a, { [h.id]: [90] });
     const kp = fk.get(k.id)!.p; // hip swung 90° about Z: knee moves from below to +X
     expect(kp[0]).toBeCloseTo(0.5); expect(kp[1]).toBeCloseTo(1);
-    expect(validateSkeleton(a).some(s => s.includes('no controllable'))).toBe(false);
     expect(() => deleteJoint(a, r.id)).toThrow(SkeletonError);
     deleteJoint(a, h.id); expect(a.joints.find(j => j.id === k.id)!.parentId).toBe(r.id);
   });

@@ -65,6 +65,14 @@ export function newZone(role: ZoneRole, p: Vec3 = [0, 0, 0], shape: ZoneProps['s
   return o;
 }
 
+/** Give a zone another role. What still has its role's usual sign and color follows; what was set by hand stays. */
+export function setRole(o: SceneObject, role: ZoneRole) {
+  const z = o.zone!, costs = (r: ZoneRole) => r === 'hazard' || r === 'penalty', pays = (r: ZoneRole) => r === 'goal' || r === 'finish' || r === 'reward';
+  if (o.material.color === zoneColors[z.role]) o.material.color = zoneColors[role];
+  if ((costs(role) && z.value > 0) || (pays(role) && z.value < 0)) z.value = -z.value;
+  z.role = role;
+}
+
 export const emitterDefaults = (): EmitterProps => ({
   preset: 'sparks', trigger: 'always', threshold: 5, attach: { kind: 'none', id: '' },
   rate: 40, burst: 30, maxParticles: 400, speed: 2, spread: 30, direction: [0, 1, 0],

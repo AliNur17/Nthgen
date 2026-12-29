@@ -92,7 +92,7 @@ export function addStrokeResult(kind: 'zone' | 'wall' | 'trigger' | 'path' | 'ha
 export function addAgent(at: Vec3 = [0, 1, 0]) {
   const a = newAgent('Agent ' + (p().agents.length + 1), [at[0], Math.max(0.5, at[1] + 1), at[2]]);
   a.joints.push(newJoint('Root', null, [0, 0, 0]));
-  store.commit('Add skeleton', pr => { pr.agents.push(a); if (!pr.training.agentId) pr.training.agentId = a.id; });
+  store.commit('Add agent', pr => { pr.agents.push(a); if (!pr.training.agentId) pr.training.agentId = a.id; });
   store.select({ kind: 'joint', id: a.joints[0].id, agentId: a.id });
   return a;
 }
@@ -121,9 +121,9 @@ export function connectObject(objId: string, agentId: string, parentJointId: str
 /** Add a child joint at a world position under the selected joint (or the agent's root). */
 export function addJointAt(world: Vec3) {
   const s = store.active, a = currentAgent();
-  if (!a) throw new Error('Select a joint or skeleton first (or use “Add skeleton”).');
+  if (!a) throw new Error('Select a joint first, or start an agent: open Add and choose New agent.');
   const parent = s?.kind === 'joint' ? jointById(a, s.id) : rootOf(a);
-  if (!parent) throw new Error('This skeleton has no root joint. Add a skeleton first.');
+  if (!parent) throw new Error('This agent has no root joint. Open Add and choose New agent.');
   const R = invSpawn(a, world);
   const j = newJoint('Joint ' + a.joints.length, parent.id, R);
   store.commit('Add joint', () => { a.joints.push(j); });

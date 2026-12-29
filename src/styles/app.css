@@ -150,6 +150,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .note { display: flex; gap: 6px; align-items: flex-start; padding: 6px 8px; border-radius: var(--radius); background: var(--bg-2); color: var(--text-1); font-size: var(--fs-s); border-left: 3px solid var(--accent); margin: 6px 0; }
 .note-warn { border-left-color: var(--warn); } .note-error { border-left-color: var(--err); color: #ffc2c4; }
 .note .icon { margin-top: 1px; }
+.note:has(> .btn) { flex-wrap: wrap; } .note:has(> .btn) > span { flex: 1 1 calc(100% - 40px); } .note > .btn { margin-left: 20px; max-width: calc(100% - 20px); }
 .empty { color: var(--text-2); padding: 16px 12px; text-align: center; line-height: 1.6; }
 .empty .btn { margin-top: 8px; }
 .tag { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: var(--fs-s); background: var(--bg-3); color: var(--text-1); }

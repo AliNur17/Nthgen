@@ -4,11 +4,16 @@ import { store, type SelKind } from '../app/Store';
 import { LIMITS } from '../model/defaults';
 import type { ActionDef, AgentDef, RewardRule, SensorDef } from '../model/types';
 import { renameIn, sensorChannels } from '../agents/AgentIO';
+import type { Issue } from '../agents/Setup';
 import { compileExpr, FORMULA_VARS } from '../rewards/Expr';
 import { prettyType } from '../app/Ops';
 import { thrustSurface } from '../skeleton/Skeleton';
 
 const upd = (label: string, fn: () => void, resetsBrain?: AgentDef) => guard(() => store.commit(label, () => { fn(); if (resetsBrain) resetsBrain.savedBrain = null; }));
+
+/** What the setup check found, each with its repair. */
+export const issueNotes = (issues: Issue[]) => issues.map(i => { const n = note(i.text, i.level); if (i.fix) n.append(fixButton(i)); return n; });
+export const fixButton = (i: Issue) => btn(i.fix!.label, () => guard(() => store.commit(i.fix!.label, i.fix!.run)), { cls: 'small' });
 
 export const SENSOR_HELP: Record<SensorDef['type'], string> = {
   position: 'Where the body is relative to its spawn point (x, y, z), divided by Range.',
@@ -82,7 +87,7 @@ export function sensorCard(a: AgentDef, s: SensorDef, open: boolean, onOpen: () 
     selectField('Origin', s.jointId ?? '', jointOptions(a, ['jointAngle', 'jointVelocity'].includes(s.type) ? 'All controllable joints' : s.type === 'groundContact' ? 'All feet (leaf joints)' : 'Root body'), v => upd('Sensor origin', () => { s.jointId = v || null; }, a), { help: 'The body this sensor is mounted on.' }),
     ['targetDistance', 'objectProximity'].includes(s.type) ? selectField('Target', s.targetId ?? '', targetOptions(), v => upd('Sensor target', () => { s.targetId = v || null; })) : null,
     ['targetDistance', 'objectProximity'].includes(s.type) ? heightField(s) : null,
-    s.type === 'raycast' ? vecField('Direction', s.direction, v => upd('Ray direction', () => { s.direction = v; }), { help: 'Center ray direction in the body’s frame (+X is forward).' }) : null,
+    s.type === 'raycast' ? vecField('Direction', s.direction, v => upd('Ray direction', () => { if (!v.some(Boolean)) throw new Error('The ray direction cannot be zero.'); s.direction = v; }), { help: 'Center ray direction in the body’s frame (+X is forward).' }) : null,
     numField(s.type === 'clock' ? 'Period' : 'Range', s.range, v => upd('Sensor range', () => { s.range = v; }), { min: 0.01, step: 0.1, unit: s.type === 'clock' ? 's' : 'm', help: s.type === 'clock' ? 'Seconds per rhythm cycle.' : 'Distance that maps to a full reading.' }),
     s.type === 'raycast' ? numField('Fan angle', s.angle, v => upd('Ray fan angle', () => { s.angle = v; }), { min: 0, max: 360, step: 5, unit: '°' }) : null,
     s.type === 'raycast' ? numField('Rays', s.resolution, v => upd('Ray count', () => { s.resolution = v; }, a), { min: LIMITS.rays[0], max: LIMITS.rays[1], int: true, help: 'Number of rays; each is one brain input.' }) : null,
@@ -113,7 +118,8 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
     x.type === 'particleEvent' ? selectField('Emitter', x.targetId ?? '', [['', '— choose —'], ...store.project.objects.filter(o => o.type === 'emitter').map(o => [o.id, o.name] as [string, string])], v => upd('Action emitter', () => { x.targetId = v || null; })) : null,
     numField('Min', x.min, v => upd('Action range', () => { x.min = v; }), { step: 0.1, help: 'Output −1 maps to this value.' }),
     numField('Max', x.max, v => upd('Action range', () => { x.max = v; }), { step: 0.1, help: 'Output +1 maps to this value.' }),
-    numField('Default', x.defaultValue, v => upd('Action default', () => { x.defaultValue = v; }), { step: 0.1, help: 'Raw output used when no brain is attached (preview without training).' }),
+    x.min > x.max ? note('The minimum is above the maximum, so this action works backwards.', 'warn') : null,
+    numField('Default', x.defaultValue, v => upd('Action default', () => { x.defaultValue = v; }), { min: -1, max: 1, step: 0.1, help: 'The output in a preview without a brain, and where its slider starts in a manual test: −1 gives Min, +1 gives Max. While every default is 0, a preview without a trained brain uses a random one.' }),
     numField('Scale', x.scale, v => upd('Action scale', () => { x.scale = v; }), { step: 0.1, help: 'Multiplies the mapped value.' }),
     numField('Smoothing', x.smoothing, v => upd('Action smoothing', () => { x.smoothing = v; }), { min: 0, max: 0.95, step: 0.05, help: '0 = instant. Higher values filter jittery outputs.' }),
     checkField('Invert', x.invert, v => upd('Action invert', () => { x.invert = v; })),

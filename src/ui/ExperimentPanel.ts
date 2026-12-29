@@ -2,9 +2,10 @@
 import { h, clear, section, btn, note, guard, selectField, numField, checkField, icon, listen, patch, say } from './dom';
 import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
-import { sensorCard, actionCard, rewardCard, SENSOR_HELP, ACTION_HELP, REWARD_HELP } from './Cards';
+import { sensorCard, actionCard, rewardCard, issueNotes, SENSOR_HELP, ACTION_HELP, REWARD_HELP } from './Cards';
 import { channelName } from './chartMath';
-import { agentIssues, brainShape, dofCount, dofLabel, jointDofs, undrivenDofs } from '../agents/AgentIO';
+import { setupIssues } from '../agents/Setup';
+import { brainShape, dofCount, dofLabel, jointDofs, undrivenDofs } from '../agents/AgentIO';
 import { LIMITS } from '../model/defaults';
 import type { SimController, BrainSource } from '../app/SimController';
 import type { Inspector } from './Inspector';
@@ -26,7 +27,7 @@ export class ExperimentPanel {
     this.shownKind = this.sim.kind;
     const p = store.project, a = Ops.currentAgent();
     if (!a) { patch(this.el, h('div', { class: 'empty' }, 'There is no agent yet. Create one in Rig mode (Joint tool) or start from a template.', h('br'), btn('Go to Rig mode', () => store.setMode('rig'), { cls: 'small' }))); return; }
-    const shape = brainShape(a), issues = agentIssues(a);
+    const shape = brainShape(a), issues = setupIssues(p, a);
     const addMenu = <T extends string>(label: string, help: Record<T, string>, add: (t: T) => void) => {
       const sel = h('select', { 'aria-label': label, style: 'width:auto;flex:1' }, h('option', { value: '' }, label), Object.keys(help).map(k => h('option', { value: k, title: help[k as T] }, Ops.prettyType(k))));
       listen(sel, 'change', e => { const s = e.currentTarget as HTMLSelectElement, t = s.value as T; s.value = ''; if (t) guard(() => add(t)); });
@@ -35,7 +36,7 @@ export class ExperimentPanel {
     patch(this.el,
       h('div', { class: 'pad' },
         p.agents.length > 1 ? selectField('Train agent', p.training.agentId ?? p.agents[0].id, p.agents.map(x => [x.id, x.name] as [string, string]), v => guard(() => store.commit('Training agent', () => { p.training.agentId = v; }))) : null,
-        ...issues.map(i => note(i.text, i.level)),
+        ...issueNotes(issues),
         h('div', { class: 'btn-row' },
           btn(this.sim.kind === 'preview' ? 'Restart preview' : 'Run preview', () => this.sim.preview('auto'), { key: 'preview', icon: 'play', cls: 'primary', title: 'Simulate the agent with its current brain (or a random one) and watch sensors, actions and rewards live.' }),
           btn('Manual test', () => this.sim.preview('manual'), { icon: 'joint', title: 'Drive each action yourself with sliders to check the agent can physically do what you ask.' })),
@@ -91,10 +92,10 @@ export class TestPanel {
     this.built = `${s.kind}|${s.brainLabel}|${sim.sensorLabels.length}|${sim.actionLabels.length}|${s.sims.length}`;
     const speed = h('select', { 'aria-label': 'Simulation speed', style: 'width:auto' }, [0.1, 0.25, 0.5, 1, 2, 4, 8].map(v => h('option', { value: String(v), selected: v === s.speed }, `${v}×`)));
     listen(speed, 'change', e => { s.speed = +(e.currentTarget as HTMLSelectElement).value; });
-    const brainSel = h('select', { 'aria-label': 'Brain', style: 'width:auto' }, ([['auto', 'Best available'], ['random', 'Random brain'], ['saved', 'Saved brain'], ['champion', 'Training champion'], ['manual', 'Manual control']] as [BrainSource, string][]).map(([v, l]) => h('option', { value: v }, l)));
+    const brainSel = h('select', { 'aria-label': 'Brain', style: 'width:auto' }, ([['auto', 'Best available'], ['random', 'Random brain'], ['saved', 'Saved brain'], ['champion', 'Training champion'], ['default', 'Default outputs'], ['manual', 'Manual control']] as [BrainSource, string][]).map(([v, l]) => h('option', { value: v }, l)));
     listen(brainSel, 'change', e => s.preview((e.currentTarget as HTMLSelectElement).value as BrainSource));
     const manual = s.brainLabel === 'Manual control';
-    brainSel.value = manual ? 'manual' : s.brainLabel === 'Saved brain' ? 'saved' : s.brainLabel === 'Training champion' ? 'champion' : 'random';
+    brainSel.value = manual ? 'manual' : s.brainLabel === 'Saved brain' ? 'saved' : s.brainLabel === 'Training champion' ? 'champion' : s.brainLabel === 'Default outputs' ? 'default' : s.brainLabel === 'Timeline only' ? 'auto' : 'random';
     patch(this.el,
       h('div', { class: 'panel-head' }, icon(s.paused ? 'pause' : 'play', 13), `${s.kind === 'watch' ? 'Watching' : 'Preview'}${s.paused ? ' (paused)' : ''}`, h('span', { class: 'spacer' }),
         h('button', { class: 'node-btn on', title: 'Close (Esc)', 'aria-label': 'Close simulation', onclick: () => s.stop() }, icon('x', 13))),
@@ -120,7 +121,8 @@ export class TestPanel {
     return h('div', { style: 'display:grid;gap:2px' }, sim.actionLabels.map((l, i) => {
       const r = h('input', { type: 'range', min: '-1', max: '1', step: '0.01', value: String(s.manual[i] ?? 0), 'aria-label': l });
       listen(r, 'input', e => { s.manual[i] = +(e.currentTarget as HTMLInputElement).value; });
-      listen(r, 'dblclick', e => { s.manual[i] = 0; (e.currentTarget as HTMLInputElement).value = '0'; });
+      const start = sim.agent.actions.filter(x => x.enabled)[i]?.defaultValue ?? 0;
+      listen(r, 'dblclick', e => { s.manual[i] = start; (e.currentTarget as HTMLInputElement).value = String(start); });
       return h('label', { class: 'field', style: 'grid-template-columns:110px 1fr' }, h('span', { class: 'field-label', title: l }, channelName(l, 'out')), r);
     }));
   }

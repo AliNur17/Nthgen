@@ -3,7 +3,8 @@ import { h, section, btn, note, guard, toast, selectField, numField, checkField,
 import { store } from '../app/Store';
 import { TrainingSession, type Individual } from '../training/TrainingSession';
 import { lineChart, barChart } from './Charts';
-import { agentIssues, brainShape } from '../agents/AgentIO';
+import { brainShape } from '../agents/AgentIO';
+import { setupIssues } from '../agents/Setup';
 import { misfit } from '../training/NeuralNetwork';
 import { SIMULATION } from '../physics/Sim';
 import { addRun } from '../app/Runs';
@@ -48,9 +49,8 @@ export class TrainController {
     const p = store.project;
     if (p.training.algorithm === 'rl') throw new Error('Reinforcement learning is not implemented yet. Choose Genetic algorithm, Evolution strategy or NEAT-style.');
     const a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
-    const errs = agentIssues(a ?? null).filter(i => i.level === 'error');
+    const errs = setupIssues(p, a ?? null, 'train').filter(i => i.level === 'error');
     if (errs.length) throw new Error(errs[0].text);
-    if (!p.rewards.length && !p.objects.some(o => o.zone && ['goal', 'finish', 'reward', 'path', 'hazard', 'penalty', 'boundary'].includes(o.zone.role))) throw new Error('Training cannot begin without a reward: add a reward rule or a goal zone so the agent knows what to improve.');
     this.sim.stop();
     const champion = fromChampion ? this.session.champion?.genome : undefined, seed = champion ?? a?.savedBrain ?? null, sh = brainShape(a), bad = seed && misfit(seed, sh.inputs, sh.outputs);
     if (champion && bad?.fatal) throw new Error(noLongerFits(bad.text));

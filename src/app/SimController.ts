@@ -4,7 +4,8 @@ import { Sim, initPhysics, SIMULATION, type SimEvent } from '../physics/Sim';
 import type { Viewport } from '../editor/Viewport';
 import type { Genome } from '../training/NeuralNetwork';
 import { createMLP, compatible, misfit } from '../training/NeuralNetwork';
-import { brainShape, agentIssues } from '../agents/AgentIO';
+import { brainShape } from '../agents/AgentIO';
+import { setupIssues } from '../agents/Setup';
 import { spawnJitter } from '../training/Episode';
 import { rng, quat, v3, type Quat } from '../util/math';
 import type { AgentDef, SceneObject, TrainingConfig, Vec3 } from '../model/types';
@@ -19,7 +20,7 @@ import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 // thrust exhaust: a short, fast flame; rate and speed are at output 1 and scale with the thrust level
 const EXHAUST = { rate: 140, speed: 3, spread: 12, gravity: 0, drag: 1.5, lifespan: 0.35, size: 0.12, sizeEnd: 0.02, maxParticles: 300 };
 
-export type BrainSource = 'auto' | 'random' | 'saved' | 'champion' | 'manual';
+export type BrainSource = 'auto' | 'random' | 'saved' | 'champion' | 'default' | 'manual';
 export interface WatchItem { genome: Genome; seed: number; label: string; score?: number; gen?: number; /** The training settings it was scored with, when these are not the current ones. */ config?: TrainingConfig }
 
 export class SimController {
@@ -53,20 +54,22 @@ export class SimController {
   async preview(source: BrainSource = 'auto') {
     await initPhysics();
     const p = store.project, a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
-    const errs = agentIssues(a ?? null).filter(i => i.level === 'error');
+    const errs = setupIssues(p, a ?? null).filter(i => i.level === 'error');
     if (!a || (errs.length && source !== 'manual')) { toast(errs[0]?.text ?? 'No agent to preview.', 'error'); return; }
-    const shape = brainShape(a);
+    const shape = brainShape(a), outs = a.actions.filter(x => x.enabled);
     let g: Genome | null = null;
     const champ = this.championProvider();
     const fits = (x: Genome | null) => !!x && compatible(x, shape.inputs.length, shape.outputs.length);
     if (source === 'manual') { this.brainLabel = 'Manual control'; }
     else if ((source === 'saved' || source === 'auto') && fits(a.savedBrain)) { g = a.savedBrain; this.brainLabel = 'Saved brain'; this.warnAbout(a.savedBrain!, a); }
     else if ((source === 'champion' || source === 'auto') && fits(champ)) { g = champ; this.brainLabel = 'Training champion'; }
+    else if (!outs.length) this.brainLabel = 'Timeline only';
+    else if (source === 'default' || (source === 'auto' && outs.some(x => x.defaultValue))) this.brainLabel = 'Default outputs';
     else { g = createMLP(shape.inputs, shape.outputs, shape.hidden, shape.activation, rng(p.training.seed)); this.brainLabel = 'Random (untrained) brain'; if (source !== 'random' && source !== 'auto') toast('No compatible trained brain yet; using a random brain.', 'info'); }
     try {
       const sim = new Sim(p, a.id, g, { episodeSeconds: p.training.episodeSeconds });
       if (source === 'manual') {
-        if (!(this.kind === 'preview' && this.brainLabel === 'Manual control' && this.manual.length === sim.actionLabels.length)) this.manual = new Array(sim.actionLabels.length).fill(0);
+        if (!(this.kind === 'preview' && this.brainLabel === 'Manual control' && this.manual.length === sim.actionLabels.length)) this.manual = outs.map(x => x.defaultValue);
         sim.manualActions = this.manual; sim.manualJoints = this.manualJoints;
       } else this.manualJoints = {};
       this.watchScore = null;
@@ -117,7 +120,7 @@ export class SimController {
   }
   restart() {
     if (this.kind === 'watch') this.watch(this.nextWatchProvider?.() ?? this.items); // after training has ended there is no newer generation
-    else if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : 'random');
+    else if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : this.brainLabel === 'Default outputs' ? 'default' : 'random');
   }
   togglePause() {
     if (this.paused && this.sims.every(s => s.done)) this.restart(); // at the end there is nothing left to go on with

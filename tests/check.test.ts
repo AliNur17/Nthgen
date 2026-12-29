@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { agentIssues, brainShape, jointPose } from '../src/agents/AgentIO';
+import { brainShape, jointPose } from '../src/agents/AgentIO';
+import { setupIssues } from '../src/agents/Setup';
 import { evaluateTrack, describeTarget, rangeMembers } from '../src/animation/Timeline';
 import { primitiveMesh } from '../src/geometry/MeshData';
 import { newEmitter, newObject, newProject, newRange } from '../src/model/defaults';
@@ -32,7 +33,7 @@ function use(p: Project) {
   for (const o of p.objects) { const t = worldTransform(p, o); finite([...t.p, ...t.q, ...t.s]); for (const f of o.mesh?.F ?? []) for (const i of f) finite(o.mesh!.V[i]); o.name.toLowerCase(); o.collection.toLowerCase(); o.zone?.points.forEach(finite); }
   for (const a of p.agents) {
     for (const f of forwardKinematics(a, Object.fromEntries(a.joints.map(j => [j.id, jointPose(p, a, j, 5)]))).values()) finite([...f.p, ...f.q]);
-    agentIssues(a); const s = brainShape(a); createMLP(s.inputs, s.outputs, s.hidden, s.activation, rng(1)); a.parts.forEach(x => { finite(x.size); finite(x.offset); if (!a.joints.some(j => j.id === x.jointId)) throw new Error('loose part'); });
+    setupIssues(p, a); const s = brainShape(a); createMLP(s.inputs, s.outputs, s.hidden, s.activation, rng(1)); a.parts.forEach(x => { finite(x.size); finite(x.offset); if (!a.joints.some(j => j.id === x.jointId)) throw new Error('loose part'); });
   }
   for (const t of p.animation.tracks) { describeTarget(p, t.target).toLowerCase(); finite(evaluateTrack(t, 4) ?? []); }
   for (const r of p.animation.ranges) { rangeMembers(p, r.id); finite([r.start, r.end]); r.name.toLowerCase(); }
