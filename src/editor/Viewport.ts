@@ -7,8 +7,9 @@ import type { Sel, Store } from '../app/Store';
 import { AgentVisual } from './AgentVisual';
 import { builtInLight, MAX_SPOT_SHADOWS } from '../model/defaults';
 import { GroundTrail, ctlColor, disposeTree, edgeGeometry, groundMaterial, lightFixture, meshGeometry, sunLight, v3t, zoneGeometry } from './threeUtil';
-import { forwardKinematics, jointById, objectCenter, ordered } from '../skeleton/Skeleton';
+import { forwardKinematics, jointById, jointFault, objectCenter, ordered } from '../skeleton/Skeleton';
 import { trackValue } from '../animation/Timeline';
+import { Outline, type Outlined } from './Outline';
 import { ParticleField } from '../particles/ParticleSystem';
 import { worldTransform } from '../scene/SceneUtil';
 import { DEG, quat, v3 } from '../util/math';
@@ -45,7 +46,7 @@ export class Viewport {
   private objRoot = new THREE.Group();
   private agentRoot = new THREE.Group();
   private overlayRoot = new THREE.Group();
-  private selRoot = new THREE.Group();
+  private outline = new Outline();
   private simRoot = new THREE.Group();
   private editRoot = new THREE.Group();
   private objCache = new Map<string, { hash: string; obj: THREE.Object3D }>();
@@ -95,6 +96,8 @@ export class Viewport {
     // whatever a tool, a key or a change of the project does to the picture shows in the next frame
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointerleave', 'keydown', 'keyup']) (type.startsWith('key') ? window : host).addEventListener(type, () => this.request(), true);
     for (const t of ['project', 'selection', 'mode', 'frame', 'sim', 'prefs', 'tool', 'meshsel'] as const) store.on(t, () => this.request());
+    store.on('hover', () => this.updateOutline());
+    store.on('prefs', () => this.readColors()); this.readColors();
     this.renderer.domElement.addEventListener('webglcontextrestored', () => this.request());
     this.gizmo = new TransformControls(this.persp, this.renderer.domElement);
     this.gizmo.addEventListener('dragging-changed', e => { this.controls.enabled = !(e as unknown as { value: boolean }).value; });
@@ -123,12 +126,19 @@ export class Viewport {
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), groundMaterial());
     this.ground.rotation.x = -Math.PI / 2; this.ground.receiveShadow = true;
     const sunAt = new THREE.Group(); sunAt.position.set(5, 10, 5); sunAt.add(this.sun);
-    this.scene.add(this.grid, this.axes, this.ground, new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 0.35), sunAt, this.sun.target, this.sky, this.objRoot, this.agentRoot, this.overlayRoot, this.selRoot, this.simRoot, this.editRoot, this.drawLayer);
+    this.scene.add(this.grid, this.axes, this.ground, new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 0.35), sunAt, this.sun.target, this.sky, this.objRoot, this.agentRoot, this.overlayRoot, this.outline.quad, this.simRoot, this.editRoot, this.drawLayer);
     this.particles = new ParticleField(this.scene);
     this.exhaust = new ParticleField(this.scene);
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
+  }
+
+  /** The state colors come from tokens.css, so the view, the scene list and the timeline always agree, also in High contrast. */
+  private readColors() {
+    const css = getComputedStyle(document.body), c = (name: string) => css.getPropertyValue(name).trim();
+    this.outline.setColors({ hover: c('--hover'), selected: c('--select-other'), active: c('--select-active') });
+    this.request();
   }
 
   // ---------------- cameras ----------------
@@ -363,7 +373,7 @@ export class Viewport {
       for (const j of a.joints) { const v = trackValue(p.animation, `joint:${a.id}:${j.id}:angle`, this.store.frame); if (v) pose[j.id] = v; }
       vis.setPose(forwardKinematics(a, pose));
       const sel = new Set(this.store.selection.filter(s => s.kind === 'joint' && s.agentId === a.id).map(s => s.id));
-      const invalid = new Set(a.joints.filter(j => j.minAngle > j.maxAngle || (j.parentId && !jointById(a, j.parentId))).map(j => j.id));
+      const invalid = new Set(a.joints.filter(j => jointFault(a, j)).map(j => j.id));
       vis.setJointColors(sel, invalid);
       vis.showSkeleton(this.overlays.skeleton, this.store.mode === 'rig');
     }
@@ -405,7 +415,7 @@ export class Viewport {
         for (const j of a.joints) {
           if (!j.parentId || j.controlMode === 'stiff' || (selJ.length && !selJ.includes(j.id))) continue;
           const f = fk.get(j.id)!, par = fk.get(j.parentId)!, pj = jointById(a, j.parentId)!;
-          const col = j.minAngle > j.maxAngle ? ctlColor.invalid : ctlColor[j.controlMode];
+          const col = jointFault(a, j) ? ctlColor.invalid : ctlColor[j.controlMode];
           const line = (pts: THREE.Vector3[]) => { const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: selJ.length ? 1 : 0.45 })); ln.renderOrder = 21; this.overlayRoot.add(ln); };
           if (j.kind === 'slider') { // travel range along the axis
             const ax = quat.rotate(par.q, v3.norm(j.axis)), zero = v3.sub(f.p, v3.mul(ax, j.restAngle));
@@ -459,28 +469,29 @@ export class Viewport {
   }
 
   updateSelection() {
-    disposeTree(this.selRoot); this.selRoot.clear();
-    const act = this.store.active;
-    for (const s of this.store.selection) {
-      if (s.kind !== 'object') continue;
-      const e = this.objCache.get(s.id); if (!e) continue;
-      const color = s === act ? 0xffa64d : 0xc06a1c;
-      e.obj.traverse(c => {
-        const m = c as THREE.Mesh;
-        if (m.isMesh && m.userData.sel && !m.userData.halo && m.geometry && (m.material as THREE.Material).visible) {
-          const l = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 25), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }));
-          l.renderOrder = 15; l.matrixAutoUpdate = false; m.updateWorldMatrix(true, false); l.matrix.copy(m.matrixWorld); this.selRoot.add(l);
-        }
-      });
-      if (!e.obj.children.some(c => (c as THREE.Mesh).isMesh)) this.selRoot.add(new THREE.BoxHelper(e.obj, color));
-    }
-    for (const s of this.store.selection) if (s.kind === 'part') {
-      const vis = this.agentCache.get(s.agentId!)?.vis;
-      vis?.pickables.forEach(m => { if (m.userData.sel?.id === s.id) { const mm = m as THREE.Mesh; const l = new THREE.LineSegments(new THREE.EdgesGeometry(mm.geometry, 25), new THREE.LineBasicMaterial({ color: 0xffa64d, depthTest: false })); l.matrixAutoUpdate = false; mm.updateWorldMatrix(true, false); l.matrix.copy(mm.matrixWorld); l.renderOrder = 15; this.selRoot.add(l); } });
-    }
-    for (const s of this.store.selection) if (s.kind === 'agent') { const vis = this.agentCache.get(s.id)?.vis; if (vis) this.selRoot.add(new THREE.BoxHelper(vis.group, 0xffa64d)); }
+    this.updateOutline();
     this.updatePose();
     this.updateMeshEdit();
+  }
+  /** Outlines for the selection and for what the pointer is on. During a run they lie around the running agent. */
+  updateOutline() {
+    this.request();
+    const { selection, active, hover, meshSel } = this.store, things: Outlined[] = selection.filter(s => s.id !== meshSel?.objectId).map(s => ({ shapes: this.shapes(s), state: s === active ? 'active' : 'selected' }));
+    if (hover && !this.store.isSelected(hover.kind, hover.id)) things.push({ shapes: this.shapes(hover), state: 'hover' });
+    this.outline.set(things.filter(t => t.shapes.length));
+  }
+  /** What something looks like in the scene. */
+  private shapes(s: Sel): THREE.Object3D[] {
+    if (s.kind === 'object') {
+      const out: THREE.Object3D[] = [];
+      this.objCache.get(s.id)?.obj.traverse(c => { const m = c as THREE.Mesh; if ((m.isMesh || (c as THREE.Line).isLine || (c as THREE.Points).isPoints) && !m.userData.halo && (m.material as THREE.Material).visible) out.push(c); });
+      return out;
+    }
+    if (s.kind !== 'agent' && s.kind !== 'joint' && s.kind !== 'part') return [];
+    const id = s.kind === 'agent' ? s.id : s.agentId, run = this.sims[0]?.sim.agent.id === id ? this.sims[0].vis : null, vis = run ?? this.agentCache.get(id ?? '')?.vis;
+    if (!vis) return [];
+    if (s.kind === 'joint') return [...(this.overlays.skeleton ? [vis.markers.get(s.id)] : []), ...vis.solids.filter(x => x.joint === s.id && !x.part).map(x => x.mesh)].filter(x => !!x);
+    return vis.solids.filter(x => s.kind === 'agent' || x.part === s.id).map(x => x.mesh);
   }
 
   private objects3D(sels: Sel[]): THREE.Object3D[] {
@@ -543,6 +554,7 @@ export class Viewport {
     for (const a of this.agentCache.values()) a.vis.group.visible = !sims.length && a.vis.agent.visible;
     this.updateOverlays();
     this.updateSims();
+    this.updateOutline();
   }
   updateSims() {
     this.envOverride.clear();
@@ -648,6 +660,7 @@ export class Viewport {
     if (this.isOrtho) { const d = this.camera.position.distanceTo(this.controls.target) * 0.45, a = this.persp.aspect; if (Math.abs(this.ortho.top - d) > 1e-3) { Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix(); } }
     this.updateGrid();
     this.updateShadows();
+    this.outline.prepare(this.renderer, this.camera);
     this.renderer.render(this.scene, this.camera);
     const more = moving || this.again;
     if (!more) this.stopDamping(); // too slow to see, but it would add up to a small jump at the next frame

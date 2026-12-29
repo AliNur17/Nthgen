@@ -85,6 +85,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 
 /* ---------- panels ---------- */
 .panel-head, .insp-head { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-l); font-weight: 600; min-height: 38px; }
+.insp-head { box-shadow: inset 3px 0 var(--select-active); }
 .insp-head .icon { color: var(--text-2); }
 .insp-head input { flex: 1; font-weight: 600; background: none; border-color: transparent; padding: 0 4px; }
 .insp-head .kind { color: var(--text-2); font-size: var(--fs-s); font-weight: 400; white-space: nowrap; }
@@ -173,9 +174,10 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .tree-body { overflow-y: auto; flex: 0 1 auto; min-height: 0; padding: 0 5px 8px; }
 .tree-group { color: var(--text-2); font-size: var(--fs-s); padding: 8px 6px 2px; }
 .node { display: flex; align-items: center; gap: 4px; height: calc(26px * var(--ui)); padding-right: 4px; cursor: pointer; color: var(--text-1); border-radius: 5px; }
-.node:hover { background: var(--bg-2); }
-.node.sel { background: rgba(240, 140, 46, .14); color: var(--text-0); }
-.node.active { background: rgba(240, 140, 46, .24); }
+.node:is(:hover, .hov) { background: var(--bg-3); }
+.node.sel { background: rgba(240, 140, 46, .14); color: var(--text-0); box-shadow: inset 2px 0 var(--select-other); }
+.node.active { background: rgba(240, 140, 46, .24); box-shadow: inset 3px 0 var(--select-active); }
+.node-err { color: var(--err-text); display: grid; flex: none; }
 .node.hidden-obj .node-name { color: var(--text-2); text-decoration: line-through; }
 .node.drop-target { outline: 1px dashed var(--accent); }
 .node-twist { width: 18px; height: 24px; display: grid; place-items: center; color: var(--text-2); background: none; border: 0; padding: 0; cursor: pointer; flex: none; }
@@ -204,7 +206,7 @@ body:has(.caption:not([hidden])) .toasts { top: 124px; }
 .axis-knob:hover { filter: brightness(1.25); }
 .axis-arm { position: absolute; left: 0; top: -1px; width: 1px; height: 2px; transform-origin: 0 50%; opacity: .75; }
 .box-select { position: absolute; border: 1px dashed var(--select); background: rgba(240, 140, 46, .08); pointer-events: none; }
-.measure-label { position: absolute; background: #0b0d10; border: 1px solid var(--select); color: var(--text-0); padding: 1px 6px; border-radius: 3px; font: var(--fs-s) var(--mono); transform: translate(-50%, -140%); pointer-events: none; }
+.measure-label { position: absolute; background: #0b0d10; border: 1px solid var(--line-field); color: var(--text-0); padding: 1px 6px; border-radius: 3px; font: var(--fs-s) var(--mono); transform: translate(-50%, -140%); pointer-events: none; }
 .test-panel { flex: 0 3 auto; min-height: 200px; overflow-y: auto; margin-top: auto; }
 .test-panel .panel-head { position: sticky; top: 0; background: var(--bg-1); z-index: 1; }
 .test-panel .section { border: 0; border-top: 1px solid var(--line); } .test-panel .sec-head { padding: 6px 0; } .test-panel .sec-body { margin: 0 0 6px; } .test-panel .section > .help-text { padding: 0 0 6px; }
@@ -301,7 +303,7 @@ body:has(.caption:not([hidden])) .toasts { top: 124px; }
 .palette .empty:empty { display: none; }
 
 /* ---------- onboarding ---------- */
-.tour-ring { position: fixed; border: 2px solid var(--select); border-radius: 6px; box-shadow: 0 0 0 9999px rgba(0,0,0,.5); z-index: 300; pointer-events: none; transition: all .2s; }
+.tour-ring { position: fixed; border: 2px solid var(--accent); border-radius: 6px; box-shadow: 0 0 0 9999px rgba(0,0,0,.5); z-index: 300; pointer-events: none; transition: all .2s; }
 .tour-card { position: fixed; z-index: 301; width: 340px; background: var(--bg-1); border: 1px solid var(--line-strong); border-radius: 8px; padding: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
 .tour-card h2 { font-size: var(--fs-l); margin-bottom: 6px; } .tour-card p { color: var(--text-1); }
 .tour-card .tour-foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; } .tour-card .tour-step { color: var(--text-2); flex: 1; }
@@ -332,4 +334,5 @@ body.reduced-motion *, body.reduced-motion *::before { animation: none !importan
 @media (forced-colors: active) {
   :is(.modes button.active, .side-tab.on) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .tpl.sel { outline: 3px solid Highlight; }
+  .node.sel { border-left: 3px solid Highlight; } .node.active { outline: 2px solid Highlight; outline-offset: -2px; }
 }

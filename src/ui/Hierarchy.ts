@@ -4,6 +4,7 @@ import { menuItem, popover } from './menu';
 import { LIGHT_KINDS } from '../model/defaults';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
+import { jointFault } from '../skeleton/Skeleton';
 import type { AgentDef, ControlMode, SceneObject } from '../model/types';
 import { ctlColor, CTL_LETTER } from '../editor/threeUtil';
 
@@ -29,7 +30,7 @@ export class Hierarchy {
     this.el.append(this.headEl, this.search, this.body);
     this.search.addEventListener('input', () => this.render());
     this.search.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); this.toggleSearch(); } });
-    store.on('project', () => this.queue()); store.on('selection', () => { this.reveal(); this.queue(); });
+    store.on('project', () => this.queue()); store.on('selection', () => { this.reveal(); this.queue(); }); store.on('hover', () => this.markHover());
     this.body.addEventListener('dragover', e => e.preventDefault());
     this.body.addEventListener('drop', e => { e.preventDefault(); if (this.drag && (e.target as HTMLElement) === this.body) guard(() => Ops.setParent(this.drag!, null)); this.drag = null; });
     this.render();
@@ -80,9 +81,19 @@ export class Hierarchy {
     if (none) out.push(h('div', { class: 'empty' }, none));
     if (none && document.activeElement === this.search) say(none);
     if (!p.objects.length && !p.agents.length && !q) out.push(h('div', { class: 'empty' }, 'The scene is empty.', h('br'), 'Use Add below, or start from a template.'));
-    patch(this.body, ...out);
+    patch(this.body, ...out); this.markHover();
     const all = this.rows(); // one row is a Tab stop: the one last used, else the selected one
     this.stop(all.find(r => r.dataset.key === this.at) ?? all.find(r => r.classList.contains('active')) ?? all[0]);
+  }
+  /** Light up the row of what the pointer is on; when that row is folded away, the one it is under. */
+  private markHover() {
+    const p = store.project, s = store.hover, a = s?.agentId ? p.agents.find(x => x.id === s.agentId) : null;
+    let id: string | null = s?.id ?? null, row: HTMLElement | undefined;
+    for (let i = 0; id && i < 100; i++) {
+      row = this.rows().find(r => r.dataset.key === id); if (row) break;
+      id = a ? (a.parts.find(x => x.id === id)?.jointId ?? a.joints.find(x => x.id === id)?.parentId ?? (id === a.id ? null : a.id)) : p.objects.find(x => x.id === id)?.parentId ?? null;
+    }
+    for (const r of this.rows()) r.classList.toggle('hov', r === row);
   }
   private rows() { return [...this.body.querySelectorAll<HTMLElement>('.node')]; }
   private stop(row?: HTMLElement) {
@@ -111,15 +122,16 @@ export class Hierarchy {
     return h('div', { class: 'tree-group with-btn' }, h('span', {}, 'Lighting'), add);
   }
 
-  private row(sel: Sel, name: string, depth: number, opts: { icon?: string; mode?: ControlMode | null; hasKids?: boolean; key?: string; limb?: boolean; title?: string; visible?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string }) {
+  private row(sel: Sel, name: string, depth: number, opts: { icon?: string; mode?: ControlMode | null; hasKids?: boolean; key?: string; limb?: boolean; title?: string; visible?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string; error?: string }) {
     const key = opts.key ?? sel.id, set = opts.limb ? this.limbs : this.collapsed, closed = set.has(key) !== !!opts.limb;
     const isSel = store.isSelected(sel.kind, sel.id), isAct = store.active?.id === sel.id;
     const nameEl = this.renaming === sel.id ? this.renameInput(sel, name) : h('span', { class: 'node-name' }, name, opts.meta ? [' ', h('span', { style: 'color:var(--text-2);margin-left:3px;font-size:var(--fs-s)' }, opts.meta)] : null);
     return h('div', {
-      class: 'node' + (isSel ? ' sel' : '') + (isAct ? ' active' : '') + (opts.visible === false ? ' hidden-obj' : ''), role: 'treeitem', 'aria-selected': String(isSel), 'aria-level': depth + 1, 'aria-expanded': opts.hasKids ? String(!closed) : undefined, 'aria-label': [name, opts.meta, opts.title].filter(Boolean).join(', '), 'data-key': sel.id, tabIndex: -1, title: opts.title,
+      class: 'node' + (isSel ? ' sel' : '') + (isAct ? ' active' : '') + (opts.visible === false ? ' hidden-obj' : ''), role: 'treeitem', 'aria-selected': String(isSel), 'aria-level': depth + 1, 'aria-expanded': opts.hasKids ? String(!closed) : undefined, 'aria-label': [name, opts.meta, opts.title, opts.error].filter(Boolean).join(', '), 'data-key': sel.id, tabIndex: -1, title: opts.title,
       style: `padding-left:${6 + depth * 14}px`, draggable: opts.drag ? 'true' : undefined,
       onclick: (e: MouseEvent) => { store.select(sel, e.shiftKey || e.ctrlKey || e.metaKey); if (sel.kind === 'joint' || sel.kind === 'agent') store.check('agent'); if (sel.kind === 'object' && Ops.objectOf(sel.id)?.type === 'zone') store.check('objective'); },
       ondblclick: (e: Event) => { if ((e.target as Element).closest('button')) return; this.renaming = sel.id; this.render(); }, // not two quick presses of its buttons
+      onmouseenter: () => store.setHover(sel), onmouseleave: () => store.setHover(null),
       onfocusin: (e: Event) => { this.at = sel.id; this.stop(e.currentTarget as HTMLElement); },
       onkeydown: (e: KeyboardEvent) => this.rowKey(e, sel.id),
       ondragstart: () => { this.drag = sel; },
@@ -130,6 +142,7 @@ export class Hierarchy {
       opts.hasKids ? h('button', { class: 'node-twist', tabIndex: -1, 'data-key': 'fold', 'aria-label': closed ? 'Expand' : 'Collapse', onclick: (e: Event) => { e.stopPropagation(); set.has(key) ? set.delete(key) : set.add(key); this.render(); } }, icon(closed ? 'chevron' : 'down', 12)) : h('span', { class: 'node-twist' }),
       opts.mode !== undefined ? ctlDot(opts.mode) : opts.icon ? icon(opts.icon, 14) : null,
       nameEl,
+      opts.error ? h('span', { class: 'node-err', title: opts.error }, icon('warn', 13)) : null,
       opts.onVis ? h('button', { class: 'node-btn' + (opts.visible === false ? ' on' : ''), 'data-key': 'eye', title: opts.visible === false ? 'Show' : 'Hide', 'aria-label': opts.visible === false ? 'Show' : 'Hide', onclick: (e: Event) => { e.stopPropagation(); opts.onVis!(); } }, icon(opts.visible === false ? 'eyeoff' : 'eye', 13)) : null,
       opts.onLock ? h('button', { class: 'node-btn' + (opts.locked ? ' on' : ''), 'data-key': 'lock', title: opts.locked ? 'Unlock' : 'Lock (prevents selection in the viewport and editing)', 'aria-label': opts.locked ? 'Unlock' : 'Lock', onclick: (e: Event) => { e.stopPropagation(); opts.onLock!(); } }, icon(opts.locked ? 'lock' : 'unlock', 13)) : null,
     );
@@ -169,7 +182,7 @@ export class Hierarchy {
     const walk = (pid: string | null, depth: number) => {
       for (const j of a.joints.filter(x => x.parentId === pid)) {
         const kids = a.joints.some(x => x.parentId === j.id) || a.parts.some(x => x.jointId === j.id);
-        if (match(j.name) || !searching) rows.push(this.row({ kind: 'joint', id: j.id, agentId: a.id }, j.name, depth, { mode: j.parentId ? j.controlMode : null, hasKids: kids, drag: true, limb: !!j.parentId, title: j.parentId ? `${j.kind} joint, ${j.controlMode === 'ai' ? 'AI' : j.controlMode === 'free' ? 'passive' : j.controlMode}` : 'root joint', meta: j.parentId ? undefined : 'root' }));
+        if (match(j.name) || !searching) rows.push(this.row({ kind: 'joint', id: j.id, agentId: a.id }, j.name, depth, { mode: j.parentId ? j.controlMode : null, hasKids: kids, drag: true, limb: !!j.parentId, title: j.parentId ? `${j.kind} joint, ${j.controlMode === 'ai' ? 'AI' : j.controlMode === 'free' ? 'passive' : j.controlMode}` : 'root joint', meta: j.parentId ? undefined : 'root', error: jointFault(a, j) }));
         if (searching || (j.parentId ? this.limbs.has(j.id) : !this.collapsed.has(j.id))) {
           for (const pt of a.parts.filter(x => x.jointId === j.id)) if (match(pt.name) || !searching) rows.push(this.row({ kind: 'part', id: pt.id, agentId: a.id }, pt.name, depth + 1, { icon: 'cube' }));
           walk(j.id, depth + 1);

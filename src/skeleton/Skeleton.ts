@@ -9,6 +9,8 @@ export class SkeletonError extends Error {}
 
 export const rootOf = (a: AgentDef) => a.joints.find(j => !j.parentId) ?? null;
 export const childrenOf = (a: AgentDef, id: string) => a.joints.filter(j => j.parentId === id);
+/** What is wrong with a joint, in one sentence; empty when it is sound. */
+export const jointFault = (a: AgentDef, j: JointDef) => (j.parentId && !jointById(a, j.parentId) ? 'Its parent joint is missing.' : j.minAngle > j.maxAngle ? 'Its lower limit is above its upper limit.' : '');
 export const jointById = (a: AgentDef, id: string | null) => a.joints.find(j => j.id === id) ?? null;
 
 export function descendants(a: AgentDef, id: string): string[] {

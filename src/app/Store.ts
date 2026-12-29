@@ -6,7 +6,7 @@ import { local, session } from '../util/storage';
 
 export type SelKind = 'object' | 'agent' | 'joint' | 'part' | 'sensor' | 'action' | 'reward' | 'range' | 'marker';
 export interface Sel { kind: SelKind; id: string; agentId?: string; pivot?: boolean } // pivot: a joint's pivot handle rather than its node
-export type Topic = 'project' | 'selection' | 'mode' | 'frame' | 'sim' | 'training' | 'prefs' | 'tool' | 'meshsel' | 'saved';
+export type Topic = 'project' | 'selection' | 'mode' | 'frame' | 'sim' | 'training' | 'prefs' | 'tool' | 'meshsel' | 'saved' | 'hover';
 
 export interface MeshSel { objectId: string; mode: 'vertex' | 'edge' | 'face'; verts: Set<number> }
 
@@ -32,6 +32,9 @@ const sameRuns = (a: SavedRun[], b: SavedRun[]) => a.length === b.length && a.ev
 export class Store {
   project: Project = newProject();
   selection: Sel[] = [];
+  /** What the pointer is on, in the 3D view or the scene list; both show it. */
+  hover: Sel | null = null;
+  setHover(s: Sel | null) { if (s?.id !== this.hover?.id || s?.kind !== this.hover?.kind) { this.hover = s; this.emit('hover'); } }
   mode: AppMode = 'project';
   frame = 0;
   playing = 0;            // timeline playback direction: -1, 0, 1

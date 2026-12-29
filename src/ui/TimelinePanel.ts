@@ -48,7 +48,7 @@ export class TimelinePanel {
     store.on('project', () => { this.pickKeys(this.selKeys); this.renderTracks(); });
     this.filter.addEventListener('input', () => { this.pickKeys(this.selKeys); this.renderTracks(); this.draw(); });
     this.canvas.addEventListener('pointerdown', e => this.down(e));
-    this.canvas.addEventListener('pointermove', e => this.move(e));
+    this.canvas.addEventListener('pointermove', e => this.move(e)); this.canvas.addEventListener('pointerleave', () => { if (!this.drag) this.hover(null); });
     this.canvas.addEventListener('pointerup', e => this.up(e));
     this.canvas.addEventListener('dblclick', e => this.dbl(e));
     this.canvas.addEventListener('wheel', e => this.wheel(e), { passive: false });
@@ -220,8 +220,13 @@ export class TimelinePanel {
     }
   }
   private moveKeys(label: string, delta: number) { const free = this.freeKeys(); if (free.length) guard(() => store.commit(label, pr => { this.selKeys = shiftKeys(pr.animation, free, delta); })); }
-  private hover(e: PointerEvent) {
-    const { x, y } = this.pos(e);
+  /** What the pointer is on: a marker, a range or a key. */
+  private over = '';
+  private isOver(kind: 'marker' | 'range' | 'key', id: string, frame = 0) { return this.over === `${kind}|${id}|${frame}`; }
+  private hover(e: PointerEvent | null) {
+    const { x, y } = e ? this.pos(e) : { x: -1, y: -1 }, m = y >= 0 && y < RULER ? this.hitMarker(x) : null, r = y >= RULER && y < RULER + RANGE_ROW ? this.hitRange(x)?.r : null, k = y >= 0 ? this.hitKey(x, y) : null;
+    const now = m ? `marker|${m.id}|0` : r ? `range|${r.id}|0` : k ? `key|${k.trackId}|${k.frame}` : '';
+    if (now !== this.over) { this.over = now; this.draw(); }
     let c = 'default';
     if (y < RULER) c = this.hitMarker(x) ? 'grab' : 'col-resize';
     else if (y < RULER + RANGE_ROW) { const h = this.hitRange(x); c = h ? (h.part === 'range-move' ? 'grab' : 'ew-resize') : 'default'; }
@@ -268,7 +273,7 @@ export class TimelinePanel {
   private addRange(at = store.frame) {
     const a = store.project.animation;
     const len = Math.max(10, Math.round(a.fps)), s0 = Math.max(a.start, Math.min(at, a.end - len));
-    const r = newRange(`Range ${a.ranges.length + 1}`, s0, Math.min(a.end, s0 + len), ['#4c9aff', '#3ecf6e', '#e8c547', '#b18cff', '#f08c2e'][a.ranges.length % 5]);
+    const r = newRange(`Range ${a.ranges.length + 1}`, s0, Math.min(a.end, s0 + len), ['#4c9aff', '#3ecf6e', '#e8c547', '#b18cff', '#e24d8b'][a.ranges.length % 5]);
     store.commit('Add time range', pr => { pr.animation.ranges.push(r); });
     store.select({ kind: 'range', id: r.id });
   }
@@ -313,13 +318,14 @@ export class TimelinePanel {
     g.strokeStyle = col('--line'); g.beginPath(); g.moveTo(0, RULER + 0.5); g.lineTo(W, RULER + 0.5); g.moveTo(0, RULER + RANGE_ROW + 0.5); g.lineTo(W, RULER + RANGE_ROW + 0.5); g.stroke();
     // ranges
     for (const r of a.ranges) {
-      const x0 = this.fx(r.start), x1 = this.fx(r.end), sel = store.isSelected('range', r.id);
-      g.globalAlpha = r.active ? 0.28 : 0.1; g.fillStyle = r.color; g.fillRect(x0, RULER + 2, x1 - x0, RANGE_ROW - 4);
+      const x0 = this.fx(r.start), x1 = this.fx(r.end), sel = store.isSelected('range', r.id), hov = this.isOver('range', r.id);
+      g.globalAlpha = (r.active ? 0.28 : 0.1) + (hov ? 0.18 : 0); g.fillStyle = r.color; g.fillRect(x0, RULER + 2, x1 - x0, RANGE_ROW - 4);
       g.globalAlpha = 0.07; g.fillRect(x0, RULER + RANGE_ROW, x1 - x0, H);
       g.globalAlpha = 1; g.strokeStyle = sel ? col('--select') : r.color; g.lineWidth = sel ? 2 : 1;
-      g.strokeRect(x0 + 0.5, RULER + 2.5, x1 - x0 - 1, RANGE_ROW - 5); g.lineWidth = 1;
+      if (!r.active) g.setLineDash([4, 3]); // switched off: dashed, and it says so
+      g.strokeRect(x0 + 0.5, RULER + 2.5, x1 - x0 - 1, RANGE_ROW - 5); g.lineWidth = 1; g.setLineDash([]);
       g.fillStyle = r.color; g.fillRect(x0, RULER + 2, 3, RANGE_ROW - 4); g.fillRect(x1 - 3, RULER + 2, 3, RANGE_ROW - 4);
-      g.fillStyle = col('--text-0'); g.save(); g.beginPath(); g.rect(x0 + 5, RULER, Math.max(0, x1 - x0 - 10), RANGE_ROW); g.clip(); g.fillText(r.name, x0 + 6, RULER + RANGE_ROW / 2); g.restore();
+      g.fillStyle = col('--text-0'); g.save(); g.beginPath(); g.rect(x0 + 5, RULER, Math.max(0, x1 - x0 - 10), RANGE_ROW); g.clip(); g.fillText(r.active ? r.name : `${r.name} (off)`, x0 + 6, RULER + RANGE_ROW / 2); g.restore();
     }
     // keyframe rows
     g.save(); g.beginPath(); g.rect(0, RULER + RANGE_ROW, W, H); g.clip();
@@ -332,7 +338,9 @@ export class TimelinePanel {
         const sel = this.isSel(t.id, k.frame), off = sel && !t.locked && d?.kind === 'keys' ? (d.moved ?? 0) : 0;
         const x = this.fx(k.frame + off), cy = y + ROW / 2;
         g.fillStyle = sel ? col('--select') : t.locked ? '#5d6472' : t.target.startsWith('joint:') ? col('--ctl-timeline') : col('--text-1');
-        g.beginPath(); g.moveTo(x, cy - 5); g.lineTo(x + 5, cy); g.lineTo(x, cy + 5); g.lineTo(x - 5, cy); g.closePath(); g.fill();
+        const hov = this.isOver('key', t.id, k.frame), R = sel || hov ? 6 : 5;
+        g.beginPath(); g.moveTo(x, cy - R); g.lineTo(x + R, cy); g.lineTo(x, cy + R); g.lineTo(x - R, cy); g.closePath(); g.fill();
+        if (sel || hov) { g.strokeStyle = col(sel ? '--text-0' : '--hover'); g.lineWidth = sel ? 1.5 : 1; g.stroke(); g.lineWidth = 1; }
         if (k.interp === 'step') { g.strokeStyle = col('--bg-1'); g.strokeRect(x - 1.5, cy - 1.5, 3, 3); }
       }
     });
@@ -342,6 +350,7 @@ export class TimelinePanel {
       const x = this.fx(m.frame), sel = store.isSelected('marker', m.id);
       g.fillStyle = sel ? col('--select') : col('--warn');
       g.beginPath(); g.moveTo(x - 5, RULER - 10); g.lineTo(x + 5, RULER - 10); g.lineTo(x, RULER - 2); g.closePath(); g.fill();
+      if (sel || this.isOver('marker', m.id)) { g.strokeStyle = col(sel ? '--text-0' : '--hover'); g.stroke(); }
       g.strokeStyle = 'rgba(232,197,71,.35)'; g.beginPath(); g.moveTo(x + 0.5, RULER); g.lineTo(x + 0.5, H); g.stroke();
       g.fillStyle = col('--text-1'); g.fillText(m.name, x + 7, RULER - 6);
     }

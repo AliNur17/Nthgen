@@ -15,6 +15,8 @@
   --accent-fill: #1f6fd6; --accent-fill-hover: #1a5fb8; /* behind white text: 4.9:1 and more */
   --accent-soft: rgba(76, 154, 255, .2); --accent-text: #cfe3ff; --err-text: #ff8a8d;
   --select: #f08c2e;    /* selection, and nothing else */
+  --select-active: #ffa64d; --select-other: #c06a1c; /* the one picked last, which the panel shows; the rest of the selection */
+  --hover: #dfe6ee;     /* what the pointer is on, in the 3D view and the timeline */
   --ok: #3ecf6e;
   --warn: #e8c547;
   --err: #e5484d;
@@ -41,5 +43,5 @@ body.high-contrast {
   --bg-0: #000; --bg-1: #0b0b0b; --bg-2: #141414; --bg-3: #262626;
   --line: #6b6b6b; --line-strong: #a0a0a0; --line-field: #c0c0c0;
   --text-0: #fff; --text-1: #f0f0f0; --text-2: #cfcfcf;
-  --accent: #66b2ff; --accent-fill: #1f6fd6; --select: #ffa040; --neg: #ff8a8d;
+  --accent: #66b2ff; --accent-fill: #1f6fd6; --select: #ffa040; --select-active: #ffc58a; --select-other: #e88a2a; --hover: #fff; --neg: #ff8a8d;
 }

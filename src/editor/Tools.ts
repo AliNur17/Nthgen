@@ -54,9 +54,23 @@ export class Tools {
       if (this.isDrawing) { if (this.draft.length) this.finishDraft(false); }
       else if (this.isPicking && !this.onGizmo) vp.focusAt(e);
     });
+    // what a click would select is outlined; looked up once per drawn frame, and less often where that takes long
+    el.addEventListener('pointermove', e => { this.over = e; });
+    el.addEventListener('pointerdown', () => { this.over = null; store.setHover(null); });
+    el.addEventListener('pointerleave', () => { this.over = null; store.setHover(null); });
+    vp.onFrame.push(() => this.findHover());
     vp.gizmo.addEventListener('mouseDown', () => this.gizmoBegin());
     vp.gizmo.addEventListener('objectChange', () => this.gizmoLive());
     vp.gizmo.addEventListener('mouseUp', () => this.gizmoEnd());
+  }
+
+  private over: PointerEvent | null = null; private notBefore = 0;
+  private findHover() {
+    const e = this.over, t0 = performance.now(); if (!e || t0 < this.notBefore) return !!e;
+    this.over = null;
+    const can = e.pointerType !== 'touch' && !e.buttons && !this.onGizmo && ((this.isPicking && !store.meshSel) || this.tool === 'joint');
+    store.setHover(can ? this.vp.pick(e) : null);
+    this.notBefore = t0 + (performance.now() - t0) * 10;
   }
 
   setTool(t: ToolId) {
@@ -226,15 +240,15 @@ export class Tools {
     const pts = this.stroke ?? [...this.draft, ...(cursor && this.tool !== 'points' ? [cursor] : [])];
     if (pts.length) {
       const v = pts.map(p => new THREE.Vector3(...p));
-      if (this.tool !== 'points' && v.length > 1) g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.tool === 'polygon' && !this.stroke ? [...v, v[0]] : v), new THREE.LineBasicMaterial({ color: 0xffa64d, depthTest: false })));
+      if (this.tool !== 'points' && v.length > 1) g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.tool === 'polygon' && !this.stroke ? [...v, v[0]] : v), new THREE.LineBasicMaterial({ color: 0x4c9aff, depthTest: false })));
       g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(this.stroke ? [v[0]] : v), new THREE.PointsMaterial({ color: 0xffffff, size: 7, sizeAttenuation: false, depthTest: false })));
     }
     if (this.measurePts.length) {
       const v = this.measurePts.map(p => new THREE.Vector3(...p));
-      g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(v), new THREE.PointsMaterial({ color: 0xf08c2e, size: 8, sizeAttenuation: false, depthTest: false })));
+      g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(v), new THREE.PointsMaterial({ color: 0xe9edf2, size: 8, sizeAttenuation: false, depthTest: false })));
       this.measureEl?.remove(); this.measureEl = null;
       if (v.length === 2) {
-        g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color: 0xf08c2e, depthTest: false })));
+        g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color: 0xe9edf2, depthTest: false })));
         const mid = v[0].clone().add(v[1]).multiplyScalar(0.5), s = this.vp.toScreen(mid.toArray() as Vec3), d = v[0].distanceTo(v[1]);
         this.measureEl = this.vp.host.appendChild(h('div', { class: 'measure-label', style: `left:${s.x}px;top:${s.y}px` }, `${d.toFixed(3)} m  (Δx ${(v[1].x - v[0].x).toFixed(2)}, Δy ${(v[1].y - v[0].y).toFixed(2)}, Δz ${(v[1].z - v[0].z).toFixed(2)})`));
       }
