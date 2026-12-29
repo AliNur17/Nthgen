@@ -87,20 +87,23 @@ export class Store {
     if (ms) { if (s.points?.objectId === ms.objectId) ms.verts = new Set(s.points.verts); else if (count() !== n) ms.verts.clear(); }
     this.pruneSelection();
   }
-  /** Go one step back or forward: the current state goes onto the other stack. */
-  private step(from: Step[], to: Step[]) {
-    const e = from.pop(); if (!e) return '';
-    const edited = this.meshSel;
-    to.push({ label: e.label, snap: this.snap() }); this.restore(e.snap); this.touch();
+  /** Go some steps back or forward: each state on the way goes onto the other stack. Returns the label of the last one. */
+  private step(from: Step[], to: Step[], n: number) {
+    if (!from.length || n < 1) return '';
+    const edited = this.meshSel; let now = this.snap(), label = '';
+    for (; n > 0 && from.length; n--) { const e = from.pop()!; to.push({ label: e.label, snap: now }); now = e.snap; label = e.label; }
+    this.restore(now); this.touch();
     this.emit('project'); this.emit('selection'); if (edited) this.emit('meshsel');
-    return e.label;
+    return label;
   }
+  /** The steps that can be taken back and done again, oldest first, and how many of them are done now. */
+  history() { return { steps: [...this.undoStack, ...[...this.redoStack].reverse()].map(s => s.label), at: this.undoStack.length }; }
   canUndo() { return this.undoStack.length > 0; }
   canRedo() { return this.redoStack.length > 0; }
   undoLabel() { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   redoLabel() { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }
-  undo() { return this.step(this.undoStack, this.redoStack); }
-  redo() { return this.step(this.redoStack, this.undoStack); }
+  undo(n = 1) { return this.step(this.undoStack, this.redoStack, n); }
+  redo(n = 1) { return this.step(this.redoStack, this.undoStack, n); }
 
   load(p: Project) {
     this.halt(); this.project = p; this.rev++; this.undoStack = []; this.redoStack = []; this.dirty = false; this.savedAt = undefined; this.selection = []; this.meshSel = null; this.frame = p.animation.start;

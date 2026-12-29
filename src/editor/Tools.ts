@@ -7,7 +7,8 @@ import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
 import type { MeshData, SceneObject, Vec3, ZoneRole } from '../model/types';
 import { h, guard, say, toast, choiceDialog } from '../ui/dom';
-import { change, degrees as inDegrees, meters, times } from './Labels';
+import { change, degrees as inDegrees, times } from './Labels';
+import type { Caught } from './catch';
 import { simplifyStroke, centroid, edges as meshEdges, faceNormal } from '../geometry/MeshData';
 import { forwardKinematics, jointById, toBodySpace } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
@@ -26,6 +27,8 @@ export class Tools {
   private down: { x: number; y: number; world: Vec3 | null } | null = null;
   private boxEl: HTMLElement | null = null;
   private measurePts: Vec3[] = [];
+  /** While measuring: what a click would take. */
+  private caught: Caught | null = null;
   private gizmoStart: Drag | null = null;
   private orbiting = false;
   private press: { x: number; y: number; button: number; rotates: boolean } | null = null;
@@ -77,7 +80,7 @@ export class Tools {
     // what a click would select is outlined; looked up once per drawn frame, and less often where that takes long
     el.addEventListener('pointermove', e => { this.over = e; });
     el.addEventListener('pointerdown', () => { this.over = null; store.setHover(null); });
-    el.addEventListener('pointerleave', () => { this.over = null; store.setHover(null); });
+    el.addEventListener('pointerleave', () => { this.over = null; store.setHover(null); if (this.caught) { this.caught = null; this.drawPreview(); } });
     vp.onFrame.push(() => this.findHover());
     store.on('prefs', () => { if (!this.gizmoStart) this.attachGizmo(); });
     vp.gizmo.addEventListener('mouseDown', () => this.gizmoBegin());
@@ -99,7 +102,7 @@ export class Tools {
   setTool(t: ToolId) {
     if (this.tool === t) return;
     if (this.isDrawing && this.draft.length) this.cancelDraft();
-    this.tool = t; this.measurePts = []; this.drawPreview();
+    this.tool = t; this.measurePts = []; this.caught = null; this.drawPreview();
     this.attachGizmo(); this.onChange(); store.emit('tool');
   }
   /** Tools whose click selects, so a double-click is free to focus. */
@@ -140,6 +143,7 @@ export class Tools {
     if (this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 8) clearTimeout(this.hold);
     if (this.stroke) { const p = this.vp.planePoint(e, 'ground'); if (p) { this.stroke.push(p); this.drawPreview(); } return; }
     if (this.isDrawing && this.draft.length) { const p = this.planeHit(e); if (p) this.drawPreview(p); }
+    if (this.tool === 'measure' && !e.buttons && e.pointerType !== 'touch') { this.caught = this.vp.catchPoint(e); this.drawPreview(); }
     if (!this.down) return;
     const dx = e.clientX - this.down.x, dy = e.clientY - this.down.y;
     if (!this.orbiting && this.dragSelects && Math.hypot(dx, dy) > 5) {
@@ -171,7 +175,7 @@ export class Tools {
   private click(e: PointerEvent) {
     switch (this.tool) {
       case 'measure': {
-        const p = this.vp.surfacePoint(e); if (!p) return;
+        const p = this.vp.catchPoint(e)?.p; if (!p) return;
         if (this.measurePts.length >= 2) this.measurePts = [];
         this.measurePts.push(p); this.drawPreview(); if (this.measurePts.length === 2) say(this.measured()); return;
       }
@@ -271,17 +275,19 @@ export class Tools {
       if (this.tool !== 'points' && v.length > 1) g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.tool === 'polygon' && !this.stroke ? [...v, v[0]] : v), new THREE.LineBasicMaterial({ color: 0x4c9aff, depthTest: false })));
       g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(this.stroke ? [v[0]] : v), new THREE.PointsMaterial({ color: 0xffffff, size: 7, sizeAttenuation: false, depthTest: false })));
     }
+    const at = this.caught, open = this.measurePts.length === 1 && at; // the second point follows the pointer
+    if (at && at.kind !== 'surface') g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...at.p)]), new THREE.PointsMaterial({ color: 0xffc53d, size: at.kind === 'corner' ? 13 : 9, sizeAttenuation: false, depthTest: false })));
     if (this.measurePts.length) {
-      const v = this.measurePts.map(p => new THREE.Vector3(...p));
+      const v = [...this.measurePts, ...(open ? [open.p] : [])].map(p => new THREE.Vector3(...p));
       g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(v), new THREE.PointsMaterial({ color: 0xe9edf2, size: 8, sizeAttenuation: false, depthTest: false })));
       if (v.length === 2) g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color: 0xe9edf2, depthTest: false })));
     }
-    const [a, b] = this.measurePts;
-    this.vp.labels.set('measure', b ? [{ at: v3.mul(v3.add(a, b), 0.5), text: this.measured(), rank: 3 }] : []);
+    const [a, b = open ? open.p : undefined] = this.measurePts;
+    this.vp.labels.set('measure', b ? [{ at: v3.mul(v3.add(a, b), 0.5), text: this.measured(a, b), rank: 3 }] : []);
     g.renderOrder = 40;
     this.previewObj = g; this.vp.drawLayer.add(g);
   }
-  private measured() { const [a, b] = this.measurePts, d = v3.sub(b, a); return `${meters(Math.hypot(...d))}  (${change(d, '', 2) || 'same place'})`; }
+  private measured(a = this.measurePts[0], b = this.measurePts[1]) { const d = v3.sub(b, a); return `${Math.hypot(...d).toFixed(3)} m  (${change(d, '') || 'same place'})`; }
   private drawRect(a: Vec3, b: Vec3) {
     this.drawPreview();
     const pts = (this.objectiveRole === 'path' ? [[a[0], 0.02, a[2]], [b[0], 0.02, b[2]]] : [[a[0], 0.02, a[2]], [b[0], 0.02, a[2]], [b[0], 0.02, b[2]], [a[0], 0.02, b[2]], [a[0], 0.02, a[2]]]).map(p => new THREE.Vector3(...(p as Vec3)));

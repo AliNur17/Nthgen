@@ -75,6 +75,10 @@ Dragging draws a selection box with the Box select tool and in mesh edit mode, a
 - **Several objects at once**: with more than one selected, the panel shows what they have in common. A field that differs reads “mixed”; a new value goes to all of them in one undo step.
 - **Axes** (above the tools, with Move and Rotate): *World* follows the grid, *Own* the object itself, so a turned wall slides along its length. **Around** says whether several things turn and grow around the last selected one or around their middle.
 
+- **Measure** catches corners and edges near the pointer (a yellow mark shows which); the length is shown while the second point is still open. The status bar reads the **size** of what is selected.
+- **Right-click an object** for *Drop to ground* (it rests on whatever is below), *Row of copies…* (how many, which way, the free gap between them) and, with several selected, *Align and space…* (sides or middles in line with the last selected; equal or typed gaps).
+- **Ctrl+K** also finds objects, agents and joints by name. **Right-click Undo** (or *Undo history…* in the search) lists every step to jump to.
+
 ### Touch
 
 | | |

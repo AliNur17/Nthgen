@@ -9,6 +9,8 @@ const TEXT = 'textarea, select, [contenteditable=true], input:not([type=range], 
 
 export class Commands {
   private list = new Map<string, Command>();
+  /** What the search finds besides commands, for a text that is not empty. */
+  things: (text: string) => Command[] = () => [];
   add(...cs: Command[]) { for (const c of cs) this.list.set(c.id, c); }
   get(id: string) { return this.list.get(id); }
   all() { return [...this.list.values()].filter(c => !c.hidden); }
@@ -50,17 +52,19 @@ export class Commands {
 
   palette() {
     if (document.querySelector('.palette')) return;
-    const inp = h('input', { type: 'text', placeholder: 'Type a command…', role: 'combobox', 'aria-label': 'Command search', 'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list' });
+    const inp = h('input', { type: 'text', placeholder: 'Type a command, or the name of something in the scene…', role: 'combobox', 'aria-label': 'Command search', 'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list' });
     const ul = h('ul', { role: 'listbox', id: 'palette-list', 'aria-label': 'Commands' }), none = h('p', { class: 'empty', role: 'status' });
     let idx = 0, shown: Command[] = [];
     const close = () => { el.remove(); back.remove(); release(); };
-    const choose = (c?: Command) => { if (!c) return; close(); this.run(c.id); };
+    const choose = (c?: Command) => { if (!c) return; close(); if (this.list.has(c.id)) this.run(c.id); else guard(c.run); };
     const render = () => {
       const q = inp.value.toLowerCase().trim();
       shown = this.all().filter(c => c.id !== 'app.palette' && (!c.enabled || c.enabled()) && (c.group + ' ' + c.label).toLowerCase().includes(q));
+      const found = q ? this.things(q) : [], named = found.filter(c => c.label.toLowerCase() === q); // a name typed in full comes before the commands
+      shown = [...named, ...shown, ...found.filter(c => !named.includes(c))];
       idx = Math.min(idx, Math.max(0, shown.length - 1));
       ul.replaceChildren(...shown.map((c, i) => h('li', { id: 'cmd-' + i, class: i === idx ? 'on' : '', role: 'option', 'aria-selected': String(i === idx), onmousedown: (e: Event) => { e.preventDefault(); choose(c); } }, h('span', {}, h('small', {}, c.group + ' › '), c.label), c.keys ? h('kbd', {}, c.keys) : null)));
-      none.textContent = shown.length ? '' : 'No command found. Some appear only while something is selected or running.';
+      none.textContent = shown.length ? '' : 'Nothing found. Some commands appear only while something is selected or running.';
       inp.setAttribute('aria-activedescendant', shown.length ? 'cmd-' + idx : '');
       ul.children[idx]?.scrollIntoView({ block: 'nearest' });
     };

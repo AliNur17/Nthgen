@@ -10,6 +10,7 @@ import { setPlace } from '../animation/Timeline';
 import { hazardBox } from '../scene/SceneUtil';
 import { quat, v3 } from '../util/math';
 import { copyBranch, freePlace, moveUnder, releaseChildren, tops } from '../scene/Tree';
+import { aligned, boxOf, fall, posed, rowOf, shifted, spaced, type Axis, type Moves } from '../scene/Arrange';
 import type { ImportedPart } from '../persistence/ModelImport';
 import { emitterDefaults } from '../model/defaults';
 import { PARTICLE_PRESETS, presetValues } from '../particles/ParticleSystem';
@@ -180,6 +181,37 @@ export function deleteSelection() {
     for (const r of pr.rewards) if (gone(r.jointId)) r.jointId = null;
   });
   store.select(null);
+}
+
+// ---------------- arranging ----------------
+
+/** What an arranging step moves: selected objects that no other selected one carries, without the locked ones. */
+const loose = () => tops(p(), store.selection.flatMap(s => (s.kind === 'object' ? objectOf(s.id) ?? [] : []))).filter(o => !o.locked).map(o => o.id);
+/** How many objects of the selection can be arranged. */
+export const arrangeable = () => loose().length;
+/** One undo step for whole objects going some way in the world. Says so when nothing had to move. */
+function arrange(label: string, plan: (now: Project) => Moves) {
+  const now = posed(p(), store.frame), moves = plan(now).filter(m => m.d.some(v => Math.abs(v) > 1e-6));
+  if (!moves.length) { toast('Everything already stands like that.', 'info'); return; }
+  store.commit(label, () => { for (const m of moves) placeObject(objectOf(m.id)!, { p: shifted(now, m.id, m.d) }); });
+}
+/** Each object goes down until it rests on what is below it, or on the ground; the lowest first, so that a stack stays one. */
+export const dropSelection = () => arrange('Drop to ground', () => {
+  const out: Moves = [], now = posed(p(), store.frame); // its own copy, in which each one lands before the next falls
+  for (const id of loose().sort((a, b) => boxOf(now, [a]).min[1] - boxOf(now, [b]).min[1])) {
+    const d: Vec3 = [0, -fall(now, id), 0]; out.push({ id, d });
+    now.objects.find(o => o.id === id)!.transform.p = shifted(now, id, d);
+  }
+  return out;
+});
+export const alignSelection = (k: Axis, at: -1 | 0 | 1) => { const to = store.active; if (to?.kind === 'object') arrange('Align', now => aligned(now, loose(), to.id, k, at)); };
+export const spaceSelection = (k: Axis, gap: number | null) => arrange('Space evenly', now => spaced(now, loose(), k, gap));
+/** Copies of the selected objects in a row; `n` counts the original. Everything in the row is selected afterwards. */
+export function copyRow(n: number, k: Axis, dir: 1 | -1, gap: number) {
+  const ids = loose(); if (!ids.length) return;
+  const made = rowOf(posed(p(), store.frame), ids, n, k, dir, gap), inside = new Set(made.map(o => o.id));
+  store.commit(`Row of ${n}`, pr => { pr.objects.push(...made); });
+  store.selection = [...ids, ...made.filter(o => !o.parentId || !inside.has(o.parentId)).map(o => o.id)].map(id => ({ kind: 'object', id })); store.emit('selection');
 }
 
 export function duplicateSelection() {

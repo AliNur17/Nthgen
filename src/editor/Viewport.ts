@@ -13,6 +13,7 @@ import { Labels, degrees, meters, zoneIcon, type Label } from './Labels';
 import { forwardKinematics, jointById, jointFault, objectCenter, ordered } from '../skeleton/Skeleton';
 import { findTrack, trackValue } from '../animation/Timeline';
 import { Outline, type Outlined } from './Outline';
+import { catchLine, type Caught } from './catch';
 import { ParticleField } from '../particles/ParticleSystem';
 import { isShown, worldTransform } from '../scene/SceneUtil';
 import { DEG, quat, v3 } from '../util/math';
@@ -748,6 +749,33 @@ export class Viewport {
     if (h) return { p: h.point.toArray() as Vec3, ground: false };
     const g = this.planePoint(ev, 'ground');
     return g ? { p: g, ground: true } : null;
+  }
+  private sharp = new WeakMap<THREE.BufferGeometry, Vec3[]>();
+  /** The point the pointer catches: a corner or an edge of an object close to it, or else the surface under it. */
+  catchPoint(ev: { clientX: number; clientY: number }): Caught | null {
+    const r = this.renderer.domElement.getBoundingClientRect(), ray = this.raycaster.ray, shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
+    this.raycaster.setFromCamera(this.ndc(ev), this.camera);
+    const from = ray.origin.toArray() as Vec3, dir = ray.direction.toArray() as Vec3, lines: Vec3[] = [], solid: THREE.Mesh[] = [], c = new THREE.Vector3();
+    for (const o of this.store.project.objects) {
+      const mesh = o.type === 'mesh' && this.objCache.get(o.id)?.obj.children.find(x => (x as THREE.Mesh).isMesh) as THREE.Mesh | undefined; if (!mesh || !shown(mesh)) continue;
+      solid.push(mesh); mesh.updateWorldMatrix(true, false);
+      const g = mesh.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+      c.copy(g.boundingSphere!.center).applyMatrix4(mesh.matrixWorld); if (ray.distanceToPoint(c) > g.boundingSphere!.radius * mesh.matrixWorld.getMaxScaleOnAxis() + 0.05 * ray.origin.distanceTo(c)) continue; // far from the pointer
+      let ends = this.sharp.get(g);
+      if (!ends) { const e = new THREE.EdgesGeometry(g, 31), at = e.getAttribute('position'); ends = Array.from({ length: at.count }, (_, i) => [at.getX(i), at.getY(i), at.getZ(i)] as Vec3); e.dispose(); this.sharp.set(g, ends); }
+      for (const p of ends) lines.push(c.set(...p).applyMatrix4(mesh.matrixWorld).toArray() as Vec3);
+    }
+    const eye = new THREE.Raycaster();
+    const hit = catchLine(lines, {
+      from, dir,
+      screen: p => { c.set(...p).project(this.camera); return Math.abs(c.z) > 1 ? null : [((c.x + 1) / 2) * r.width, ((1 - c.y) / 2) * r.height]; },
+      sees: p => {
+        c.set(...p).project(this.camera); eye.setFromCamera(new THREE.Vector2(c.x, c.y), this.camera);
+        const far = eye.ray.origin.distanceTo(c.set(...p)), first = eye.intersectObjects(solid, false)[0]; return !first || first.distance > far - 1e-3 * (1 + far);
+      },
+    }, [ev.clientX - r.left, ev.clientY - r.top], isTouch() ? 22 : 12);
+    if (hit) return hit;
+    const p = this.surfacePoint(ev); return p && { p, kind: 'surface' };
   }
   toScreen(p: Vec3) {
     const v = v3t(p).project(this.camera), r = this.renderer.domElement.getBoundingClientRect();

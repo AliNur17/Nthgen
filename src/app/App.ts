@@ -1,7 +1,7 @@
 // Application shell: layout, mode switching, commands & shortcuts, top bar, floating viewport chrome, menus.
 import { LIMITS } from '../model/defaults';
 import { fixButton } from '../ui/Cards';
-import { store } from './Store';
+import { store, type Sel } from './Store';
 import { Commands, type Command } from './Commands';
 import { ProjectManager, CHECKLIST } from './ProjectManager';
 import { SimController } from './SimController';
@@ -24,6 +24,8 @@ import { startTour } from '../ui/Onboarding';
 import { nextStep } from './guide';
 import { ops as meshOps, setSelectMode, toggleEditMode, exitEditMode } from '../editor/MeshEditOps';
 import { EdgePanel } from '../ui/EdgePanel';
+import { arrangePanel, rowDialog } from '../ui/Arrange';
+import { posed, sizeOf } from '../scene/Arrange';
 import { Sheet, STOPS, type SheetTab } from '../ui/Sheet';
 import { isPhone, isTouch, largerScreen, onPhone } from '../ui/phone';
 import { PRECISE } from '../ui/dock';
@@ -86,6 +88,7 @@ export class App {
     this.test = new TestPanel(this.sim);
     this.bottom.append(this.timeline.el);
     this.registerCommands();
+    this.cmds.things = q => this.findThings(q);
     const toolbar = new Toolbar(this.cmds, () => 'tool.' + this.tools.tool);
     const viewBtn = btn('View', () => popover(viewBtn, this.viewMenu(), { label: 'View options', right: true }), { icon: 'eye', cls: 'ghost small', title: 'Snap, shading, overlays and statistics' });
     this.vp.insets = () => [this.left.width, this.right.width, this.sheet.height];
@@ -94,7 +97,7 @@ export class App {
       h('div', { id: 'dock' }, this.options, toolbar.el));
     const top = this.topBar(); new ResizeObserver(() => document.documentElement.style.setProperty('--top', `${top.offsetHeight}px`)).observe(top); // messages keep below it
     this.root.append(top, main, this.bottom, this.sheet.el,
-      h('div', { id: 'status', role: 'contentinfo', 'aria-label': 'Status' }, this.guide, this.runEl, this.trainPill, h('span', { class: 'view-only' }, this.selEl, this.snapBtn, this.alerts, viewBtn)));
+      h('div', { id: 'status', role: 'contentinfo', 'aria-label': 'Status' }, this.guide, this.runEl, this.trainPill, h('span', { class: 'view-only' }, this.selEl, this.sizeEl, this.snapBtn, this.alerts, viewBtn)));
     this.cmds.add(...this.timeline.commands()); this.cmds.bindKeyboard();
 
     // viewport <-> store
@@ -201,11 +204,12 @@ export class App {
       cmd('Save', 'file.save', 'save'), cmd('Save as…', 'file.saveAs'), cmd('Rename…', 'file.rename'), cmd('Project settings…', 'file.settings', 'gear'), menuSep(),
       cmd('Import project file…', 'file.import', 'upload'), cmd('Export project file', 'file.export', 'download')], { label: 'Project menu' });
     this.undoBtn = btn('', run('edit.undo'), { icon: 'undo', iconOnly: true, cls: 'ghost', title: 'Undo', shortcut: 'Ctrl+Z' });
+    this.undoBtn.addEventListener('contextmenu', e => { e.preventDefault(); this.historyMenu(); });
     this.redoBtn = btn('', run('edit.redo'), { icon: 'redo', iconOnly: true, cls: 'ghost', title: 'Redo', shortcut: 'Ctrl+Y' });
     this.saveBtn = btn('Save', run('file.save'), { cls: 'small', title: 'Save your changes', shortcut: 'Ctrl+S' });
     this.playBtn = btn('', run('sim.play'), { icon: 'play', iconOnly: true, title: 'Play / pause', shortcut: 'Space' });
     const more: HTMLButtonElement = btn('', () => popover(more, [
-      cmd('Find a command…', 'app.palette', 'cmd'), cmd('Preferences…', 'app.prefs', 'gear'), menuSep(), cmd('Help & shortcuts', 'app.help', 'help'), cmd('Take the tour', 'app.tour')], { label: 'More', right: true }), { icon: 'dots', iconOnly: true, cls: 'ghost', title: 'Commands, preferences and help' });
+      cmd('Find a command or an object…', 'app.palette', 'cmd'), cmd('Undo history…', 'edit.history', 'undo'), cmd('Preferences…', 'app.prefs', 'gear'), menuSep(), cmd('Help & shortcuts', 'app.help', 'help'), cmd('Take the tour', 'app.tour')], { label: 'More', right: true }), { icon: 'dots', iconOnly: true, cls: 'ghost', title: 'Commands, preferences and help' });
     for (const [m, label] of MODES) if (m !== 'project') this.modesEl.append(h('button', { 'data-mode': m, title: modeTip(m), onclick: () => store.setMode(m) }, label));
     return h('div', { id: 'topbar', role: 'banner' }, this.titleEl,
       h('div', { class: 'top-group' }, h('button', { class: 'brand', 'data-mode': 'project', title: modeTip('project'), 'aria-label': 'Home', onclick: () => store.setMode('project') }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' })), this.nameEl, this.undoBtn, this.redoBtn, this.saveBtn),
@@ -218,7 +222,7 @@ export class App {
     this.modesEl.querySelectorAll('button').forEach(b => { const on = b.dataset.mode === store.mode; b.classList.toggle('active', on); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
     this.titleEl.hidden = store.mode === 'project'; this.titleEl.textContent = `${p.meta.name}, ${MODES.find(x => x[0] === store.mode)![1]}`;
     this.saveBtn.hidden = !store.dirty;
-    this.undoBtn.disabled = !store.canUndo(); this.undoBtn.title = store.canUndo() ? `Undo ${store.undoLabel()} (Ctrl+Z)` : 'Nothing to undo';
+    this.undoBtn.disabled = !store.canUndo(); this.undoBtn.title = store.canUndo() ? `Undo ${store.undoLabel()} (Ctrl+Z). Right-click for all steps.` : 'Nothing to undo';
     this.redoBtn.disabled = !store.canRedo(); this.redoBtn.title = store.canRedo() ? `Redo ${store.redoLabel()} (Ctrl+Y)` : 'Nothing to redo';
     this.playBtn.hidden = (store.mode === 'project' || store.mode === 'analyze') && !this.sim.active;
     this.playBtn.querySelector('svg')!.replaceWith(icon(live ? 'pause' : 'play'));
@@ -250,6 +254,22 @@ export class App {
     }
     if (!out.length && !this.options.hidden) this.options.hidden = true;
     if (out.length) { this.options.hidden = false; patch(this.options, ...out); }
+  }
+
+  /** Objects, agents and joints by name; choosing one selects it and brings it into view. */
+  private findThings(q: string): Command[] {
+    const p = store.project, out: Command[] = [], add = (group: string, name: string, sel: Sel) => { if (name.toLowerCase().includes(q)) out.push({ id: sel.id, label: name, group, run: () => { if (store.mode === 'project' || store.mode === 'analyze') store.setMode('build'); store.select(sel); if (!this.sim.active) this.vp.frameSelected(); } }); };
+    for (const o of p.objects) add('Select object', o.name, { kind: 'object', id: o.id });
+    for (const a of p.agents) { add('Select agent', a.name, { kind: 'agent', id: a.id }); for (const j of a.joints) add(`Select joint of ${a.name}`, j.name, { kind: 'joint', id: j.id, agentId: a.id }); }
+    return out.sort((a, b) => a.label.length - b.label.length).slice(0, 50);
+  }
+
+  /** Every step that can be undone or done again, the newest on top; a click goes there. */
+  private historyMenu() {
+    const { steps, at } = store.history(), go = (i: number) => { if (i < at) store.undo(at - i); else store.redo(i - at); };
+    const item = (label: string, i: number) => { const b = menuItem(label, () => go(i), { on: i === at, title: i === at ? 'The project is here now' : i < at ? 'Go back to here' : 'Do it again up to here' }); if (i > at) b.classList.add('undone'); if (i === at) b.setAttribute('aria-current', 'true'); return b; };
+    popover(this.undoBtn, [h('p', { class: 'menu-title' }, 'Go to a step'), h('div', { class: 'menu-long' }, ...steps.map((l, i) => item(l, i + 1)).reverse(), item(steps.length ? 'Before all of these' : 'Nothing has been changed yet', 0))], { label: 'Undo history' });
+    document.querySelector('.menu-long [aria-current]')?.scrollIntoView({ block: 'nearest' });
   }
 
   private viewMenu() {
@@ -287,6 +307,7 @@ export class App {
         obj?.type === 'mesh' && store.selection.length === 1 && !isPhone() ? cmd('Edit mesh', 'mesh.toggle', 'edit') : null,
         s.kind !== 'part' ? cmd('Duplicate', 'edit.duplicate', 'copy') : null,
         s.kind === 'object' || s.kind === 'agent' ? cmd('Hide', 'edit.hide', 'eyeoff') : null,
+        ...(s.kind === 'object' && Ops.arrangeable() ? [menuSep(), cmd('Drop to ground', 'arrange.drop', 'drop'), cmd('Row of copies…', 'arrange.row', 'row'), Ops.arrangeable() > 1 ? menuItem('Align and space…', () => arrangePanel(at), { icon: 'align' }) : null, menuSep()] : []),
         cmd('Delete', 'edit.delete', 'trash', true), menuSep(),
       ] : [menuItem('Focus here', () => this.vp.focusAt(spot), { icon: 'frame' })]),
       cmd('Fit all', 'view.fit', 'fit'),
@@ -308,7 +329,7 @@ export class App {
     else if (t.tool === 'freehand') text = 'Drag to draw. You choose what the stroke becomes when you release.';
     else if (t.tool === 'objective') text = t.objectiveRole === 'path' ? 'Drag along the ground to draw a straight path. For a curved one, open Draw and choose Freehand.' : `Drag a rectangle on the ground to create a ${t.objectiveRole} zone.`;
     else if (t.tool === 'joint') text = a ? 'Click an object to connect it to the selected body, or empty space for a bare joint. Click a joint to build from it.' : 'Click an object to make it the first body, or empty space for a bare joint.';
-    else if (t.tool === 'measure') text = 'Click two points to measure between them.';
+    else if (t.tool === 'measure') text = 'Click two points to measure between them. Corners and edges close to the pointer are caught.';
     else if (this.sim.active) text = ''; // the preview panel says it all
     else if (errs.length) { text = errs[0].text; error = true; if (errs[0].fix) action = fixButton(errs[0]); }
     else if (!this.stepsHidden && store.mode === 'train' && this.tc.session.lastGeneration.length) {
@@ -343,6 +364,7 @@ export class App {
   private runEl = h('span', { class: 'st-run' });
   private trainPill = h('button', { class: 'st-item', hidden: true, onclick: () => store.setMode('train') });
   private selEl = h('span', { class: 'st-sel' });
+  private sizeEl = h('span', { class: 'st-size' });
   private snapBtn = h('button', { class: 'st-item st-snap', onclick: () => { store.prefs.snap = !store.prefs.snap; store.savePrefs(); } });
   /** What is selected, in a few words. */
   private selText() {
@@ -374,6 +396,9 @@ export class App {
     this.runEl.className = 'st-run ' + state; this.runEl.hidden = busy && !state;
     put(this.runEl, sim.active ? `${sim.kind === 'watch' ? 'Replay' : 'Preview'} ${state}` : store.playing ? 'Animation playing' : 'Nothing is running');
     this.selEl.textContent = this.selEl.title = this.selText();
+    const ids = store.meshSel || isPhone() ? [] : store.selection.flatMap(s => (s.kind === 'object' && Ops.objectOf(s.id) ? s.id : [])), size = ids.length ? sizeOf(ids.length > 1 ? posed(p, store.frame) : p, ids) : null;
+    this.sizeEl.hidden = !size; this.sizeEl.textContent = size ? size.map(v => v.toFixed(3)).join(' × ') + ' m' : '';
+    this.sizeEl.title = ids.length > 1 ? 'Size of the box around the selection: X × Y × Z' : 'Size along its own axes: X × Y × Z';
     this.snapBtn.textContent = pr.snap ? `Snap ${pr.gridSize} m` : 'Snap off';
     this.snapBtn.title = pr.snap ? 'Positions snap to the grid. Click to turn it off; the size is in the View menu.' : 'Positions do not snap. Click to snap them to the grid.';
     this.snapBtn.setAttribute('aria-pressed', String(pr.snap));
@@ -460,12 +485,16 @@ export class App {
       { id: 'file.import', label: 'Import project file…', group: 'File', run: () => { this.pm.importFile(); } },
       { id: 'edit.undo', label: 'Undo', group: 'Edit', keys: 'Ctrl+Z', run: () => { const l = store.undo(); if (l) toast(`Undid: ${l}`, 'info', 1500); }, enabled: () => store.canUndo() },
       { id: 'edit.redo', label: 'Redo', group: 'Edit', keys: 'Ctrl+Y / Ctrl+Shift+Z', run: () => { const l = store.redo(); if (l) toast(`Redid: ${l}`, 'info', 1500); }, enabled: () => store.canRedo() },
+      { id: 'edit.history', label: 'Undo history…', group: 'Edit', run: () => this.historyMenu() },
       { id: 'edit.delete', label: 'Delete selection', group: 'Edit', keys: 'X / Delete', run: Ops.deleteSelection, enabled: () => store.selection.length > 0 },
       { id: 'edit.duplicate', label: 'Duplicate selection', group: 'Edit', keys: 'Shift+D', run: Ops.duplicateSelection, enabled: () => store.selection.length > 0 },
       { id: 'edit.selectAll', label: 'Select all', group: 'Edit', keys: 'A', run: () => { const p = store.project; store.selection = [...p.objects.filter(o => !o.locked).map(o => ({ kind: 'object' as const, id: o.id })), ...p.agents.map(a => ({ kind: 'agent' as const, id: a.id }))]; store.emit('selection'); }, enabled: notEdit },
       { id: 'edit.deselect', label: 'Deselect all', group: 'Edit', keys: 'Alt+A', run: () => store.select(null) },
       { id: 'edit.group', label: 'Group selected objects', group: 'Edit', keys: 'Ctrl+G', run: groupSelection },
       { id: 'edit.hide', label: 'Hide selected', group: 'Edit', keys: 'H', run: () => store.commit('Hide', () => { for (const s of store.selection) { const o = s.kind === 'object' ? Ops.objectOf(s.id) : s.kind === 'agent' ? Ops.agentOf(s.id) : null; if (o) o.visible = false; } }), enabled: () => store.selection.length > 0 && notEdit() },
+      { id: 'arrange.drop', label: 'Drop to ground', group: 'Arrange', run: Ops.dropSelection, enabled: () => Ops.arrangeable() > 0 && notEdit() },
+      { id: 'arrange.row', label: 'Row of copies…', group: 'Arrange', run: rowDialog, enabled: () => Ops.arrangeable() > 0 && notEdit() },
+      { id: 'arrange.align', label: 'Align and space…', group: 'Arrange', run: () => arrangePanel({ x: innerWidth / 2 - 130, y: innerHeight / 3 }), enabled: () => Ops.arrangeable() > 1 && notEdit() },
       { id: 'edit.unhide', label: 'Show everything', group: 'Edit', keys: 'Alt+H', run: () => store.commit('Show all', p => { for (const o of p.objects) o.visible = true; for (const a of p.agents) a.visible = true; }) },
       tool('select', 'Select', 'Q'), tool('boxselect', 'Box select', 'B'), tool('move', 'Move', 'G'), tool('rotate', 'Rotate', 'R'), tool('scale', 'Scale', 'S'), tool('measure', 'Measure', 'Shift+M'),
       tool('points', 'Points', 'P'), tool('lines', 'Lines', 'Shift+L'), tool('polygon', 'Polygon', 'Shift+P'), tool('freehand', 'Freehand draw', 'D'), tool('objective', 'Objective / boundary', 'O', notEdit), tool('joint', 'Joint', 'J', notEdit),

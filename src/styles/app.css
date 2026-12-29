@@ -82,6 +82,7 @@ kbd { font: var(--fs-s) var(--mono); background: var(--bg-3); border: 1px solid 
 #status .btn, .st-item, .alert { height: calc(24px * var(--ui)); } #status .btn { border-radius: 0; }
 #status > .st-run, #status > .st-item { flex: none; } .st-run { margin-left: auto; } .st-run[hidden] + .st-item { margin-left: auto; }
 .view-only { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.st-size { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; } @media (max-width: 1100px) { .st-size { display: none; } }
 .st-sel { max-width: calc(210px * var(--ui)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-item { display: inline-flex; align-items: center; padding: 0 6px; border: 0; background: none; color: inherit; white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums; }
 .st-item:hover { background: var(--bg-3); color: var(--text-0); }
@@ -194,6 +195,11 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .menu-item kbd { background: none; border: 0; color: var(--text-2); }
 .menu-sep { height: 1px; background: var(--line); margin: 5px 4px; }
 .menu-split { display: grid; grid-template-columns: 1fr 78px; align-items: center; padding-right: 8px; }
+.menu-title { margin: 0; padding: 5px 8px 4px; color: var(--text-2); font-size: var(--fs-s); max-width: calc(250px * var(--ui)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-long { max-height: min(50vh, 420px); overflow: auto; } .menu-item.undone { color: var(--text-2); font-style: italic; }
+.align-grid { display: grid; grid-template-columns: 20px repeat(3, 1fr); gap: 4px; align-items: center; padding: 0 6px 5px 8px; }
+.align-grid b { font-size: var(--fs-s); } .ax-x { color: var(--axis-x); } .ax-y { color: var(--axis-y); } .ax-z { color: var(--axis-z); }
+.gap-row { display: grid; grid-template-columns: 1fr repeat(3, 34px); gap: 4px; align-items: center; padding: 0 6px 5px 8px; }
 .menu-grid { display: grid; grid-template-columns: 1fr 1fr; }
 .menu-views { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 5px 4px 3px; }
 .menu-stats { padding: 3px 8px; color: var(--text-2); font-size: var(--fs-s); white-space: normal; }
