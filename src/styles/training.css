@@ -1,10 +1,10 @@
 /* Training & analysis: slightly more colour, strong status, readable metrics. */
-.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 6px; }
-.metric { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; }
-.metric .k { color: var(--text-2); font-size: var(--fs-s); text-transform: uppercase; letter-spacing: .5px; }
-.metric .v { font: 600 var(--fs-xl) var(--mono); color: var(--text-0); }
-.metric .v.good { color: #7fe3a2; } .metric .v.bad { color: #ff9a9d; }
-.metric .d { color: var(--text-2); font-size: var(--fs-s); }
+.values { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; margin: 0; }
+.values > div { display: flex; align-items: baseline; gap: 6px; min-height: calc(24px * var(--ui)); border-bottom: 1px solid var(--line); }
+.values dt { flex: 1; color: var(--text-2); }
+.values dd { margin: 0; font: 600 var(--fs-l) var(--mono); color: var(--text-0); white-space: nowrap; }
+.values dd.good { color: #7fe3a2; } .values dd.bad { color: #ff9a9d; }
+.values small { font: var(--fs-s) var(--mono); color: var(--text-2); margin-left: 6px; }
 .train-controls { display: flex; gap: 4px; }
 .train-controls .btn { flex: 1; }
 .status-strip { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }

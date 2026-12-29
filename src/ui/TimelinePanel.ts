@@ -10,7 +10,8 @@ import { jointById } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
 import type { SimController } from '../app/SimController';
 
-const RULER = 20, RANGE_ROW = 20, ROW = 22; // ROW matches .tl-track-row in app.css
+let RULER = 34, RANGE_ROW = 22, ROW = 24; // at the normal interface size; the ruler has one line for numbers and one for markers
+const setSizes = () => { const k = store.prefs.uiScale; RULER = Math.round(34 * k); RANGE_ROW = Math.round(22 * k); ROW = Math.round(24 * k); };
 
 /** Insert keyframes for whatever is selected (object transform or joint angle) at the current frame. */
 export function keySelection() {
@@ -31,7 +32,7 @@ export class TimelinePanel {
   private canvas = h('canvas', { tabIndex: 0, 'aria-label': 'Timeline keyframes. Click to scrub, drag keys to move, Delete removes selected keys.' });
   private trackList = h('div', { class: 'tl-tracks' });
   private timeEl = h('span', { class: 'tl-time' });
-  private filter = h('input', { type: 'text', placeholder: 'Filter tracks', 'aria-label': 'Filter tracks', style: 'width:110px' });
+  private filter = h('input', { type: 'text', placeholder: 'Filter tracks', 'aria-label': 'Filter tracks' });
   private view0 = 0; private ppf = 6; private scrollY = 0;
   private selKeys: KeyRef[] = [];
   private clip: Clipboard | null = null;
@@ -40,6 +41,7 @@ export class TimelinePanel {
   private pending = false;
 
   constructor(private sim: SimController) {
+    setSizes(); store.on('prefs', () => { setSizes(); this.renderTracks(); this.queue(); });
     const wrap = h('div', { class: 'tl-canvas-wrap' }, this.canvas);
     this.el.append(this.bar(), h('div', { class: 'tl-body' }, this.trackList, wrap));
     let fitted = false;
@@ -72,7 +74,9 @@ export class TimelinePanel {
     const play = (dir: number) => { if (this.sim.active) { this.sim.togglePause(); return; } store.playing = store.playing === dir ? 0 : dir; store.emit('sim'); };
     const loopBtn = btn('', () => store.commit('Toggle loop', () => { a().loop = !a().loop; }), { icon: 'loop', iconOnly: true, title: 'Loop playback', cls: 'small' });
     store.on('project', () => loopBtn.classList.toggle('on', a().loop)); loopBtn.classList.toggle('on', a().loop);
-    const collapse = btn('', () => { this.collapsed = !this.collapsed; this.el.classList.toggle('collapsed', this.collapsed); window.dispatchEvent(new Event('resize')); }, { icon: 'down', iconOnly: true, title: 'Collapse / expand timeline', cls: 'small' });
+    const collapse = btn('', () => { this.collapsed = !this.collapsed; this.el.classList.toggle('collapsed', this.collapsed); shape(); window.dispatchEvent(new Event('resize')); }, { icon: 'down', iconOnly: true, title: 'Collapse the timeline', cls: 'small' });
+    const shape = () => { const t = this.collapsed ? 'Expand the timeline' : 'Collapse the timeline'; collapse.title = t; collapse.setAttribute('aria-label', t); collapse.setAttribute('aria-expanded', String(!this.collapsed)); };
+    shape();
     this.timeEl.textContent = this.timeText();
     const playBtn = btn('', () => play(1), { icon: 'play', iconOnly: true, title: 'Play / pause (Space)', cls: 'small' });
     const speed = h('select', { 'aria-label': 'Playback speed', title: 'Playback speed' }, [0.25, 0.5, 1, 2, 4].map(v => h('option', { value: String(v), selected: v === 1 }, `${v}×`)));
@@ -82,22 +86,31 @@ export class TimelinePanel {
       ...num('Frame rate', 'Frames per second', () => a().fps, v => { a().fps = v; }, () => ({ min: LIMITS.fps[0], max: LIMITS.fps[1] })),
       ...num('Start', 'Start frame', () => a().start, v => { a().start = v; }, () => ({ max: a().end - 1 })),
       ...num('End', 'End frame', () => a().end, v => { a().end = v; }, () => ({ min: a().start + 1 })));
-    const more: HTMLButtonElement = btn('', () => popover(more, [settings, menuSep(), menuItem('Scale selected keys…', () => { this.scaleSel(); }, { title: 'Scale the timing of selected keys around the current frame' })], { label: 'Timeline settings', right: true }), { icon: 'dots', iconOnly: true, title: 'Frame rate, start, end and key scaling', cls: 'small' });
-    return h('div', { class: 'tl-bar' },
-      collapse,
-      btn('', () => store.setFrame(a().start), { icon: 'first', iconOnly: true, title: 'Go to start (Shift+←)', cls: 'small' }),
-      btn('', () => this.jumpKey(-1), { icon: 'prev', iconOnly: true, title: 'Previous keyframe', cls: 'small' }),
-      btn('', () => play(-1), { icon: 'reverse', iconOnly: true, title: 'Play backward', cls: 'small' }),
-      playBtn,
-      btn('', () => this.jumpKey(1), { icon: 'next', iconOnly: true, title: 'Next keyframe', cls: 'small' }),
-      btn('', () => store.setFrame(a().end), { icon: 'last', iconOnly: true, title: 'Go to end (Shift+→)', cls: 'small' }),
+    // what does not fit moves into the menu: first the less used things, then all of the transport but Play
+    const say2 = (t: string) => h('span', { class: 'lbl' }, t), extra = h('div', { class: 'menu-fields' });
+    const first = () => store.setFrame(a().start), last = () => store.setFrame(a().end), range = () => this.addRange(), marker = () => this.addMarker();
+    const more: HTMLButtonElement = btn('', () => popover(more, [
+      ...(level > 1 ? [menuItem('Go to start', first, { icon: 'first', keys: 'Shift+←' }), menuItem('Previous keyframe', () => this.jumpKey(-1), { icon: 'prev' }), menuItem('Next keyframe', () => this.jumpKey(1), { icon: 'next' }), menuItem('Go to end', last, { icon: 'last', keys: 'Shift+→' }), menuItem('Play backward', () => play(-1), { icon: 'reverse' }), menuSep()] : []),
+      ...(level ? [menuItem('Add a time range', range, { icon: 'plus' }), menuItem('Add a marker', marker, { icon: 'flag' }), extra, menuSep()] : []),
+      settings, menuSep(), menuItem('Scale selected keys…', () => { this.scaleSel(); }, { title: 'Scale the timing of selected keys around the current frame' })], { label: 'Timeline settings', right: true }), { icon: 'dots', iconOnly: true, title: 'Frame rate, start, end and key scaling', cls: 'small' });
+    const small = (label: string, run: () => void, ic: string, title: string, cls = '') => btn(label, run, { icon: ic, iconOnly: !label, title, cls: `small ${cls}` });
+    const fit = small('', () => this.fit(), 'fit', 'Zoom to fit');
+    const bar = h('div', { class: 'tl-bar' },
+      collapse, small('', first, 'first', 'Go to start (Shift+←)', 'tl-2'), small('', () => this.jumpKey(-1), 'prev', 'Previous keyframe', 'tl-2'), small('', () => play(-1), 'reverse', 'Play backward', 'tl-2'),
+      playBtn, small('', () => this.jumpKey(1), 'next', 'Next keyframe', 'tl-2'), small('', last, 'last', 'Go to end (Shift+→)', 'tl-2'),
       loopBtn, this.timeEl,
-      h('span', { class: 'tool-sep' }), btn('Key', () => guard(keySelection), { icon: 'key', cls: 'small', title: 'Insert keyframe for the selection (K)' }),
-      btn('Range', () => this.addRange(), { icon: 'plus', cls: 'small', title: 'Add a time range starting at the current frame' }),
-      btn('Marker', () => this.addMarker(), { icon: 'flag', cls: 'small', title: 'Add a marker at the current frame' }),
-      h('span', { class: 'spacer' }), this.filter, speed,
-      btn('', () => this.fit(), { icon: 'fit', iconOnly: true, cls: 'small', title: 'Zoom to fit' }), more,
-    );
+      h('span', { class: 'tool-sep' }), small('Key', () => guard(keySelection), 'key', 'Insert keyframe for the selection (K)'),
+      small('Range', range, 'plus', 'Add a time range starting at the current frame', 'tl-1'), small('Marker', marker, 'flag', 'Add a marker at the current frame', 'tl-1'),
+      h('span', { class: 'spacer' }), fit, more);
+    let level = -1;
+    const arrange = () => {
+      const w = bar.clientWidth / store.prefs.uiScale, now = !w ? Math.max(0, level) : w < 540 ? 2 : w < 940 ? 1 : 0;
+      if (now === level) return;
+      level = now; bar.dataset.level = String(level);
+      if (level) extra.append(say2('Filter tracks'), this.filter, say2('Speed'), speed); else { extra.replaceChildren(); fit.before(this.filter, speed); }
+    };
+    arrange(); new ResizeObserver(arrange).observe(bar);
+    return bar;
   }
 
   private renderTracks() {
@@ -105,7 +118,7 @@ export class TimelinePanel {
     this.trackList.replaceChildren(
       h('div', { class: 'tl-track-row head', style: `height:${RULER}px` }, 'Time'),
       h('div', { class: 'tl-track-row head', style: `height:${RANGE_ROW}px` }, 'Ranges'),
-      h('div', { style: `transform:translateY(${-this.scrollY}px)` }, ts.map(t => h('div', { class: 'tl-track-row' },
+      h('div', { style: `transform:translateY(${-this.scrollY}px)` }, ts.map(t => h('div', { class: 'tl-track-row', style: `height:${ROW}px` },
         h('span', { class: 'name', title: describeTarget(p, t.target) }, describeTarget(p, t.target)),
         h('button', { class: 'node-btn on', title: t.locked ? 'Unlock track' : 'Lock track', 'aria-label': t.locked ? 'Unlock track' : 'Lock track', onclick: () => store.commit(t.locked ? 'Unlock track' : 'Lock track', () => { t.locked = !t.locked; }) }, icon(t.locked ? 'lock' : 'unlock', 12)),
         h('button', { class: 'node-btn on', title: 'Delete track', 'aria-label': 'Delete track', onclick: () => guard(() => { if (t.locked) throw new Error('This track is locked. Unlock it first.'); store.commit('Delete track', pr => { pr.animation.tracks = pr.animation.tracks.filter(x => x !== t); }); }) }, icon('trash', 12))))),
@@ -306,14 +319,14 @@ export class TimelinePanel {
     g.fillRect(0, 0, Math.max(0, this.fx(a.start)), H); g.fillRect(this.fx(a.end), 0, W, H);
     // ruler ticks
     const stepChoices = [1, 2, 5, 10, 20, 50, 100, 200, 500];
-    const step = stepChoices.find(s => s * this.ppf >= 46) ?? 1000;
-    g.font = `${12 * (parseFloat(col('--ui')) || 1)}px ${col('--mono')}`; g.textBaseline = 'middle';
-    g.strokeStyle = '#262a31'; g.fillStyle = col('--text-2');
+    const step = stepChoices.find(s => s * this.ppf >= 52 * store.prefs.uiScale) ?? 1000;
+    g.font = `${12 * store.prefs.uiScale}px ${col('--mono')}`; g.textBaseline = 'middle';
+    g.strokeStyle = col('--line'); g.fillStyle = col('--text-2');
     const first = Math.floor(this.view0 / step) * step;
     for (let f = first; this.fx(f) < W; f += step) {
       const x = Math.round(this.fx(f)) + 0.5;
-      g.beginPath(); g.moveTo(x, RULER - 6); g.lineTo(x, H); g.stroke();
-      g.fillText(String(f), x + 3, 8);
+      g.beginPath(); g.moveTo(x, 2); g.lineTo(x, RULER * 0.45); g.moveTo(x, RULER); g.lineTo(x, H); g.stroke();
+      const label = String(f), tw = g.measureText(label).width; g.fillText(label, x + 3 + tw > W ? x - 4 - tw : x + 4, RULER * 0.26);
     }
     g.strokeStyle = col('--line'); g.beginPath(); g.moveTo(0, RULER + 0.5); g.lineTo(W, RULER + 0.5); g.moveTo(0, RULER + RANGE_ROW + 0.5); g.lineTo(W, RULER + RANGE_ROW + 0.5); g.stroke();
     // ranges
@@ -332,8 +345,8 @@ export class TimelinePanel {
     const ts = this.tracks(), d = this.drag;
     ts.forEach((t, i) => {
       const y = RULER + RANGE_ROW + i * ROW - this.scrollY;
-      g.strokeStyle = '#1d2026'; g.beginPath(); g.moveTo(0, y + ROW + 0.5); g.lineTo(W, y + ROW + 0.5); g.stroke();
-      if (t.keys.length > 1) { g.strokeStyle = t.locked ? '#3a3f48' : '#3b4350'; g.beginPath(); g.moveTo(this.fx(t.keys[0].frame), y + ROW / 2); g.lineTo(this.fx(t.keys[t.keys.length - 1].frame), y + ROW / 2); g.stroke(); }
+      g.strokeStyle = col('--bg-2'); g.beginPath(); g.moveTo(0, y + ROW + 0.5); g.lineTo(W, y + ROW + 0.5); g.stroke();
+      if (t.keys.length > 1) { g.strokeStyle = col('--line-strong'); g.beginPath(); g.moveTo(this.fx(t.keys[0].frame), y + ROW / 2); g.lineTo(this.fx(t.keys[t.keys.length - 1].frame), y + ROW / 2); g.stroke(); }
       for (const k of t.keys) {
         const sel = this.isSel(t.id, k.frame), off = sel && !t.locked && d?.kind === 'keys' ? (d.moved ?? 0) : 0;
         const x = this.fx(k.frame + off), cy = y + ROW / 2;
@@ -345,15 +358,18 @@ export class TimelinePanel {
       }
     });
     g.restore();
-    // markers
-    for (const m of a.markers) {
-      const x = this.fx(m.frame), sel = store.isSelected('marker', m.id);
+    // markers, on the lower line of the ruler; a long name stops before the next marker
+    const row = RULER * 0.72, marks = [...a.markers].sort((p, q) => p.frame - q.frame);
+    marks.forEach((m, i) => {
+      const x = this.fx(m.frame), sel = store.isSelected('marker', m.id), next = marks.slice(i + 1).find(n => n.frame > m.frame), end = Math.min(W, next ? this.fx(next.frame) - 8 : W), tw = g.measureText(m.name).width;
       g.fillStyle = sel ? col('--select') : col('--warn');
-      g.beginPath(); g.moveTo(x - 5, RULER - 10); g.lineTo(x + 5, RULER - 10); g.lineTo(x, RULER - 2); g.closePath(); g.fill();
+      g.beginPath(); g.moveTo(x - 5, row - 5); g.lineTo(x + 5, row - 5); g.lineTo(x, row + 5); g.closePath(); g.fill();
       if (sel || this.isOver('marker', m.id)) { g.strokeStyle = col(sel ? '--text-0' : '--hover'); g.stroke(); }
-      g.strokeStyle = 'rgba(232,197,71,.35)'; g.beginPath(); g.moveTo(x + 0.5, RULER); g.lineTo(x + 0.5, H); g.stroke();
-      g.fillStyle = col('--text-1'); g.fillText(m.name, x + 7, RULER - 6);
-    }
+      g.strokeStyle = 'rgba(232,197,71,.35)'; g.beginPath(); g.moveTo(x + 0.5, row + 5); g.lineTo(x + 0.5, H); g.stroke();
+      const left = !next && x + 9 + tw > W && x - 9 - tw > 0; // the last one may write to its left
+      g.save(); g.beginPath(); g.rect(left ? 0 : x + 8, RULER * 0.45, left ? x - 8 : Math.max(0, end - x - 8), RULER * 0.55); g.clip();
+      g.fillStyle = col('--text-1'); g.fillText(m.name, left ? x - 9 - tw : x + 9, row); g.restore();
+    });
     // box select
     if (d?.kind === 'box') { g.strokeStyle = col('--select'); g.setLineDash([3, 3]); g.strokeRect(Math.min(d.x0, d.x1!), Math.min(d.y0, d.y1!), Math.abs(d.x1! - d.x0), Math.abs(d.y1! - d.y0)); g.setLineDash([]); }
     // playhead

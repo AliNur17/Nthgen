@@ -77,7 +77,7 @@ export class TestPanel {
   readonly el = h('div', { class: 'test-panel', style: 'display:none', role: 'region', 'aria-label': 'Simulation test panel' });
   /** Large title over the scene: which brain is running and how it is doing. */
   readonly caption = h('div', { class: 'caption', hidden: true }, h('b'), h('span'));
-  private built = '';
+  private built = ''; private shownPaused = false;
   private said = '';
   private live = { sensors: h('div', { class: 'bars' }), actions: h('div', { class: 'bars' }), joints: h('div', { class: 'bars' }), breakdown: h('div', { class: 'breakdown' }) };
   private last = 0;
@@ -87,6 +87,7 @@ export class TestPanel {
 
   private build() {
     const s = this.sim, sim = s.primary!;
+    this.shownPaused = s.paused;
     this.built = `${s.kind}|${s.brainLabel}|${sim.sensorLabels.length}|${sim.actionLabels.length}|${s.sims.length}`;
     const speed = h('select', { 'aria-label': 'Simulation speed', style: 'width:auto' }, [0.1, 0.25, 0.5, 1, 2, 4, 8].map(v => h('option', { value: String(v), selected: v === s.speed }, `${v}×`)));
     listen(speed, 'change', e => { s.speed = +(e.currentTarget as HTMLSelectElement).value; });
@@ -95,7 +96,7 @@ export class TestPanel {
     const manual = s.brainLabel === 'Manual control';
     brainSel.value = manual ? 'manual' : s.brainLabel === 'Saved brain' ? 'saved' : s.brainLabel === 'Training champion' ? 'champion' : 'random';
     patch(this.el,
-      h('div', { class: 'panel-head' }, icon('play', 13), s.kind === 'watch' ? 'Watching' : 'Preview', h('span', { class: 'spacer' }),
+      h('div', { class: 'panel-head' }, icon(s.paused ? 'pause' : 'play', 13), `${s.kind === 'watch' ? 'Watching' : 'Preview'}${s.paused ? ' (paused)' : ''}`, h('span', { class: 'spacer' }),
         h('button', { class: 'node-btn on', title: 'Close (Esc)', 'aria-label': 'Close simulation', onclick: () => s.stop() }, icon('x', 13))),
       h('div', { style: 'padding:6px 10px;display:grid;gap:6px' },
         h('div', { class: 'btn-row' },
@@ -162,7 +163,7 @@ export class TestPanel {
     this.el.style.display = ''; this.caption.hidden = false;
     const sim = s.primary;
     const key = `${s.kind}|${s.brainLabel}|${sim.sensorLabels.length}|${sim.actionLabels.length}|${s.sims.length}`;
-    if (key !== this.built) { this.build(); this.said = ''; }
+    if (key !== this.built) { this.build(); this.said = ''; } else if (s.paused !== this.shownPaused) this.build();
     // the title changes many times a second; screen readers hear the start, a pause and the first result
     const state = s.paused ? 'paused' : 'running', news = !this.said.includes(state) || (this.said.includes('paused') !== s.paused) ? state : sim.done && s.sims.length === 1 && !this.said.includes('ended') ? `ended: ${sim.outcome}, reward ${sim.reward.toFixed(2)}` : '';
     if (news) { say(`${s.brainLabel} ${news}`); this.said = (this.said.includes('ended') || news.startsWith('ended') ? 'ended ' : '') + state; }

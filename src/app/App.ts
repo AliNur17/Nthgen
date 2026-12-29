@@ -56,6 +56,7 @@ export class App {
   private sideTab: 'inspector' | 'mode' = 'inspector';
   private sideShown = '';
   private stepsHidden = false;
+  private waiting = false;
   private inspector!: Inspector; private exp!: ExperimentPanel; private train!: TrainPanel; private analyze!: AnalyzePanel; private home!: Home; private timeline!: TimelinePanel; private test!: TestPanel;
 
   mount(host: HTMLElement) {
@@ -69,6 +70,7 @@ export class App {
     this.exp = new ExperimentPanel(this.sim, this.inspector);
     this.train = new TrainPanel(this.tc);
     this.analyze = new AnalyzePanel(this.tc, this.sim);
+    this.pm.draw = (p, w, h) => this.vp.thumbnail(p, w, h);
     this.home = new Home(this.pm, () => this.tour());
     this.timeline = new TimelinePanel(this.sim);
     this.test = new TestPanel(this.sim);
@@ -121,7 +123,10 @@ export class App {
   private layout() {
     const m = store.mode;
     closeMenu();
-    if (this.sim.active && (m === 'project' || m === 'analyze')) { /* keep sims; they resume when returning */ this.sim.paused = true; }
+    // a preview waits while a page covers the view, and goes on afterwards unless it was paused already
+    const covered = m === 'project' || m === 'analyze';
+    if (this.sim.active && covered && !this.sim.paused) { this.waiting = this.sim.paused = true; store.emit('sim'); }
+    else if (!covered) { if (this.waiting && this.sim.active) { this.sim.paused = false; store.emit('sim'); } this.waiting = false; }
     this.root.dataset.mode = m; // the stylesheet hides the floating panels where there is no 3D view
     this.vpWrap.querySelectorAll('.home, .analyze').forEach(e => e.remove());
     if (m === 'project') { this.vpWrap.append(this.home.el); this.home.render(); }
@@ -266,17 +271,18 @@ export class App {
     else if (this.sim.active) text = ''; // the preview panel says it all
     else if (errs.length) { text = errs[0].text; error = true; }
     else if (!this.stepsHidden && store.mode === 'train' && this.tc.session.lastGeneration.length) {
-      text = 'Watch the best agent of the last generation.'; action = btn('Watch best', () => this.tc.watch('best'), { cls: 'small primary', icon: 'eye' });
+      text = 'Watch the best agent of the last generation.'; action = btn('Watch best', () => this.tc.watch('best'), { cls: 'small', icon: 'eye' });
     } else if (!this.stepsHidden) {
       const steps = CHECKLIST.filter(([k]) => k in p.editor.checklist), done = steps.filter(([k]) => p.editor.checklist[k]).length, next = nextStep(store.mode, p.editor.checklist);
       const hints: Record<string, [string, () => void, string]> = {
         agent: ['Click the agent to see its joints.', () => { if (p.agents[0]) store.select({ kind: 'agent', id: p.agents[0].id }); }, 'Select it'],
         objective: ['Select or draw an objective: the goal the agent should reach.', () => { const z = p.objects.find(o => o.zone); if (z) { store.select({ kind: 'object', id: z.id }); this.vp.frameSelected(); } else this.tools.setTool('objective'); }, 'Show it'],
-        preview: ['Run a preview to watch the untrained agent.', () => { store.setMode('experiment'); this.sim.preview('auto'); }, 'Run preview'],
+        // where the panel has the button itself, the hint only names it
+        preview: store.mode === 'experiment' ? ['Press Run preview to watch the untrained agent.', () => {}, ''] : ['Run a preview to watch the untrained agent.', () => { store.setMode('experiment'); this.sim.preview('auto'); }, 'Run preview'],
         changeObject: ['Move or change an object.', () => this.tools.setTool('move'), 'Move tool'],
         reward: ['Adjust a reward so the agent knows what “good” means.', () => store.setMode('experiment'), 'Open rewards'],
         training: store.mode !== 'train' ? ['Train for at least one generation.', () => store.setMode('train'), 'Go to Train']
-          : this.tc.state === 'running' ? ['Training. The best agent appears here after the first generation.', () => {}, ''] : ['Press Start. The best agent appears here after the first generation.', () => guard(() => this.tc.start()), 'Start training'],
+          : this.tc.state === 'running' ? ['Training. The best agent appears here after the first generation.', () => {}, ''] : ['Press Start. The best agent appears here after the first generation.', () => {}, ''],
       };
       if (next) { const [tx, fn, lbl] = hints[next]; text = tx; action = lbl ? btn(lbl, fn, { cls: 'small primary' }) : null; progress = h('span', { class: 'guide-step', title: steps.map(([k, l]) => `${p.editor.checklist[k] ? '✓' : '○'} ${l}`).join('\n') }, `${done + 1}/${steps.length}`); }
       else if (!p.agents.length) { text = 'Next, build an agent.'; action = btn('Joint tool', () => { store.setMode('rig'); this.tools.setTool('joint'); }, { cls: 'small' }); }
@@ -285,7 +291,7 @@ export class App {
     this.guide.hidden = !text;
     if (text && text !== this.guideSaid) say(this.guideSaid = text); // only when it is new: this is drawn again after every change
     patch(this.guide, error ? icon('warn', 16) : progress ?? '', h('span', { class: 'guide-text' }, text), action ?? '',
-      action ? h('button', { class: 'node-btn on', title: 'Hide these hints', 'aria-label': 'Hide these hints', onclick: () => { this.stepsHidden = true; this.renderGuide(); } }, icon('x', 12)) : '');
+      action || progress ? h('button', { class: 'node-btn on', title: 'Hide these hints', 'aria-label': 'Hide these hints', onclick: () => { this.stepsHidden = true; this.renderGuide(); } }, icon('x', 12)) : '');
   }
 
   /** Once a second: training state, warnings, and the statistics in the View menu. */

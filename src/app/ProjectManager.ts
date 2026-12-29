@@ -20,6 +20,8 @@ export class ProjectManager {
   onBeforeLoad: () => void = () => {};
   onLoaded: (fresh: boolean) => void = () => {};
   onBeforeSave: () => void = () => {};
+  /** Draws a project into a small picture. */
+  draw: (p: Project, w: number, h: number) => HTMLCanvasElement = () => document.createElement('canvas');
   /** What closing this project would lose of its training, in words; empty when nothing. */
   unsavedTraining: () => string = () => '';
   /** When the stored version this tab started from was saved. Kept outside the project, so undo cannot turn it back. */

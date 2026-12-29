@@ -276,7 +276,8 @@ export class Sim {
 
   // ---------------- queries ----------------
 
-  rootId() { return ordered(this.agent)[0].id; }
+  private root?: string; // asked for many times in every step
+  rootId() { return (this.root ??= ordered(this.agent)[0].id); }
   rootBody() { return this.bodies.get(this.rootId())!; }
   rootPos(): Vec3 { const t = this.rootBody().translation(); return [t.x, t.y, t.z]; }
   bodyPos(id: string | null): Vec3 { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const t = b.translation(); return [t.x, t.y, t.z]; }

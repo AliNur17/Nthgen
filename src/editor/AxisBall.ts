@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { h } from '../ui/dom';
 import type { ViewName, Viewport } from './Viewport';
 
-const SIZE = 84, REACH = 30;
+const SIZE = 110, REACH = 43, KNOB = 24; // the size of .axis-knob: large enough to hit
 const AXES: { dir: [number, number, number]; view: ViewName; opposite: ViewName; label: string; color: string }[] = [
   { dir: [1, 0, 0], view: 'right', opposite: 'left', label: 'X', color: 'var(--axis-x)' }, { dir: [-1, 0, 0], view: 'left', opposite: 'right', label: '', color: 'var(--axis-x)' },
   { dir: [0, 1, 0], view: 'top', opposite: 'bottom', label: 'Y', color: 'var(--axis-y)' }, { dir: [0, -1, 0], view: 'bottom', opposite: 'top', label: '', color: 'var(--axis-y)' },
@@ -39,9 +39,11 @@ export class AxisBall {
     const q = this.vp.camera.quaternion;
     if (q.equals(this.seen)) return;
     this.seen.copy(q);
-    const inv = q.clone().invert();
+    const inv = q.clone().invert(), at = AXES.map(a => new THREE.Vector3(...a.dir).applyQuaternion(inv)); // camera space: x right, y up, z towards the viewer
     AXES.forEach((a, i) => {
-      const v = new THREE.Vector3(...a.dir).applyQuaternion(inv), k = this.knobs[i]; // camera space: x right, y up, z towards the viewer
+      const v = at[i], k = this.knobs[i];
+      // one behind another could only be hit by chance; pressing the near one twice looks from the other side
+      k.style.visibility = at.some(o => o.z > v.z + 1e-6 && Math.hypot(o.x - v.x, o.y - v.y) * REACH < KNOB) ? 'hidden' : '';
       k.style.transform = `translate(${SIZE / 2 + v.x * REACH}px, ${SIZE / 2 - v.y * REACH}px) translate(-50%, -50%)`;
       k.style.zIndex = String(10 + Math.round(v.z * 5)); k.style.opacity = String(0.72 + v.z * 0.28);
       if (a.label) this.arms[i / 2].style.transform = `translate(${SIZE / 2}px, ${SIZE / 2}px) rotate(${Math.atan2(-v.y, v.x)}rad) scaleX(${Math.hypot(v.x, v.y) * REACH})`;

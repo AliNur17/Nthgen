@@ -156,10 +156,38 @@ export class Viewport {
   }
   private get look(): Look { return { shading: this.overlays.collision ? 'wire' : this.shading, edges: this.shading !== 'wire' && !this.overlays.collision && shows(this.overlays.edges, this.shading === 'solid') }; }
 
+  /** A small picture of a project: its agents with what is around them, seen at an angle. */
+  thumbnail(p: Project, w: number, h: number): HTMLCanvasElement {
+    const r = this.renderer, scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(28, w / h, 0.05, 300), box = new THREE.Box3(), out = document.createElement('canvas'), shadows = r.shadowMap.autoUpdate;
+    if (!this.colorsRead) this.readColors();
+    this.resize(); // the page may only just have got its size
+    const grid = new THREE.GridHelper(60, 60, 0xffffff, 0xffffff); grid.material.color.copy((this.grid.children[1] as THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>).material.color);
+    const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(5, 10, 7);
+    scene.background = this.scene.background; scene.fog = new THREE.Fog((this.scene.background as THREE.Color).getHex(), 1, 1); scene.add(grid, sun, new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 1.2));
+    for (const a of p.agents) { const v = new AgentVisual(a, { look: { shading: 'material', edges: false } }); v.setPose(forwardKinematics(a)); v.showSkeleton(false); scene.add(v.group); box.expandByObject(v.group); }
+    const things = p.objects.filter(o => o.type === 'mesh' || o.type === 'zone').map(o => this.buildObject(p, o)); if (things.length) scene.add(...things);
+    // what stands close by is part of the picture; walls and far goals may be cut
+    const mid = box.getCenter(new THREE.Vector3()), none = box.isEmpty();
+    for (const t of things) { const b = new THREE.Box3().setFromObject(t), size = b.getSize(new THREE.Vector3()); if (none || (Math.max(size.x, size.z) < 2.5 && b.distanceToPoint(mid) < 4)) box.union(b); }
+    if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(2, 0.5, 2));
+    const { c, r: size } = sphere(box), d = (size * 1.05) / Math.sin((cam.fov * DEG) / 2), at = v3t(c);
+    cam.position.copy(at).add(new THREE.Vector3(0.62, 0.42, 0.78).normalize().multiplyScalar(d)); cam.lookAt(at); cam.updateProjectionMatrix();
+    Object.assign(scene.fog, { near: d + size, far: d + size * 9 });
+    // drawn into a corner of the view's own canvas and copied from there, which needs no second graphics context
+    out.width = w; out.height = h; r.shadowMap.autoUpdate = false;
+    const k = r.getPixelRatio(); r.setViewport(0, 0, w / k, h / k); r.setScissor(0, 0, w / k, h / k); r.setScissorTest(true); r.render(scene, cam); r.setScissorTest(false);
+    out.getContext('2d')!.drawImage(r.domElement, 0, r.domElement.height - h, w, h, 0, 0, w, h);
+    r.shadowMap.autoUpdate = shadows; scene.background = null; disposeTree(scene); this.resize();
+    return out;
+  }
+
   // ---------------- cameras ----------------
 
+  /** Of the view, in CSS pixels. Kept, because asking the page for it in every frame makes it lay itself out each time. */
+  private size = { w: 1, h: 1 };
   resize() {
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
+    this.size = { w, h };
     this.renderer.setSize(w, h, false);
     this.persp.aspect = w / h; this.persp.updateProjectionMatrix();
     const d = this.persp.position.distanceTo(this.controls.target) * 0.45, a = w / h;
@@ -236,12 +264,12 @@ export class Viewport {
 
   /** How many meters one pixel covers at a point. */
   metersPerPixel(at: THREE.Vector3) {
-    const h = this.host.clientHeight || 1;
+    const { h } = this.size;
     if (this.isOrtho) return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / h;
     return (2 * Math.max(0.02, at.clone().applyMatrix4(this.persp.matrixWorldInverse).z * -1) * Math.tan((this.persp.fov * DEG) / 2)) / h;
   }
   private placeLabels() {
-    const width = this.host.clientWidth, height = this.host.clientHeight, v = new THREE.Vector3();
+    const { w: width, h: height } = this.size, v = new THREE.Vector3();
     this.labels.place({ width, height }, p => { const far = v.set(...p).distanceTo(this.camera.position); v.project(this.camera); return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height, behind: v.z > 1, far }; });
   }
   private sizeMarkers() {
