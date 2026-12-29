@@ -10,7 +10,7 @@ import { LIMITS, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart
 import { setKey, rangeMembers } from '../animation/Timeline';
 import { ops as meshOps, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
 import { sensorCard, actionCard, rewardCard } from './Cards';
-import { agentIssues, brainShape, dofCount, dofUnit, jointPose, undrivenDofs } from '../agents/AgentIO';
+import { agentIssues, brainShape, dofCount, dofUnit, jointPose, renameIn, undrivenDofs } from '../agents/AgentIO';
 import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 import { quat } from '../util/math';
 import { ctlDot } from './Hierarchy';
@@ -338,7 +338,7 @@ export class Inspector {
       if ((k === 'slider') !== (j.kind === 'slider')) { [j.minAngle, j.maxAngle, j.restAngle] = k === 'slider' ? [-0.1, 0.1, 0] : [-60, 60, 0]; }
       j.kind = k; reset();
     });
-    return [this.head('joint', isRoot ? 'root joint' : 'joint', j.name, v => upd('Rename joint', () => { j.name = v; })),
+    return [this.head('joint', isRoot ? 'root joint' : 'joint', j.name, v => upd('Rename joint', () => renameIn(a, () => { j.name = v; }))),
       section('Joint', [
         isRoot ? h('div', { class: 'sec-help', style: 'padding:0' }, 'The root joint carries the main body. Moving it moves the spawn point.') :
           selectField('Parent', j.parentId ?? '', a.joints.filter(x => x.id !== j.id).map(x => [x.id, x.name] as [string, string]), v => guard(() => Ops.setParent({ kind: 'joint', id: j.id, agentId: a.id }, { kind: 'joint', id: v, agentId: a.id }))),

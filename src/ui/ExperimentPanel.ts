@@ -102,7 +102,7 @@ export class TestPanel {
         h('div', { class: 'btn-row' },
           btn('', () => s.togglePause(), { icon: s.paused ? 'play' : 'pause', iconOnly: true, title: 'Play / pause (Space)', cls: 'small' }),
           btn('', () => s.stepOnce(), { icon: 'stepf', iconOnly: true, title: 'Step one physics tick', cls: 'small' }),
-          btn('', () => (s.kind === 'preview' ? s.restart() : s.nextWatchProvider && s.watch(s.nextWatchProvider() ?? [])), { icon: 'sync', iconOnly: true, title: 'Restart episode', cls: 'small' }),
+          btn('', () => s.restart(), { icon: 'sync', iconOnly: true, title: 'Restart episode', cls: 'small' }),
           btn('', () => s.stop(), { icon: 'stop', iconOnly: true, title: 'Stop', cls: 'small' }),
           speed, s.kind === 'preview' ? brainSel : null),
         s.sims.length === 1 ? h('div', {},

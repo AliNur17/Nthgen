@@ -89,7 +89,7 @@ export class Home {
     const list = await listProjects(); if (!list.length) return; // nothing saved yet: the templates have the page to themselves
     grid.classList.add('with-recent'); grid.append(h('div', {}, h('h2', {}, 'Recent projects'), recent));
     recent.append(...list.slice(0, 12).map(s => h('div', { class: 'proj-item' }, icon('folder', 16),
-      h('div', { class: 'nm', role: 'button', tabIndex: 0, onclick: () => this.open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') this.open(s.id); } }, h('strong', {}, s.name), h('span', {}, `${s.template || 'custom'} · ${s.runs} run(s) · ${new Date(s.modified).toLocaleString()}`)))),
+      h('div', { class: 'nm', role: 'button', tabIndex: 0, onclick: () => this.open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') this.open(s.id); } }, h('strong', {}, s.name), h('span', {}, `${s.template || 'custom'} · ${s.runs} saved run${s.runs === 1 ? '' : 's'} · ${new Date(s.modified).toLocaleString()}`)))),
       list.length > 12 ? btn('Show all…', () => this.pm.browser(), { cls: 'small' }) : '');
   }
   private async open(id: string) {

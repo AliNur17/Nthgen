@@ -114,7 +114,8 @@ export class App {
     this.tools.onContext = e => this.contextMenu(e);
     this.pm.onBeforeLoad = () => { this.sim.stop(); if (this.tc.session.running || this.tc.state === 'paused') this.tc.session.stop(); this.tc.forget(); this.analyze.reset(); this.tools.setTool('select'); };
     this.pm.onLoaded = fresh => { this.stepsHidden = false; this.vp.restoreCamera(); this.vp.sync(); if (fresh) this.vp.frameAgents(true); };
-    this.pm.unsavedTraining = () => this.tc.unsaved;
+    this.pm.unsavedTraining = () => [this.tc.unsaved, this.analyze.unsaved].filter(Boolean).join(' ');
+    this.analyze.openCopy = async p => { if (await this.pm.confirmDiscard()) { this.pm.load(p, 'new'); toast(`Opened “${p.meta.name}”. It is a new project: save it to keep it.`, 'success', 6000); } };
     this.pm.onBeforeSave = () => this.vp.saveCamera();
     setInterval(() => this.refreshStatus(), 1000);
     this.applyPrefs();

@@ -1,7 +1,9 @@
 // Save / Save As / Open / Rename / Duplicate / Delete / Export / Import / recovery / unsaved-change guard.
 import { store } from './Store';
 import { h, modal, toast, confirmDialog, promptDialog, btn, icon, guard, patch } from '../ui/dom';
-import { saveProject, loadProject, deleteProject, listProjects, writeRecovery, leftRecoveries, dropRecovery, holdTab, ChangedElsewhere, downloadText, pickFile, type RecoveryCopy } from '../persistence/ProjectStorage';
+import { saveProject, loadProject, deleteProject, duplicateProject, listProjects, writeRecovery, leftRecoveries, dropRecovery, holdTab, ChangedElsewhere, downloadText, pickFile, type Loaded, type RecoveryCopy } from '../persistence/ProjectStorage';
+import { copyRuns, deleteRuns, forgetDeleted, gatherRuns, keepLoose, withCopies } from '../persistence/RunStorage';
+import { forgetDeletedRuns } from './Runs';
 import { local, session } from '../util/storage';
 import { serialize, deserialize } from '../persistence/Serializer';
 import { uid } from '../model/defaults';
@@ -22,23 +24,21 @@ export class ProjectManager {
   onBeforeSave: () => void = () => {};
   /** Draws a project into a small picture. */
   draw: (p: Project, w: number, h: number) => HTMLCanvasElement = () => document.createElement('canvas');
-  /** What closing this project would lose of its training, in words; empty when nothing. */
+  /** What closing this project would lose of its training, and how to keep it, in words; empty when nothing. */
   unsavedTraining: () => string = () => '';
-  /** When the stored version this tab started from was saved. Kept outside the project, so undo cannot turn it back. */
-  private base: number | undefined;
   private told = '';
   constructor() {
     holdTab();
     let t = 0;
     store.on('project', () => { clearTimeout(t); t = window.setTimeout(() => { if (store.dirty && store.prefs.autosave) this.keepCopy(); }, 1500); });
     window.addEventListener('beforeunload', e => {
-      if (store.dirty) writeRecovery(store.project, this.base);
+      if (store.dirty) writeRecovery(store.project, store.savedAt);
       if (store.dirty || this.unsavedTraining()) { e.preventDefault(); e.returnValue = ''; }
     });
   }
   /** Write the recovery copy, and say once when it is not complete. */
   private keepCopy() {
-    const fit = writeRecovery(store.project, this.base);
+    const fit = writeRecovery(store.project, store.savedAt);
     if (fit !== 'all' && fit !== this.told) toast(fit === 'noRuns' ? 'This browser’s storage is nearly full, so the recovery copy leaves out your saved runs. Save the project to keep them.' : 'No recovery copy could be written: this browser’s storage is full or blocked. Save often, or export the project.', 'warn', 9000);
     this.told = fit;
   }
@@ -49,9 +49,9 @@ export class ProjectManager {
     if (!dirty && !training) return true;
     return new Promise(res => {
       let choice: 'cancel' | 'discard' | 'save' = 'cancel';
-      modal(dirty ? 'Unsaved changes' : 'Unsaved training', [dirty ? h('p', {}, `“${store.project.meta.name}” has unsaved changes.`) : null, training ? h('p', {}, `${training} To keep the results, choose Cancel, then “Save run…” in Train.`) : null], [
+      modal(dirty ? 'Unsaved changes' : 'Unsaved training', [dirty ? h('p', {}, `“${store.project.meta.name}” has unsaved changes.`) : null, training ? h('p', {}, training) : null], [
         { label: 'Cancel' },
-        { label: dirty ? 'Discard changes' : 'Discard results', cls: 'danger', onClick: () => { choice = 'discard'; dropRecovery(); } },
+        { label: dirty ? 'Discard changes' : 'Discard results', cls: 'danger', onClick: () => { choice = 'discard'; dropRecovery(); if (store.savedAt === undefined) deleteRuns(store.project.id).catch(() => { /* nothing refers to them */ }); } },
         ...(dirty ? [{ label: 'Save', cls: 'primary', onClick: () => { choice = 'save' as const; } }] : []),
       ], { onClose: () => { if (choice === 'save') this.save().then(res); else res(choice === 'discard'); } });
     });
@@ -60,8 +60,8 @@ export class ProjectManager {
   /** Open a project: as it is stored, new and not saved yet, or the untouched sample, which is not anybody's work. */
   load(p: Project, as: 'stored' | 'new' | 'sample' = 'stored', base = as === 'stored' ? p.meta.modified : undefined) {
     this.onBeforeLoad();
-    store.load(p);
-    this.base = base;
+    store.load(p); forgetDeletedRuns();
+    store.savedAt = base;
     store.mode = 'project'; store.setMode(p.editor.mode === 'project' ? 'build' : p.editor.mode);
     if (as === 'stored') local.set(LAST, p.id);
     if (as === 'new') store.dirty = true;
@@ -77,14 +77,15 @@ export class ProjectManager {
     field?.blur(); field?.focus();
     this.onBeforeSave();
     try {
+      await keepLoose(store.project); // runs of older versions, or of an imported file: once they are safe there, the project is stored without them
       for (let replace = false; ;) {
         const p = store.project, rev = store.rev;
-        try { this.base = p.meta.modified = await saveProject(p, this.base, replace); store.markSaved(rev); break; }
+        try { store.savedAt = p.meta.modified = await saveProject(p, store.savedAt, replace); store.markSaved(rev); break; }
         catch (e) {
           if (!(e instanceof ChangedElsewhere)) throw e;
           const choice = await this.askConflict(e.at);
           if (choice === 'cancel') return false;
-          if (choice === 'copy') this.becomeCopy(store.project.meta.name + ' copy'); else replace = true;
+          if (choice === 'copy') await this.becomeCopy(store.project.meta.name + ' copy'); else replace = true;
         }
       }
       if (!store.dirty) dropRecovery();
@@ -108,16 +109,19 @@ export class ProjectManager {
     });
   }
   /** Go on with the open project under a new identity. */
-  private becomeCopy(name: string) {
-    const p: Project = { ...structuredClone(store.project), id: uid() };
+  private async becomeCopy(name: string) {
+    const from = store.project.id, id = uid(), stored = store.savedAt !== undefined;
+    await copyRuns(from, id);
+    if (!stored) await deleteRuns(from).catch(() => { /* nothing refers to them */ });
+    const p: Project = { ...structuredClone(store.project), id };
     p.meta = { ...p.meta, name, created: Date.now() };
-    store.load(p); store.dirty = true; this.base = undefined;
+    store.load(p); store.dirty = true; store.savedAt = undefined;
   }
 
   async saveAs() {
     const name = await promptDialog('Save as', 'New project name', store.project.meta.name + ' copy');
     if (!name) return;
-    this.becomeCopy(name);
+    await this.becomeCopy(name);
     await this.save();
   }
 
@@ -126,7 +130,7 @@ export class ProjectManager {
     if (name) store.commit('Rename project', p => { p.meta.name = name; });
   }
 
-  exportFile() { downloadText(`${slug(store.project.meta.name)}.nthgen.json`, JSON.stringify(JSON.parse(serialize(store.project)), null, 1)); toast('Exported project file.', 'success', 1800); }
+  async exportFile() { const p = await withCopies(store.project); downloadText(`${slug(p.meta.name)}.nthgen.json`, JSON.stringify(p, null, 1)); toast('Exported project file.', 'success', 1800); }
 
   async importFile() {
     const text = await pickFile('.json,.nthgen,application/json');
@@ -146,8 +150,10 @@ export class ProjectManager {
 
   /** Open a stored project. False when it could not be opened; the reason has then been shown. */
   async openStored(id: string): Promise<boolean> {
-    const repairs: string[] = [];
-    try { this.load(await loadProject(id, repairs)); } catch (e) { toast((e as Error).message, 'error'); return false; }
+    const repairs: string[] = [], info: Partial<Loaded> = { repairs };
+    try { this.load(await loadProject(id, info)); } catch (e) { toast((e as Error).message, 'error'); return false; }
+    forgetDeleted(id, info.withProject ?? []);
+    if (info.runsFailed) toast('The saved training runs of this project could not be read. They are not deleted: reload the page to try again.', 'warn', 9000);
     if (repairs.length) store.markUnsaved();
     this.tellRepairs(repairs);
     return true;
@@ -184,7 +190,7 @@ export class ProjectManager {
         h('p', {}, `Nthgen Lab found unsaved changes to “${c.project.meta.name}” from ${new Date(c.at).toLocaleString()}. They were probably left when the page closed unexpectedly.`),
         saved > c.at ? h('p', {}, `The project was saved again later, at ${new Date(saved).toLocaleString()}. Recovering does not replace that version.`) : null,
       ], [
-        { label: 'Discard', cls: 'danger', onClick: () => { dropRecovery(c.key); } },
+        { label: 'Discard', cls: 'danger', onClick: () => { dropRecovery(c.key); if (!saved) deleteRuns(c.project.id).catch(() => { /* nothing refers to them */ }); } },
         { label: 'Recover', cls: 'primary', onClick: () => { ok = true; } },
       ], { onClose: () => res(ok), mustChoose: true }); // work is only thrown away by an answer, never by closing the question
     });
@@ -192,6 +198,7 @@ export class ProjectManager {
   private async recover(c: RecoveryCopy) {
     let missing = false;
     if (c.noRuns) try { c.project.runs = (await loadProject(c.project.id)).runs; } catch { missing = true; }
+    c.project.runs = (await gatherRuns(c.project.id, c.project.runs)).runs;
     this.load(c.project, 'new', c.base);
     this.tellRepairs(c.repairs);
     dropRecovery(c.key); this.keepCopy(); // moves the copy to this tab; there may not be room for both at once
@@ -205,10 +212,10 @@ export class ProjectManager {
       const ps = await listProjects();
       patch(list, ...(ps.length ? ps.map(s => h('div', { class: 'proj-item', 'data-key': s.id },
         icon('folder', 16),
-        h('div', { class: 'nm', tabIndex: 0, role: 'button', onclick: () => open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') open(s.id); } }, h('strong', {}, s.name, s.id === store.project.id ? ' (open)' : ''), h('span', {}, `${s.template || 'custom'} · ${s.runs} saved run(s) · modified ${new Date(s.modified).toLocaleString()}`)),
+        h('div', { class: 'nm', tabIndex: 0, role: 'button', onclick: () => open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') open(s.id); } }, h('strong', {}, s.name, s.id === store.project.id ? ' (open)' : ''), h('span', {}, `${s.template || 'custom'} · ${s.runs} saved run${s.runs === 1 ? '' : 's'} · modified ${new Date(s.modified).toLocaleString()}`)),
         btn('', () => duplicate(s.id), { icon: 'copy', iconOnly: true, cls: 'small', title: 'Duplicate' }),
         btn('', () => exportOne(s.id), { icon: 'download', iconOnly: true, cls: 'small', title: 'Export' }),
-        btn('', () => del(s.id, s.name), { icon: 'trash', iconOnly: true, cls: 'small danger', title: 'Delete' }),
+        btn('', () => del(s.id, s.name, s.runs), { icon: 'trash', iconOnly: true, cls: 'small danger', title: 'Delete' }),
       )) : [h('div', { class: 'empty' }, 'No saved projects in this browser yet.')]));
     };
     const open = async (id: string) => {
@@ -216,13 +223,14 @@ export class ProjectManager {
       m.close(); if (!(await this.openStored(id))) this.browser();
     };
     const duplicate = async (id: string) => {
-      try { const p = await loadProject(id); p.id = uid(); p.meta.name += ' copy'; p.meta.created = Date.now(); await saveProject(p); toast(`Duplicated as “${p.meta.name}”.`, 'success'); refresh(); } catch (e) { toast((e as Error).message, 'error'); }
+      try { const p = await duplicateProject(id); toast(`Duplicated as “${p.meta.name}”.`, 'success'); refresh(); } catch (e) { toast((e as Error).message, 'error'); }
     };
-    const exportOne = async (id: string) => { try { const p = await loadProject(id); downloadText(`${slug(p.meta.name)}.nthgen.json`, serialize(p)); } catch (e) { toast((e as Error).message, 'error'); } };
-    const del = async (id: string, name: string) => {
-      if (!(await confirmDialog('Delete project', `Permanently delete “${name}” from this browser? This cannot be undone. Export it first if you may need it.`))) return;
+    const exportOne = async (id: string) => { try { const p = await withCopies(await loadProject(id)); downloadText(`${slug(p.meta.name)}.nthgen.json`, serialize(p)); } catch (e) { toast((e as Error).message, 'error'); } };
+    const del = async (id: string, name: string, runs: number) => {
+      if (!(await confirmDialog('Delete project', `Permanently delete “${name}”${runs ? ` and its ${runs} saved training run${runs === 1 ? '' : 's'}` : ''} from this browser? This cannot be undone. Export it first if you may need it.`))) return;
+      if (id === store.project.id) store.project.runs = (await withCopies(store.project)).runs;
       try { await deleteProject(id); } catch (e) { toast(`“${name}” could not be deleted: ${(e as Error).message}.`, 'error'); return; }
-      if (id === store.project.id) { this.base = undefined; store.markUnsaved(); this.keepCopy(); } // the open copy exists only in memory now; saving re-creates it
+      if (id === store.project.id) { store.savedAt = undefined; store.markUnsaved(); this.keepCopy(); } // the open copy exists only in memory now; saving re-creates it
       toast(`Deleted “${name}”.`, 'info'); refresh();
     };
     refresh();

@@ -1,6 +1,6 @@
 // Application state: the open project, selection, mode, timeline frame, undo/redo.
-// Undo is snapshot-based (projects are small JSON). Runs are large and never edited in place, so a snapshot only lists them.
-import type { AppMode, Project, SavedRun } from '../model/types';
+// Undo is snapshot-based (projects are small JSON). Saved training runs are no part of it (see Runs.ts).
+import type { AppMode, Project } from '../model/types';
 import { newProject } from '../model/defaults';
 import { local, session } from '../util/storage';
 import type { OwnLayers } from '../editor/layers';
@@ -25,10 +25,9 @@ function readPrefs(): Prefs {
   return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof s?.[k] === typeof v && s![k] !== null ? s![k] : v])) as unknown as Prefs;
 }
 
-interface Snap { json: string; runs: SavedRun[]; /** The points selected in mesh editing, so undo can select them again. */ points: { objectId: string; verts: number[] } | null }
+interface Snap { json: string; /** The points selected in mesh editing, so undo can select them again. */ points: { objectId: string; verts: number[] } | null }
 interface Step { label: string; snap: Snap }
 const json = (p: Project) => JSON.stringify({ ...p, runs: undefined });
-const sameRuns = (a: SavedRun[], b: SavedRun[]) => a.length === b.length && a.every((r, i) => (Object.keys({ ...r, ...b[i] }) as (keyof SavedRun)[]).every(k => r[k] === b[i][k]));
 
 export class Store {
   project: Project = newProject();
@@ -42,6 +41,8 @@ export class Store {
   frame = 0;
   playing = 0;            // timeline playback direction: -1, 0, 1
   dirty = false;
+  /** When the stored version this tab started from was saved; undefined for a project that was never stored. Kept outside the project, so undo cannot turn it back. */
+  savedAt: number | undefined;
   meshSel: MeshSel | null = null;
   prefs: Prefs = readPrefs();
   private systemMotion = matchMedia?.('(prefers-reduced-motion: reduce)') as MediaQueryList | undefined;
@@ -56,13 +57,13 @@ export class Store {
   on(t: Topic, fn: () => void) { (this.listeners.get(t) ?? this.listeners.set(t, new Set()).get(t)!).add(fn); return () => this.listeners.get(t)!.delete(fn); }
   emit(t: Topic) { for (const fn of this.listeners.get(t) ?? []) fn(); }
 
-  private snap(): Snap { const ms = this.meshSel; return { json: json(this.project), runs: this.project.runs.map(r => ({ ...r })), points: ms && { objectId: ms.objectId, verts: [...ms.verts] } }; }
+  private snap(): Snap { const ms = this.meshSel; return { json: json(this.project), points: ms && { objectId: ms.objectId, verts: [...ms.verts] } }; }
   /** Apply a change as one undoable step; nothing is recorded when nothing changed. Throwing inside `fn` rolls the change back. */
   commit(label: string, fn: (p: Project) => void) {
     const before = this.snap();
     try { fn(this.project); }
     catch (e) { this.restore(before); this.emit('project'); throw e; } // the panels still hold the discarded copy: redraw them
-    if (json(this.project) === before.json && sameRuns(this.project.runs, before.runs)) { this.emit('project'); return; } // still redrawn: a field may hold what was not taken
+    if (json(this.project) === before.json) { this.emit('project'); return; } // still redrawn: a field may hold what was not taken
     this.undoStack.push({ label, snap: before });
     if (this.undoStack.length > 150) this.undoStack.shift();
     this.redoStack = [];
@@ -75,7 +76,7 @@ export class Store {
   private touch() { this.dirty = true; this.rev++; }
   private restore(s: Snap) {
     const ms = this.meshSel, count = () => this.project.objects.find(o => o.id === ms?.objectId)?.mesh?.V.length, n = count();
-    this.project = { ...JSON.parse(s.json), runs: s.runs };
+    this.project = { ...JSON.parse(s.json), runs: this.project.runs };
     if (ms) { if (s.points?.objectId === ms.objectId) ms.verts = new Set(s.points.verts); else if (count() !== n) ms.verts.clear(); }
     this.pruneSelection();
   }
@@ -95,7 +96,7 @@ export class Store {
   redo() { return this.step(this.redoStack, this.undoStack); }
 
   load(p: Project) {
-    this.project = p; this.rev++; this.undoStack = []; this.redoStack = []; this.dirty = false; this.selection = []; this.meshSel = null; this.frame = p.animation.start;
+    this.project = p; this.rev++; this.undoStack = []; this.redoStack = []; this.dirty = false; this.savedAt = undefined; this.selection = []; this.meshSel = null; this.frame = p.animation.start;
     this.emit('project'); this.emit('selection'); this.emit('frame'); this.emit('saved');
   }
   /** `rev` is the change that was written; anything later is still unsaved. */

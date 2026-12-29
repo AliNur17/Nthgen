@@ -82,6 +82,14 @@ export function compatible(g: Genome, inputs: number, outputs: number) {
   return g.nodes.filter(n => n.kind === 'in').length === inputs && g.nodes.filter(n => n.kind === 'out').length === outputs;
 }
 
+/** Why a brain does not suit an agent with these inputs and outputs, in words; null when it does. `fatal`: it cannot run at all. */
+export function misfit(g: Genome, inputs: string[], outputs: string[]): { fatal: boolean; text: string } | null {
+  const own = (kind: 'in' | 'out') => g.nodes.filter(n => n.kind === kind).map(n => n.label), ins = own('in'), outs = own('out');
+  if (!compatible(g, inputs.length, outputs.length)) return { fatal: true, text: `the brain has ${ins.length} inputs and ${outs.length} outputs, the agent now ${inputs.length} and ${outputs.length}.` };
+  const at = [...ins, ...outs].findIndex((l, i) => l !== [...inputs, ...outputs][i]);
+  return at < 0 ? null : { fatal: false, text: `the brain learned with “${[...ins, ...outs][at]}” where the agent now has “${[...inputs, ...outputs][at]}”.` };
+}
+
 export function mutateWeights(g: Genome, r: Rng, rate: number, amount: number) {
   for (const c of g.conns) if (r.next() < rate) { if (r.next() < 0.1) c.w = r.gauss(); else c.w += r.gauss() * amount; c.w = Math.max(-8, Math.min(8, c.w)); }
 }

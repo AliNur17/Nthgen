@@ -14,6 +14,8 @@ const { store, Store } = await import('../src/app/Store');
 const { groupSelection } = await import('../src/ui/Hierarchy');
 const { newObject, newProject } = await import('../src/model/defaults');
 const { deserialize, serialize } = await import('../src/persistence/Serializer');
+const { looseRuns, mergeRuns } = await import('../src/persistence/RunStorage');
+const { addRun, deletedRuns, deleteRun, forgetDeletedRuns } = await import('../src/app/Runs');
 const { ChangedElsewhere, dropRecovery, leftRecoveries, loadProject, saveProject, writeRecovery } = await import('../src/persistence/ProjectStorage');
 
 const scene = (...links: [name: string, parent: string | null][]) => {
@@ -28,7 +30,7 @@ const chain = (p: ReturnType<typeof newProject>, id: string) => {
   return out;
 };
 
-beforeEach(() => { refuse = () => false; data.clear(); store.load(newProject()); });
+beforeEach(() => { refuse = () => false; data.clear(); store.load(newProject()); forgetDeletedRuns(); });
 
 describe('a refused edit', () => {
   it('is rolled back and the panels are told, so they stop editing the discarded copy', () => {
@@ -76,14 +78,30 @@ describe('loading a project with a parent loop', () => {
 });
 
 describe('undo and saved runs', () => {
-  const run = (name: string) => ({ id: name, name, stats: [], champion: null }) as unknown as SavedRun;
-  it('brings a deleted run back, and undoes a rename', () => {
-    store.commit('Save training run', p => { p.runs.push(run('A')); });
-    store.commit('Rename run', p => { p.runs[0].name = 'B'; });
-    store.commit('Delete run', p => { p.runs = []; });
-    store.undo(); expect(store.project.runs.map(r => r.name)).toEqual(['B']);
-    store.undo(); expect(store.project.runs.map(r => r.name)).toEqual(['A']);
-    store.redo(); store.redo(); expect(store.project.runs).toEqual([]);
+  const run = (name: string, created = 1) => ({ id: name, name, created, stats: [], champion: null }) as unknown as SavedRun;
+  const names = () => store.project.runs.map(r => r.name);
+  it('do not touch each other: undo takes back edits, never a run', async () => {
+    store.commit('Edit', p => { p.meta.description = 'edited'; });
+    await addRun(run('A'));
+    store.undo();
+    expect([store.project.meta.description, names()]).toEqual(['', ['A']]);
+  });
+  it('bring a deleted run back, in its place, until another project opens', async () => {
+    const a = run('A', 1); await addRun(a); await addRun(run('B', 2));
+    await deleteRun(a); expect([names(), deletedRuns()]).toEqual([['B'], [a]]);
+    await addRun(deletedRuns()[0]); expect([names(), deletedRuns()]).toEqual([['A', 'B'], []]);
+  });
+  it('stay in the project and ask for a save when there is no database', async () => {
+    store.savedAt = 1;
+    expect(await addRun(run('A'))).toBe(false);
+    expect([store.dirty, looseRuns(store.project).length]).toEqual([true, 1]);
+    const at = await saveProject(store.project);
+    expect([at > 0, (await loadProject(store.project.id)).runs.map(r => r.name)]).toEqual([true, ['A']]);
+  });
+  it('take the later of two copies, and leave deleted ones out', () => {
+    const at = (r: SavedRun, changed: number, name: string) => ({ ...r, changed, name });
+    const held = [at(run('A', 1), 5, 'renamed later'), run('B', 2)], old = [run('A', 1), at(run('B', 2), 9, 'newer in the file'), run('C', 0), run('D', 3)];
+    expect(mergeRuns(held, old, new Set(['D'])).map(r => r.name)).toEqual(['C', 'renamed later', 'newer in the file']);
   });
 });
 

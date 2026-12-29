@@ -1,7 +1,7 @@
 // Project (de)serialization with schema versioning. Everything read back goes through the check in check.ts.
-import type { Project } from '../model/types';
+import type { Project, SavedRun } from '../model/types';
 import { SCHEMA_VERSION } from '../model/types';
-import { checkProject } from './check';
+import { checkProject, checkRun } from './check';
 
 export class ImportError extends Error {}
 
@@ -26,6 +26,9 @@ export function migrate(raw: unknown, repairs: string[] = []): Project {
   }
   return checkProject(p, repairs);
 }
+
+/** A run read back from its own database; null when nothing in it can be used. */
+export const readRun = (raw: unknown): SavedRun | null => checkRun(raw, []);
 
 export const serialize = (p: Project) => JSON.stringify(p);
 export const deserialize = (text: string, repairs?: string[]): Project => {

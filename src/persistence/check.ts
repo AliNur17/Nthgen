@@ -187,10 +187,15 @@ function run(c: Checker, x: Raw): SavedRun | null {
   if (!Array.isArray(x.stats)) return c.bad('left out, because it holds no results', null);
   const rec = (v: unknown, w: string) => c.record(v, w), nums = (v: unknown, w: string) => c.numbers(v, w);
   return c.fill<SavedRun>(x, { id: '', name: 'Run', created: 0, algorithm: 'ga', config: defaultTraining(), stats: [], champion: null, championFitness: 0 }, 'run', {
+    // the project copy is checked when it is used (RunStorage.projectOf)
+    project: v => (isObj(v) ? (v as unknown as Project) : c.bad('project copy', undefined)), simulation: (v, w) => c.num(v, 1, w, 1), championSeed: (v, w) => c.num(v, 0, w), changed: (v, w) => c.num(v, 0, w),
+    again: (v, w) => c.list(v, w, s => (isObj(s) && isNum(s.simulation) && isNum(s.fitness) && isNum(s.at) ? (s as unknown as NonNullable<SavedRun['again']>[number]) : c.bad(w, null))),
     name: v => c.name(v, 'Run'), algorithm: (v, w) => c.one(v, ALGORITHMS, 'ga', w), config: v => training(c, v), champion: v => genome(c, v, 'champion brain'),
     stats: v => c.list(v, 'results', s => (isObj(s) ? c.fill<SavedRun['stats'][number]>(s, { ...NO_STATS, breakdown: {}, bestBreakdown: {}, failures: {}, histogram: [], actionActivity: [], sensorActivity: [] }, 'results', { breakdown: rec, bestBreakdown: rec, failures: rec, histogram: nums, actionActivity: nums, sensorActivity: nums }) : c.bad('results', null))),
   });
 }
+
+export function checkRun(x: unknown, repairs: string[]): SavedRun | null { return isObj(x) && isId(x.id) ? run(new Checker(repairs), x) : null; }
 
 export function checkProject(p: Raw, repairs: string[]): Project {
   const c = new Checker(repairs), d = newProject();

@@ -1,12 +1,13 @@
 // Runs simulations on the main thread for preview/testing and for watching trained genomes.
 import { store } from './Store';
-import { Sim, initPhysics, type SimEvent } from '../physics/Sim';
+import { Sim, initPhysics, SIMULATION, type SimEvent } from '../physics/Sim';
 import type { Viewport } from '../editor/Viewport';
 import type { Genome } from '../training/NeuralNetwork';
-import { createMLP, compatible } from '../training/NeuralNetwork';
+import { createMLP, compatible, misfit } from '../training/NeuralNetwork';
 import { brainShape, agentIssues } from '../agents/AgentIO';
+import { spawnJitter } from '../training/Episode';
 import { rng, quat, v3, type Quat } from '../util/math';
-import type { SceneObject, Vec3 } from '../model/types';
+import type { AgentDef, SceneObject, TrainingConfig, Vec3 } from '../model/types';
 import { forwardKinematics, thrustSurface } from '../skeleton/Skeleton';
 import { worldTransform, zoneCenter } from '../scene/SceneUtil';
 import { rangeActive, trackValue } from '../animation/Timeline';
@@ -19,7 +20,7 @@ import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 const EXHAUST = { rate: 140, speed: 3, spread: 12, gravity: 0, drag: 1.5, lifespan: 0.35, size: 0.12, sizeEnd: 0.02, maxParticles: 300 };
 
 export type BrainSource = 'auto' | 'random' | 'saved' | 'champion' | 'manual';
-export interface WatchItem { genome: Genome; seed: number; label: string; score?: number; gen?: number }
+export interface WatchItem { genome: Genome; seed: number; label: string; score?: number; gen?: number; /** The training settings it was scored with, when these are not the current ones. */ config?: TrainingConfig }
 
 export class SimController {
   sims: Sim[] = [];
@@ -59,7 +60,7 @@ export class SimController {
     const champ = this.championProvider();
     const fits = (x: Genome | null) => !!x && compatible(x, shape.inputs.length, shape.outputs.length);
     if (source === 'manual') { this.brainLabel = 'Manual control'; }
-    else if ((source === 'saved' || source === 'auto') && fits(a.savedBrain)) { g = a.savedBrain; this.brainLabel = 'Saved brain'; }
+    else if ((source === 'saved' || source === 'auto') && fits(a.savedBrain)) { g = a.savedBrain; this.brainLabel = 'Saved brain'; this.warnAbout(a.savedBrain!, a); }
     else if ((source === 'champion' || source === 'auto') && fits(champ)) { g = champ; this.brainLabel = 'Training champion'; }
     else { g = createMLP(shape.inputs, shape.outputs, shape.hidden, shape.activation, rng(p.training.seed)); this.brainLabel = 'Random (untrained) brain'; if (source !== 'random' && source !== 'auto') toast('No compatible trained brain yet; using a random brain.', 'info'); }
     try {
@@ -74,15 +75,27 @@ export class SimController {
     } catch (e) { toast((e as Error).message, 'error'); }
   }
 
+  private warned: Genome | null = null;
+  /** Say once what keeps a saved brain from doing what it learned: other sensors or actions, or another simulation. */
+  warnAbout(g: Genome, a: AgentDef) {
+    if (this.warned === g) return;
+    const bad = misfit(g, brainShape(a).inputs, brainShape(a).outputs);
+    if (bad) toast(`The saved brain may act differently: ${bad.text}`, 'warn', 8000);
+    else if ((g.simulation ?? 1) !== SIMULATION) toast(`The saved brain learned in simulation ${g.simulation ?? 1}; this is simulation ${SIMULATION}. It still runs, but it may score lower until it is trained further.`, 'info', 8000);
+    this.warned = g;
+  }
+
+  private items: WatchItem[] = []; // what is being watched, to start it again
   /** Watch genomes from training (best / random / all). */
   async watch(items: WatchItem[]) {
     await initPhysics();
     const p = store.project, a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
     if (!a || !items.length) { toast('Nothing to watch yet: train at least one generation.', 'info'); return; }
     try {
-      const sims = items.map(it => new Sim(p, a.id, it.genome, { seed: it.seed, jitter: a.spawn.jitter || (p.training.randomizeSpawn ? 0.25 : 0) }));
+      const sims = items.map(it => { const cfg = it.config ?? p.training; return new Sim(p, a.id, it.genome, { seed: it.seed, episodeSeconds: cfg.episodeSeconds, jitter: spawnJitter(a, cfg) }); });
       this.brainLabel = items.length === 1 ? items[0].label : `${items[0].gen === undefined ? '' : `Generation ${items[0].gen} · `}${items.length} agents`;
       this.watchScore = items.length === 1 ? items[0].score ?? null : null;
+      this.items = items;
       this.setSims(sims, 'watch');
     } catch (e) { toast((e as Error).message, 'error'); }
   }
@@ -102,8 +115,13 @@ export class SimController {
     this.vp.setSims([]); this.vp.particles.clear(); this.clearExhaust(); this.vp.sync();
     store.emit('sim');
   }
-  restart() { if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : 'random'); }
-  togglePause() { if (this.active) { this.paused = !this.paused; store.emit('sim'); } }
+  restart() {
+    if (this.kind === 'watch') this.watch(this.nextWatchProvider?.() ?? this.items); // after training has ended there is no newer generation
+    else if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : 'random');
+  }
+  togglePause() {
+    if (this.paused && this.sims.every(s => s.done)) this.restart(); // at the end there is nothing left to go on with
+    else if (this.active) { this.paused = !this.paused; store.emit('sim'); } }
   stepOnce() { if (!this.active) return; this.paused = true; this.advance(); this.vp.updateSims(); store.emit('sim'); }
 
   private advance() {

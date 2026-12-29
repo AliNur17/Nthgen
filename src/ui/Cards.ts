@@ -3,7 +3,7 @@ import { h, numField, selectField, textField, checkField, vecField, icon, guard,
 import { store, type SelKind } from '../app/Store';
 import { LIMITS } from '../model/defaults';
 import type { ActionDef, AgentDef, RewardRule, SensorDef } from '../model/types';
-import { sensorChannels } from '../agents/AgentIO';
+import { renameIn, sensorChannels } from '../agents/AgentIO';
 import { compileExpr, FORMULA_VARS } from '../rewards/Expr';
 import { prettyType } from '../app/Ops';
 import { thrustSurface } from '../skeleton/Skeleton';
@@ -75,7 +75,7 @@ export function sensorCard(a: AgentDef, s: SensorDef, open: boolean, onOpen: () 
     head(s.name, `${prettyType(s.type)} · ${ch} input${ch === 1 ? '' : 's'}`, s.enabled, v => upd('Toggle sensor', () => { s.enabled = v; }, a), () => upd('Delete sensor', () => { a.sensors = a.sensors.filter(x => x !== s); }, a), open, onOpen));
   if (!open) return card;
   const body = h('div', { class: 'card-body' }, h('div', { class: 'explain' }, SENSOR_HELP[s.type]),
-    textField('Name', s.name, v => upd('Rename sensor', () => { s.name = v; }), { required: true }),
+    textField('Name', s.name, v => upd('Rename sensor', () => renameIn(a, () => { s.name = v; })), { required: true }),
     selectField('Type', s.type, Object.keys(SENSOR_HELP).map(k => [k, prettyType(k)] as [SensorDef['type'], string]), v => upd('Change sensor type', () => { s.type = v; if (v === 'raycast') { s.range = 6; s.angle = 90; s.resolution = 5; } if (v === 'clock') s.range = 1; }, a)),
     selectField('Origin', s.jointId ?? '', jointOptions(a, ['jointAngle', 'jointVelocity'].includes(s.type) ? 'All controllable joints' : s.type === 'groundContact' ? 'All feet (leaf joints)' : 'Root body'), v => upd('Sensor origin', () => { s.jointId = v || null; }, a), { help: 'The body this sensor is mounted on.' }),
     ['targetDistance', 'objectProximity'].includes(s.type) ? selectField('Target', s.targetId ?? '', targetOptions(), v => upd('Sensor target', () => { s.targetId = v || null; })) : null,
@@ -100,7 +100,7 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
   if (!open) return card;
   const jointPicker = h('div', { class: 'btn-row', style: 'margin:4px 0' }, a.joints.filter(j => j.parentId && j.controlMode !== 'stiff').map(j => h('button', { class: 'btn small' + (x.jointIds.includes(j.id) ? ' on' : ''), 'aria-pressed': String(x.jointIds.includes(j.id)), onclick: () => upd('Action joints', () => { x.jointIds = x.jointIds.includes(j.id) ? x.jointIds.filter(k => k !== j.id) : [...x.jointIds, j.id]; }) }, j.name)));
   card.append(h('div', { class: 'card-body' }, h('div', { class: 'explain' }, ACTION_HELP[x.type]),
-    textField('Name', x.name, v => upd('Rename action', () => { x.name = v; }), { required: true }),
+    textField('Name', x.name, v => upd('Rename action', () => renameIn(a, () => { x.name = v; })), { required: true }),
     selectField('Type', x.type, Object.keys(ACTION_HELP).map(k => [k, prettyType(k)] as [ActionDef['type'], string]), v => upd('Change action type', () => { x.type = v; })),
     needsJoints ? h('div', {}, h('span', { class: 'field-label' }, 'Target joints'), jointPicker, !x.jointIds.length ? note('Pick at least one joint for this action to move anything.', 'warn') : null) : null,
     needsJoints && x.jointIds.some(id => a.joints.find(j => j.id === id)?.kind === 'ball') ? selectField('Ball axis', String(x.dof), [['0', 'X'], ['1', 'Y'], ['2', 'Z']], v => upd('Action axis', () => { x.dof = +v; }, a), { help: 'Which of the ball joint’s three axes this action moves. Hinges and sliders ignore it.' }) : null,

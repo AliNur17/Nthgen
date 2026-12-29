@@ -8,6 +8,7 @@ import { zoneIcon } from '../editor/Labels';
 import { jointFault } from '../skeleton/Skeleton';
 import type { AgentDef, ControlMode, SceneObject } from '../model/types';
 import { ctlColor, CTL_LETTER } from '../editor/threeUtil';
+import { renameIn } from '../agents/AgentIO';
 
 /** A joint's control mode as a coloured badge with its letter; the root has no mode, so its badge is empty. */
 export const ctlDot = (m: ControlMode | null) => h('span', { class: 'ctl-dot', 'aria-hidden': 'true', 'data-letter': m ? CTL_LETTER[m] : '', style: `background:#${ctlColor[m ?? 'free'].toString(16).padStart(6, '0')}` });
@@ -196,7 +197,7 @@ export class Hierarchy {
 function rename(sel: Sel, v: string) {
   if (sel.kind === 'object') Ops.objectOf(sel.id)!.name = v;
   else if (sel.kind === 'agent') Ops.agentOf(sel.id)!.name = v;
-  else { const a = Ops.agentOf(sel.agentId)!; const x = [...a.joints, ...a.parts, ...a.sensors, ...a.actions].find(e => e.id === sel.id); if (x) x.name = v; if (sel.kind === 'sensor' || sel.kind === 'joint') a.savedBrain = a.savedBrain; }
+  else { const a = Ops.agentOf(sel.agentId)!; const x = [...a.joints, ...a.parts, ...a.sensors, ...a.actions].find(e => e.id === sel.id); if (x) renameIn(a, () => { x.name = v; }); }
 }
 
 export function groupSelection() {

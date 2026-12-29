@@ -253,6 +253,8 @@ export interface SerializedGenome {
   nodes: { id: number; kind: 'in' | 'hidden' | 'out' | 'bias'; label: string; layer: number }[];
   conns: { from: number; to: number; w: number; on: boolean; innov: number }[];
   activation: 'tanh' | 'relu' | 'sigmoid';
+  /** For a brain saved into an agent: the version of the simulation it learned in; missing: 1. */
+  simulation?: number;
 }
 
 export interface GenerationStats {
@@ -274,6 +276,16 @@ export interface SavedRun {
   stats: GenerationStats[];
   champion: SerializedGenome | null;
   championFitness: number;
+  /** Random seed of the champion's episode, to replay it exactly. */
+  championSeed?: number;
+  /** Version of the simulation that gave the scores (SIMULATION in physics/Sim.ts); missing: 1, and no project copy. */
+  simulation?: number;
+  /** The project as it was when training started, without its runs. For runs in the database it lies there; see RunStorage. */
+  project?: Project;
+  /** When it was last changed after it was saved, to tell two copies apart. */
+  changed?: number;
+  /** What the champion scores in later versions of the simulation. */
+  again?: { simulation: number; fitness: number; at: number }[];
 }
 
 // ---------- Project ----------

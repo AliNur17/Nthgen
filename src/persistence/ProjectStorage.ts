@@ -1,38 +1,16 @@
 // Projects live in IndexedDB, or in localStorage while IndexedDB is unavailable (e.g. some file:// contexts).
 // Every write is confirmed before it is reported, and a version saved by another tab is never replaced unasked.
-import type { Project } from '../model/types';
+import type { Project, SavedRun } from '../model/types';
+import { uid } from '../model/defaults';
 import { deserialize, migrate, serialize } from './Serializer';
 import { local } from '../util/storage';
+import { Database } from './database';
+import { copyRuns, countRuns, deleteRuns, gatherRuns, looseRuns } from './RunStorage';
 
 export interface ProjectSummary { id: string; name: string; modified: number; template: string; runs: number }
-const DB = 'nthgen', STORE = 'projects', RECOVERY = 'nthgen.recovery', PROJECT = 'nthgen.project.';
-const OPEN_MS = 4000, WRITE_MS = 8000; // a database that never answers must not block saving for good
-
-let conn: IDBDatabase | null = null, opening: Promise<IDBDatabase | null> | null = null;
-function db(): Promise<IDBDatabase | null> {
-  if (conn) return Promise.resolve(conn);
-  return (opening ??= new Promise(res => {
-    const late = setTimeout(() => res(null), OPEN_MS); // if it opens after all, `conn` is used from then on
-    const lost = () => { conn = opening = null; };
-    try {
-      const r = indexedDB.open(DB, 1);
-      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-      r.onsuccess = () => { clearTimeout(late); conn = r.result; conn.onclose = lost; conn.onversionchange = () => { conn?.close(); lost(); }; res(conn); };
-      r.onerror = () => { clearTimeout(late); res(null); };
-    } catch { clearTimeout(late); res(null); }
-  }));
-}
-/** Resolves when the transaction has really completed, not when a request in it succeeded. */
-function inTx<T = void>(mode: IDBTransactionMode, fn: (s: IDBObjectStore, result: (v: T) => void) => void): Promise<T> {
-  return db().then(d => new Promise<T>((res, rej) => {
-    if (!d) return rej(new Error('the browser’s database is not available'));
-    const t = d.transaction(STORE, mode); let out: T;
-    const late = setTimeout(() => { rej(new Error('the browser’s database did not answer')); try { t.abort(); } catch { /* already over */ } }, WRITE_MS);
-    t.oncomplete = () => { clearTimeout(late); res(out); };
-    t.onabort = () => { clearTimeout(late); rej(t.error ?? new Error('the browser refused the write')); };
-    fn(t.objectStore(STORE), v => { out = v; });
-  }));
-}
+const STORE = 'projects', RECOVERY = 'nthgen.recovery', PROJECT = 'nthgen.project.';
+const db = new Database('nthgen', [STORE]);
+const inTx = <T = void>(mode: IDBTransactionMode, fn: (s: IDBObjectStore, result: (v: T) => void) => void) => db.tx<T>(mode, (store, result) => fn(store(STORE), result));
 
 const lsKey = (id: string) => PROJECT + id;
 const stampOf = (text: string) => { try { return Number(JSON.parse(text).meta?.modified) || 0; } catch { return 0; } };
@@ -44,7 +22,7 @@ export class ChangedElsewhere extends Error { constructor(readonly at: number) {
 
 /** Store a project and return the time of this save. `base` is the time of the version this tab started from; `replace` overwrites whatever is there. */
 export async function saveProject(p: Project, base?: number, replace = false): Promise<number> {
-  const at = Math.max(Date.now(), (base ?? 0) + 1), text = serialize({ ...p, meta: { ...p.meta, modified: at } });
+  const at = Math.max(Date.now(), (base ?? 0) + 1), text = serialize({ ...p, meta: { ...p.meta, modified: at }, runs: looseRuns(p) });
   const check = (inDb?: string) => { const s = newest([inDb, local.get(lsKey(p.id))]); if (s && s.at !== base && !replace) throw new ChangedElsewhere(s.at); };
   let changed: ChangedElsewhere | null = null; // any other failure goes on to the second store
   try {
@@ -61,28 +39,40 @@ export async function saveProject(p: Project, base?: number, replace = false): P
   return at;
 }
 
-/** Read a stored project. What had to be repaired in it is added to `repairs`. */
-export async function loadProject(id: string, repairs?: string[]): Promise<Project> {
+/** What came with a loaded project, apart from the project itself. */
+export interface Loaded { /** What had to be repaired, in words. */ repairs: string[]; /** Runs stored with the project instead of in their own database. */ withProject: SavedRun[]; /** Its other runs could not be read. */ runsFailed: boolean }
+/** Read a stored project and its runs. */
+export async function loadProject(id: string, info: Partial<Loaded> = {}): Promise<Project> {
   let inDb: string | undefined;
   try { inDb = await inTx<string | undefined>('readonly', (s, result) => { const q = s.get(id); q.onsuccess = () => result(q.result); }); } catch { /* the other store may have it */ }
   const s = newest([inDb, local.get(lsKey(id))]);
   if (!s) throw new Error('That project no longer exists in this browser.');
-  return deserialize(s.text, repairs);
+  const p = deserialize(s.text, info.repairs), { runs, failed } = await gatherRuns(id, p.runs);
+  info.withProject = p.runs; info.runsFailed = failed; p.runs = runs;
+  return p;
+}
+
+/** Store a copy of a project, with its runs, under a new id. */
+export async function duplicateProject(id: string): Promise<Project> {
+  const p = await loadProject(id); p.id = uid(); p.meta.name += ' copy'; p.meta.created = Date.now();
+  await copyRuns(id, p.id); await saveProject(p);
+  return p;
 }
 
 export async function deleteProject(id: string) {
   local.remove(lsKey(id));
-  try { await inTx('readwrite', s => { s.delete(id); }); } catch (e) { if (conn) throw e; }
+  try { await inTx('readwrite', s => { s.delete(id); }); } catch (e) { if (db.open) throw e; }
+  await deleteRuns(id);
 }
 
 export async function listProjects(): Promise<ProjectSummary[]> {
   const texts: string[] = [];
   try { texts.push(...(await inTx<string[]>('readonly', (s, result) => { const q = s.getAll(); q.onsuccess = () => result(q.result); }))); } catch { /* the other store may have some */ }
   for (const k of local.keys()) if (k.startsWith(PROJECT)) texts.push(local.get(k)!);
-  const byId = new Map<string, ProjectSummary>();
+  const byId = new Map<string, ProjectSummary>(), count = await countRuns();
   for (const t of texts) {
     try {
-      const p = JSON.parse(t), s: ProjectSummary = { id: p.id, name: p.meta?.name ?? 'Untitled', modified: p.meta?.modified ?? 0, template: p.meta?.template ?? '', runs: p.runs?.length ?? 0 };
+      const p = JSON.parse(t), s: ProjectSummary = { id: p.id, name: p.meta?.name ?? 'Untitled', modified: p.meta?.modified ?? 0, template: p.meta?.template ?? '', runs: count(p.id, (p.runs ?? []).map((r: { id: string }) => r.id)) };
       if (s.modified >= (byId.get(s.id)?.modified ?? 0)) byId.set(s.id, s);
     } catch { /* skip corrupt */ }
   }
@@ -105,8 +95,9 @@ export function holdTab() {
 /** Keep a copy of unsaved work. Says what fitted: everything, everything but the saved runs, or nothing new. */
 export function writeRecovery(p: Project, base?: number): 'all' | 'noRuns' | 'none' {
   const text = (project: Project, noRuns: boolean) => JSON.stringify({ at: Date.now(), base, noRuns, project });
-  if (local.put(MINE, text(p, false))) return 'all';
-  return p.runs.length && local.put(MINE, text({ ...p, runs: [] }, true)) ? 'noRuns' : 'none';
+  const runs = looseRuns(p); // the others are safe already
+  if (local.put(MINE, text({ ...p, runs }, false))) return 'all';
+  return runs.length && local.put(MINE, text({ ...p, runs: [] }, true)) ? 'noRuns' : 'none';
 }
 /** Copies left behind by tabs that are gone, newest first. */
 export async function leftRecoveries(): Promise<RecoveryCopy[]> {

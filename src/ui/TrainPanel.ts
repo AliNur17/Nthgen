@@ -4,6 +4,9 @@ import { store } from '../app/Store';
 import { TrainingSession, type Individual } from '../training/TrainingSession';
 import { lineChart, barChart } from './Charts';
 import { agentIssues, brainShape } from '../agents/AgentIO';
+import { misfit } from '../training/NeuralNetwork';
+import { SIMULATION } from '../physics/Sim';
+import { addRun } from '../app/Runs';
 import { LIMITS, uid } from '../model/defaults';
 import type { SimController, WatchItem } from '../app/SimController';
 import type { Algorithm, SavedRun } from '../model/types';
@@ -32,8 +35,9 @@ export class TrainController {
   /** What leaving the project would lose, in words; empty when nothing. */
   get unsaved() {
     const n = this.session.stats.length;
-    if (this.state === 'running' || this.state === 'paused') return `Training is ${this.state} and would end.`;
-    return n && !this.kept ? `The results of the last training (${n} generation${n === 1 ? '' : 's'}) are not saved.` : '';
+    const how = ' To keep the results, choose Cancel, then “Save run…” in Train.';
+    if (this.state === 'running' || this.state === 'paused') return `Training is ${this.state} and would end.${how}`;
+    return n && !this.kept ? `The results of the last training (${n} generation${n === 1 ? '' : 's'}) are not saved.${how}` : '';
   }
   /** Another project opens: nothing learned here may show up there. */
   forget() { this.session.reset(); this.lastGen = -1; this.kept = true; this.sim.nextWatchProvider = null; }
@@ -46,8 +50,9 @@ export class TrainController {
     if (errs.length) throw new Error(errs[0].text);
     if (!p.rewards.length && !p.objects.some(o => o.zone && ['goal', 'finish', 'reward', 'path', 'hazard', 'penalty', 'boundary'].includes(o.zone.role))) throw new Error('Training cannot begin without a reward: add a reward rule or a goal zone so the agent knows what to improve.');
     this.sim.stop();
-    const seed = fromChampion ? this.session.champion?.genome ?? a?.savedBrain ?? null : a?.savedBrain ?? null;
+    const champion = fromChampion ? this.session.champion?.genome : undefined, seed = champion ?? a?.savedBrain ?? null;
     this.session.start(p, seed);
+    if (seed && !champion) this.sim.warnAbout(seed, a);
     if (!p.training.agentId && a) p.training.agentId = a.id;
   }
 
@@ -55,7 +60,7 @@ export class TrainController {
   watchItems(which: Watched): WatchItem[] {
     const g = this.session.lastGeneration;
     const gen = this.session.stats.at(-1)?.gen ?? 0; // the generation these came from; session.gen is already the next one
-    const item = (x: Individual, label: string): WatchItem => ({ genome: x.genome, seed: x.seed, label, score: x.result.fitness, gen });
+    const item = (x: Individual, label: string): WatchItem => ({ genome: x.genome, seed: x.seed, label, score: x.result.fitness, gen, config: this.session.cfg });
     if (which === 'champion') { const c = this.session.champion; return c ? [item(c, 'Champion')] : []; }
     if (!g.length) return [];
     if (which === 'best') { const b = g.reduce((m, x) => (x.result.fitness > m.result.fitness ? x : m)); return [item(b, `Generation ${gen} · best`)]; }
@@ -78,21 +83,22 @@ export class TrainController {
   saveRun(name: string) {
     const s = this.session;
     if (!s.stats.length) throw new Error('There is nothing to save yet: train at least one generation.');
-    const run: SavedRun = { id: uid(), name, created: Date.now(), algorithm: store.project.training.algorithm, config: { ...store.project.training }, stats: structuredClone(s.stats), champion: s.champion ? structuredClone(s.champion.genome) : null, championFitness: s.champion?.result.fitness ?? 0 };
-    store.commit('Save training run', p => { p.runs.push(run); });
+    // as it was trained: the settings and the project may have changed since the start
+    const run: SavedRun = { id: uid(), name, created: Date.now(), algorithm: s.cfg.algorithm, config: { ...s.cfg }, stats: structuredClone(s.stats), champion: s.champion ? structuredClone(s.champion.genome) : null, championFitness: s.champion?.result.fitness ?? 0, championSeed: s.champion?.seed, simulation: SIMULATION, project: s.project };
     this.kept = true;
-    toast(`Saved run “${name}”.`, 'success');
+    addRun(run).then(safe => toast(safe ? `Saved run “${name}”.` : `Saved run “${name}” with the project. Save the project to keep it.`, 'success', safe ? undefined : 6000));
     return run;
   }
   saveChampionToAgent() {
     const c = this.session.champion; if (!c) throw new Error('No champion yet.');
     const p = store.project, a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
     if (!a) throw new Error('No agent.');
-    const sh = brainShape(a);
-    if (sh.inputs.length !== c.genome.nodes.filter(n => n.kind === 'in').length || sh.outputs.length !== c.genome.nodes.filter(n => n.kind === 'out').length) throw new Error('The agent’s sensors or actions changed since training started, so this brain no longer fits. Retrain to update it.');
-    store.commit('Save champion brain', () => { a.savedBrain = structuredClone(c.genome); });
+    const sh = brainShape(a), bad = misfit(c.genome, sh.inputs, sh.outputs);
+    if (bad?.fatal) throw new Error(`The agent’s sensors or actions changed since training started, so this brain no longer fits: ${bad.text} Train again to update it.`);
+    store.commit('Save champion brain', () => { a.savedBrain = { ...structuredClone(c.genome), simulation: SIMULATION }; });
     this.kept = true;
-    toast(`Saved the champion brain into “${a.name}”. Preview it in Experiment mode.`, 'success');
+    if (bad) toast(`Saved the champion brain into “${a.name}”, but it may act differently: ${bad.text}`, 'warn', 8000);
+    else toast(`Saved the champion brain into “${a.name}”. Preview it in Experiment mode.`, 'success');
   }
 }
 
@@ -118,10 +124,11 @@ export class TrainPanel {
 
   render() {
     const s = this.tc.session, cfg = store.project.training, st = s.state, running = st === 'running' || st === 'paused';
+    const own = s.gen ? s.cfg : cfg; // what the results came from; the settings may have changed since
     const last = s.stats[s.stats.length - 1], watching = this.shown = this.tc.watching;
     const upd = (label: string, fn: () => void) => guard(() => store.commit(label, fn));
     patch(this.el,
-      !running && !s.gen ? '' : h('div', { class: 'status-strip' }, h('span', { class: 'state ' + st }, st), h('span', {}, running || s.gen ? `Generation ${s.gen}${cfg.generations ? ' / ' + cfg.generations : ''}` : 'Not started'), h('span', { class: 'spacer' }), running ? h('span', { style: 'color:var(--text-2)' }, s.workerCount ? `${s.workerCount} workers` : 'main thread') : null),
+      !running && !s.gen ? '' : h('div', { class: 'status-strip' }, h('span', { class: 'state ' + st }, st), h('span', {}, running || s.gen ? `Generation ${s.gen}${own.generations ? ' / ' + own.generations : ''}` : 'Not started'), h('span', { class: 'spacer' }), running ? h('span', { style: 'color:var(--text-2)' }, s.workerCount ? `${s.workerCount} workers` : 'main thread') : null),
       h('div', { class: 'pad' },
         st === 'error' ? note(s.error, 'error') : null,
         // one main button; what can be done with the result comes below the result
@@ -131,7 +138,7 @@ export class TrainPanel {
         last ? null : h('p', { class: 'sec-help', style: 'padding:0' }, (running ? 'The first results appear after one generation. ' : 'Press Start. ') + 'Each generation, every brain in the population runs one episode and gets a fitness score; the best are kept and varied to form the next generation.'),
         s.stats.length ? lineChart('Fitness', [{ name: 'Best', values: s.stats.map(x => x.best), slot: 0 }, { name: 'Average', values: s.stats.map(x => x.avg), slot: 1 }, { name: 'Worst', values: s.stats.map(x => x.worst), slot: 2 }], { xLabel: 'Generation', height: 140 }) : null,
         last ? this.values(last) : null,
-        last && last.ms / Math.max(1, cfg.populationSize) > 400 ? note(`Each episode takes ~${(last.ms / cfg.populationSize / 1000 * Math.max(1, s.workerCount)).toFixed(1)}s of CPU. Shorter episodes, fewer rays or a lower physics rate will train faster.`, 'warn') : null,
+        last && last.ms / Math.max(1, own.populationSize) > 400 ? note(`Each episode takes ~${(last.ms / own.populationSize / 1000 * Math.max(1, s.workerCount)).toFixed(1)}s of CPU. Shorter episodes, fewer rays or a lower physics rate will train faster.`, 'warn') : null,
         !s.lastGeneration.length && !s.champion ? null : h('div', { class: 'watch-row' }, h('span', { class: 'field-label' }, 'Watch'),
           h('div', { class: 'modes', role: 'group', 'aria-label': 'Watch' }, WATCH.map(([id, label, title]) => h('button', { class: watching === id ? 'active' : '', 'aria-pressed': String(watching === id), title, disabled: id === 'champion' ? !s.champion : !s.lastGeneration.length, onclick: () => this.tc.watch(id) }, label)))),
         !running && !s.stats.length && !s.champion ? null : h('div', { class: 'watch-row' },

@@ -4,7 +4,7 @@ import type { GenerationStats, Project, TrainingConfig } from '../model/types';
 import { createEvolver, type Evolver } from './Evolution';
 import { cloneGenome, compatible, type Genome } from './NeuralNetwork';
 import { brainShape } from '../agents/AgentIO';
-import { evaluate, type EpisodeResult } from './Episode';
+import { evaluate, spawnJitter, type EpisodeResult } from './Episode';
 import { initPhysics } from '../physics/Sim';
 
 export type TrainState = 'idle' | 'running' | 'paused' | 'stopped' | 'error';
@@ -23,15 +23,16 @@ export class TrainingSession {
   private useWorkers = true;
   private job = 0;
   private pending: { results: (EpisodeResult | null)[]; left: number; seedBase: number; t0: number } | null = null;
-  private project!: Project;
-  private cfg!: TrainingConfig;
+  /** What is being trained, as it was at the start; later edits to the project do not reach it. */
+  project!: Project;
+  cfg!: TrainingConfig;
   private skipRequested = false;
 
   get running() { return this.state === 'running'; }
 
   start(project: Project, seed?: Genome | null) {
     this.stopWorkers();
-    this.project = structuredClone(project);
+    this.project = structuredClone({ ...project, runs: [] });
     this.cfg = { ...project.training };
     const agent = project.agents.find(a => a.id === this.cfg.agentId) ?? project.agents[0];
     if (!agent) throw new Error('Training needs an agent. Create one in Rig mode or start from a template.');
@@ -78,7 +79,7 @@ export class TrainingSession {
   private stopWorkers() { for (const w of this.workers) w.terminate(); this.workers = []; }
 
   private seedBase() { return this.cfg.randomizeSpawn ? this.cfg.seed * 100003 + this.gen * 7919 : this.cfg.seed * 100003; }
-  private jitter() { const a = this.project.agents.find(x => x.id === this.cfg.agentId)!; return a.spawn.jitter || (this.cfg.randomizeSpawn ? 0.25 : 0); }
+  private jitter() { return spawnJitter(this.project.agents.find(x => x.id === this.cfg.agentId)!, this.cfg); }
 
   private runGeneration() {
     if (this.state !== 'running') return;

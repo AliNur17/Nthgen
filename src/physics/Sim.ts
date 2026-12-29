@@ -13,6 +13,8 @@ import { leafJoints, sensorChannels, controllable, dofCount, jointDofs } from '.
 import { triangulate } from '../geometry/MeshData';
 
 let ready: Promise<void> | null = null;
+/** Goes up whenever a change makes the same brain score differently, so that saved runs say which scores can be compared. */
+export const SIMULATION = 1;
 export const initPhysics = () => (ready ??= RAPIER.init());
 
 export const AGENT_LAYER = 15;
