@@ -1,4 +1,5 @@
 // Skeleton utilities: forward kinematics, validation, editing. Pure over AgentDef.
+import { releaseChildren } from '../scene/Tree';
 import type { AgentDef, BodyPart, JointDef, MeshData, Project, SceneObject, Vec3 } from '../model/types';
 import { newAgent, newJoint, newPart, uid } from '../model/defaults';
 import { DEG, clamp, quat, v3, type Quat } from '../util/math';
@@ -130,7 +131,7 @@ function objectToPart(p: Project, a: AgentDef, o: SceneObject, jointId: string):
   const m = bodyMesh(o), f = forwardKinematics(a).get(jointId)!, inv = quat.inv(f.q), tf = worldTransform(p, o);
   const part: BodyPart = { ...newPart(jointId, 'mesh', [1, 1, 1], [0, 0, 0], o.material.color), name: o.name, mesh: { V: m.V.map(v => quat.rotate(inv, v3.sub(toWorld(tf, v), f.p))), E: [], F: m.F.map(x => [...x]) } };
   a.parts.push(part);
-  for (const c of p.objects) if (c.parentId === o.id) c.parentId = o.parentId;
+  releaseChildren(p, o);
   p.objects = p.objects.filter(x => x.id !== o.id);
   p.animation.tracks = p.animation.tracks.filter(t => !t.target.includes(o.id));
   return part;

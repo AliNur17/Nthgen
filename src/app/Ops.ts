@@ -7,6 +7,7 @@ import { dofLabel, undrivenDofs } from '../agents/AgentIO';
 import { toast } from '../ui/dom';
 import { bounds, wallFromPolyline } from '../geometry/MeshData';
 import { hazardBox } from '../scene/SceneUtil';
+import { copyBranch, freePlace, moveUnder, releaseChildren, tops } from '../scene/Tree';
 import type { ImportedPart } from '../persistence/ModelImport';
 import { emitterDefaults } from '../model/defaults';
 import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
@@ -37,7 +38,8 @@ export function hazardFromObject(objId: string, margin = 0.2) {
   return addObj(z, `Make ${o.name} a hazard`);
 }
 
-export const addPrimitive = (k: PrimitiveKind, at: Vec3 = [0, 0, 0]) => { const o = newPrimitive(k, [at[0], k === 'plane' ? at[1] : at[1] + 0.5, at[2]]); return addObj(o, `Add ${o.name}`); };
+/** Add a shape on the ground at `at`, or beside it when something is there already. */
+export const addPrimitive = (k: PrimitiveKind, at: Vec3 = [0, 0, 0]) => { const [x, y, z] = k === 'plane' ? at : freePlace(p(), at, [1, 1, 1]), o = newPrimitive(k, [x, k === 'plane' ? y : y + 0.5, z]); return addObj(o, `Add ${o.name}`); };
 export const addEmitter = (at: Vec3 = [0, 0.5, 0]) => addObj(newEmitter(at), 'Add particle emitter');
 /** Particles that a zone sets off: sparks for a hazard, confetti for anything else. */
 export function addParticleResponse(zone: SceneObject) {
@@ -60,7 +62,7 @@ export const addCamera = (at: Vec3 = [6, 3, 6]) => { const o = newObject('camera
 export const addZone = (role: ZoneRole, at: Vec3, size: Vec3 = [2, 1, 2]) => { const z = newZone(role, [at[0], size[1] / 2, at[2]]); z.transform.s = size; return addObj(z, `Add ${role} zone`); };
 /** Add imported parts as separate objects in one collection, keeping their relative placement; the model lands on the ground at `at`. */
 export function importParts(name: string, parts: ImportedPart[], at: Vec3) {
-  const all = bounds(parts.flatMap(pt => pt.mesh.V));
+  const all = bounds(parts.flatMap(pt => pt.mesh.V)); at = freePlace(p(), at, [0, 1, 2].map(i => all.max[i] - all.min[i]) as Vec3);
   const off: Vec3 = [at[0] - (all.min[0] + all.max[0]) / 2, at[1] - all.min[1], at[2] - (all.min[2] + all.max[2]) / 2];
   const objs = parts.map(pt => {
     const b = bounds(pt.mesh.V), c: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
@@ -90,7 +92,7 @@ export function addStrokeResult(kind: 'zone' | 'wall' | 'trigger' | 'path' | 'ha
 }
 
 export function addAgent(at: Vec3 = [0, 1, 0]) {
-  const a = newAgent('Agent ' + (p().agents.length + 1), [at[0], Math.max(0.5, at[1] + 1), at[2]]);
+  const [x, , z] = freePlace(p(), [at[0], 0, at[2]], [1, 3, 1]), a = newAgent('Agent ' + (p().agents.length + 1), [x, Math.max(0.5, at[1] + 1), z]);
   a.joints.push(newJoint('Root', null, [0, 0, 0]));
   store.commit('Add agent', pr => { pr.agents.push(a); if (!pr.training.agentId) pr.training.agentId = a.id; });
   store.select({ kind: 'joint', id: a.joints[0].id, agentId: a.id });
@@ -142,16 +144,20 @@ export function invSpawn(a: AgentDef, w: Vec3): Vec3 {
   return [v[0] + r[0], v[1] + r[1], v[2] + r[2]];
 }
 
+/** Whether what is selected may not be changed: a locked object, or a locked agent and anything of it. */
+const isLocked = (s: Sel) => !!(s.kind === 'object' ? objectOf(s.id) : agentOf(s.kind === 'agent' ? s.id : s.agentId))?.locked;
+
 export function deleteSelection() {
   const sel = store.selection;
   if (!sel.length) { toast('Nothing is selected.', 'info'); return; }
-  const locked = sel.filter(s => s.kind === 'object' && objectOf(s.id)?.locked);
+  const locked = sel.filter(isLocked);
   if (locked.length === sel.length) { toast('The selection is locked. Unlock it in the Scene panel to delete.', 'warn'); return; }
-  store.commit(`Delete ${sel.length} item(s)`, pr => {
+  store.commit(`Delete ${sel.length - locked.length} item(s)`, pr => {
     for (const s of sel) {
+      if (isLocked(s)) continue;
       if (s.kind === 'object') {
-        const o = objectOf(s.id); if (!o || o.locked) continue;
-        for (const c of pr.objects) if (c.parentId === s.id) c.parentId = o.parentId;
+        const o = objectOf(s.id); if (!o) continue;
+        releaseChildren(pr, o);
         pr.objects = pr.objects.filter(x => x.id !== s.id);
         pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(s.id));
       } else if (s.kind === 'agent') { pr.agents = pr.agents.filter(a => a.id !== s.id); if (pr.training.agentId === s.id) pr.training.agentId = pr.agents[0]?.id ?? null; pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(s.id)); }
@@ -171,9 +177,13 @@ export function duplicateSelection() {
   const sel = store.selection; if (!sel.length) return;
   const out: Sel[] = [];
   store.commit('Duplicate', pr => {
+    for (const o of tops(pr, sel.flatMap(s => (s.kind === 'object' ? objectOf(s.id) ?? [] : [])))) {
+      const all = copyBranch(pr, o), c = all[0], [x, y, z] = o.transform.p; c.name = o.name + ' copy'; c.transform.p = [x + 0.5, y, z + 0.5];
+      for (const k of all) k.locked = false; // a copy is made to be changed
+      pr.objects.push(...all); out.push({ kind: 'object', id: c.id });
+    }
     for (const s of sel) {
-      if (s.kind === 'object') { const o = objectOf(s.id); if (!o) continue; const c = structuredClone(o); c.id = uid(); c.name = o.name + ' copy'; c.transform.p = [o.transform.p[0] + 0.5, o.transform.p[1], o.transform.p[2] + 0.5]; pr.objects.push(c); out.push({ kind: 'object', id: c.id }); }
-      else if (s.kind === 'agent') { const a = agentOf(s.id); if (!a) continue; const c = cloneAgent(a); c.spawn.p = [a.spawn.p[0], a.spawn.p[1], a.spawn.p[2] + 1.5]; pr.agents.push(c); out.push({ kind: 'agent', id: c.id }); }
+      if (s.kind === 'agent') { const a = agentOf(s.id); if (!a) continue; const c = cloneAgent(a); c.locked = false; c.spawn.p = [a.spawn.p[0], a.spawn.p[1], a.spawn.p[2] + 1.5]; pr.agents.push(c); out.push({ kind: 'agent', id: c.id }); }
       else if (s.kind === 'joint') { const a = agentOf(s.agentId)!; const id = duplicateBranch(a, s.id, false); a.savedBrain = null; out.push({ kind: 'joint', id, agentId: a.id }); }
     }
   });
@@ -205,9 +215,9 @@ export function mirrorJointBranch() {
 
 export function setParent(childSel: Sel, parentSel: Sel | null) {
   if (childSel.kind === 'object') {
-    const pid = parentSel?.kind === 'object' ? parentSel.id : null;
-    if (pid) { let cur = objectOf(pid); while (cur) { if (cur.id === childSel.id) throw new Error('An object cannot be parented to its own child.'); cur = objectOf(cur.parentId); } }
-    store.commit('Set parent', () => { objectOf(childSel.id)!.parentId = pid; });
+    const o = objectOf(childSel.id); if (!o) return;
+    if (parentSel && parentSel.kind !== 'object') throw new Error(`“${o.name}” stays in the scene: an object cannot be put inside an agent. To make it a part of one, select it and choose “Body joined to another…”.`);
+    store.commit('Set parent', pr => moveUnder(pr, o, parentSel?.id ?? null));
   } else if (childSel.kind === 'joint') {
     if (parentSel && (parentSel.kind !== 'joint' || parentSel.agentId !== childSel.agentId)) throw new Error('A joint can only be re-parented to another joint of the same skeleton.');
     store.commit('Re-parent joint', () => { const a = agentOf(childSel.agentId)!; reparent(a, childSel.id, parentSel?.id ?? null); a.savedBrain = null; });

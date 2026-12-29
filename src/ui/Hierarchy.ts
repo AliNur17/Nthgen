@@ -1,7 +1,7 @@
 // Scene panel: collections, parenting by drag-and-drop, search, rename, visibility, lock. Limbs start collapsed.
 import { h, icon, guard, listen, patch, say } from './dom';
 import { menuItem, popover } from './menu';
-import { LIGHT_KINDS } from '../model/defaults';
+import { LIGHT_KINDS, newObject } from '../model/defaults';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
 import { zoneIcon } from '../editor/Labels';
@@ -9,7 +9,9 @@ import { jointFault } from '../skeleton/Skeleton';
 import type { AgentDef, ControlMode, SceneObject } from '../model/types';
 import { ctlColor, CTL_LETTER } from '../editor/threeUtil';
 import { renameIn } from '../agents/AgentIO';
-import { isShown } from '../scene/SceneUtil';
+import { isShown, worldTransform } from '../scene/SceneUtil';
+import { moveUnder, tops } from '../scene/Tree';
+import { v3 } from '../util/math';
 
 /** A joint's control mode as a coloured badge with its letter; the root has no mode, so its badge is empty. */
 export const ctlDot = (m: ControlMode | null) => h('span', { class: 'ctl-dot', 'aria-hidden': 'true', 'data-letter': m ? CTL_LETTER[m] : '', style: `background:#${ctlColor[m ?? 'free'].toString(16).padStart(6, '0')}` });
@@ -205,10 +207,8 @@ export function groupSelection() {
   const objs = store.selection.filter(s => s.kind === 'object').map(s => Ops.objectOf(s.id)!).filter(Boolean);
   if (!objs.length) throw new Error('Select one or more scene objects to group.');
   // an object whose parent is selected too moves along with it; moving both would put the group inside itself
-  const inSelection = (o: SceneObject | null): boolean => !!o && (objs.includes(o) || inSelection(Ops.objectOf(o.parentId)));
-  const tops = objs.filter(o => !inSelection(Ops.objectOf(o.parentId)));
-  const g: SceneObject = { ...structuredClone(tops[0]), id: Math.random().toString(36).slice(2, 10), name: 'Group', type: 'group', mesh: undefined, primitive: undefined, zone: undefined, emitter: undefined, light: undefined, parentId: tops[0].parentId, transform: { p: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1] } };
-  g.physics.body = 'none';
-  store.commit('Group objects', p => { p.objects.push(g); for (const o of tops) o.parentId = g.id; });
+  const p = store.project, own = tops(p, objs), up = own.every(o => o.parentId === own[0].parentId) ? own[0].parentId : null;
+  const g = newObject('group', 'Group', v3.mul(own.map(o => worldTransform(p, o).p).reduce(v3.add), 1 / own.length)); g.collection = own[0].collection;
+  store.commit('Group objects', p => { p.objects.push(g); moveUnder(p, g, up); for (const o of own) moveUnder(p, o, g.id); });
   store.select({ kind: 'object', id: g.id });
 }

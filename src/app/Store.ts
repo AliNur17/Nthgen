@@ -29,6 +29,9 @@ interface Snap { json: string; /** The points selected in mesh editing, so undo 
 interface Step { label: string; snap: Snap }
 const json = (p: Project) => JSON.stringify({ ...p, runs: undefined });
 
+/** The locked objects and agents (or those in `ids`), without what may still change: hiding, unlocking, and what an agent has learned. */
+const locks = (p: Project, ids?: Map<string, unknown>) => new Map([...p.objects, ...p.agents].filter(x => (ids ? ids.has(x.id) : x.locked)).map(x => [x.id, { name: x.name, as: JSON.stringify({ ...x, locked: 0, visible: 0, savedBrain: 0 }) }]));
+
 export class Store {
   project: Project = newProject();
   selection: Sel[] = [];
@@ -45,7 +48,7 @@ export class Store {
   savedAt: number | undefined;
   meshSel: MeshSel | null = null;
   prefs: Prefs = readPrefs();
-  private systemMotion = matchMedia?.('(prefers-reduced-motion: reduce)') as MediaQueryList | undefined;
+  private systemMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') as MediaQueryList | undefined;
   get reducedMotion() { return this.prefs.motion === 'system' ? !!this.systemMotion?.matches : this.prefs.motion === 'reduced'; }
   /** Counts changes, so a save can tell whether the project changed while it was being written. */
   rev = 0;
@@ -60,8 +63,12 @@ export class Store {
   private snap(): Snap { const ms = this.meshSel; return { json: json(this.project), points: ms && { objectId: ms.objectId, verts: [...ms.verts] } }; }
   /** Apply a change as one undoable step; nothing is recorded when nothing changed. Throwing inside `fn` rolls the change back. */
   commit(label: string, fn: (p: Project) => void) {
-    const before = this.snap();
-    try { fn(this.project); }
+    const before = this.snap(), held = locks(this.project);
+    try {
+      fn(this.project);
+      const now = locks(this.project, held);
+      for (const [id, x] of held) if (now.get(id)?.as !== x.as) throw new Error(`“${x.name}” is locked. Unlock it in the Scene panel first.`);
+    }
     catch (e) { this.restore(before); this.emit('project'); throw e; } // the panels still hold the discarded copy: redraw them
     if (json(this.project) === before.json) { this.emit('project'); return; } // still redrawn: a field may hold what was not taken
     this.undoStack.push({ label, snap: before });

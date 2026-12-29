@@ -161,7 +161,8 @@ export class Tools {
         this.draft.push(p); this.drawPreview(); this.onChange(); return;
       }
       case 'joint': {
-        const hit = this.vp.pick(e);
+        const hit = this.vp.pick(e, true), held = hit && (hit.kind === 'object' ? Ops.objectOf(hit.id) : Ops.agentOf(hit.agentId ?? hit.id));
+        if (held?.locked) { toast(`“${held.name}” is locked. Unlock it in the Scene panel first.`, 'warn'); return; }
         if (hit?.kind === 'joint') { store.select(hit); this.attachGizmo(); return; } // pick the body to build from
         if (hit?.kind === 'object' && Ops.objectOf(hit.id)?.type === 'mesh') { guard(() => this.jointOnObject(hit.id)); return; }
         const s = this.jointPlanePoint(e); if (s) guard(() => Ops.addJointAt(s)); return;
@@ -467,6 +468,6 @@ type Drag = MeshDrag | { kind: 'pivot'; from: WorldTf; pivot: Vec3 | null } | { 
 
 const tfOf = (o: THREE.Object3D): WorldTf => ({ p: o.position.toArray() as Vec3, q: o.quaternion.toArray() as WorldTf['q'], s: o.scale.toArray() as Vec3 });
 const differ = (a: number[], b: number[]) => a.some((c, i) => Math.abs(c - b[i]) > 1e-9);
-const degrees = (q: WorldTf['q']) => { const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...q), 'XYZ'); return [e.x, e.y, e.z].map(x => r6((x * 180) / Math.PI)) as Vec3; };
+const degrees = (q: WorldTf['q']) => quat.toEulerDeg(q).map(r6) as Vec3;
 const r6 = (x: number) => Math.round(x * 1e5) / 1e5;
 export { worldTransform };

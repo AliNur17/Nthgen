@@ -704,12 +704,13 @@ export class Viewport {
     const r = this.renderer.domElement.getBoundingClientRect();
     return new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
   }
-  pick(ev: { clientX: number; clientY: number }): Sel | null {
+  /** What is under the pointer. Locked things are looked through, unless asked for. */
+  pick(ev: { clientX: number; clientY: number }, locked = false): Sel | null {
     this.raycaster.setFromCamera(this.ndc(ev), this.camera);
     this.raycaster.params.Line = { threshold: 0.05 }; this.raycaster.params.Points = { threshold: 0.08 };
     const p = this.store.project, cands: THREE.Object3D[] = [];
-    this.objRoot.traverse(c => { if (c.userData.sel) { const o = p.objects.find(x => x.id === c.userData.sel.id); if (o && isShown(p, o) && !o.locked) cands.push(c); } });
-    for (const a of this.agentCache.values()) if (a.vis.agent.visible && !a.vis.agent.locked && a.vis.group.visible) cands.push(...a.vis.pickables);
+    this.objRoot.traverse(c => { if (c.userData.sel) { const o = p.objects.find(x => x.id === c.userData.sel.id); if (o && isShown(p, o) && (locked || !o.locked)) cands.push(c); } });
+    for (const a of this.agentCache.values()) if (a.vis.agent.visible && (locked || !a.vis.agent.locked) && a.vis.group.visible) cands.push(...a.vis.pickables);
     const hits = this.raycaster.intersectObjects(cands, false).filter(h => (h.object as THREE.Mesh).visible !== false);
     // joint markers sit inside limbs: prefer them when hit
     const joint = hits.find(h => h.object.userData.sel?.kind === 'joint' && (h.object as THREE.Mesh).material instanceof THREE.MeshBasicMaterial);

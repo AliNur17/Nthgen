@@ -38,6 +38,13 @@ export const quat = {
     const [x, y, z] = e.map(d => (d * DEG) / 2), c1 = Math.cos(x), c2 = Math.cos(y), c3 = Math.cos(z), s1 = Math.sin(x), s2 = Math.sin(y), s3 = Math.sin(z);
     return [s1 * c2 * c3 + c1 * s2 * s3, c1 * s2 * c3 - s1 * c2 * s3, c1 * c2 * s3 + s1 * s2 * c3, c1 * c2 * c3 - s1 * s2 * s3]; // XYZ order, matches three.js
   },
+  /** The angles that `fromEulerDeg` turns into q. */
+  toEulerDeg: ([x, y, z, w]: Quat): Vec3 => {
+    const m13 = 2 * (x * z + w * y), b = Math.asin(Math.max(-1, Math.min(1, m13)));
+    const [a, c] = Math.abs(m13) < 0.9999999 ? [Math.atan2(-2 * (y * z - w * x), 1 - 2 * (x * x + y * y)), Math.atan2(-2 * (x * y - w * z), 1 - 2 * (y * y + z * z))]
+      : [Math.atan2(2 * (y * z + w * x), 1 - 2 * (x * x + z * z)), 0]; // looking straight along the axis: only the sum of the two counts
+    return [a / DEG, b / DEG, c / DEG];
+  },
   /** signed rotation of q around unit axis (swing-twist decomposition) */
   twist: (q: Quat, axis: Vec3): number => {
     const d = q[0] * axis[0] + q[1] * axis[1] + q[2] * axis[2];
