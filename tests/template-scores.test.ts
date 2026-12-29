@@ -25,4 +25,4 @@ it('every template scores as recorded', () => {
   // short runs and some room, so that another version of Node cannot fail this by a rounding difference
   const off = Object.keys(now).filter(id => now[id].some((x, i) => Math.abs(x - recorded[id][i]) > 0.02 * (1 + Math.abs(recorded[id][i]))));
   expect(off, `Scores now: ${JSON.stringify(now)}`).toEqual([]);
-}, 30_000); // a busy computer needs more than the usual five seconds
+});

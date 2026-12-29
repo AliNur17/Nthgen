@@ -41,7 +41,7 @@ describe('merge by distance', () => {
     expect(M.mergeByDistance({ V: V.map(v => [...v]), E: [], F: [] }, eps).V).toEqual(rep.map(i => V[i]));
     const n = 200, G: Vec3[] = [], F: number[][] = []; for (let x = 0; x < n; x++) for (let z = 0; z < n; z++) { const b = G.length; G.push([x, 0, z], [x + 1, 0, z], [x + 1, 0, z + 1], [x, 0, z + 1]); F.push([b, b + 3, b + 2, b + 1]); }
     const t = performance.now(), m = M.mergeByDistance({ V: G, E: [], F }, 0.001); expect(m.V).toHaveLength((n + 1) ** 2); expect(m.F).toHaveLength(n * n); expect(performance.now() - t).toBeLessThan(60000); // comparing each with each takes minutes; a busy computer does not
-  }, 90000);
+  });
   it('drops a doubled face but keeps both sides of a sheet', () => { const V: Vec3[] = [[0, 0, 0], [1, 0, 0], [0, 0, 1]]; expect(M.mergeByDistance({ V: [...V, ...V], E: [], F: [[0, 1, 2], [3, 4, 5]] }).F).toHaveLength(1); expect(M.mergeByDistance({ V: [...V, ...V], E: [], F: [[0, 1, 2], [5, 4, 3]] }).F).toHaveLength(2); });
 });
 it('spin refuses what would make the page stand still', () => { const m = M.subdivide(M.box(1, 1, 1), null, 4); expect(() => M.spin(m, all(m), 1, 360)).toThrow(/would make .* faces/); });

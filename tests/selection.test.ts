@@ -14,9 +14,9 @@ beforeAll(async () => { await initPhysics(); });
 
 const project = (cfg: Partial<TrainingConfig> = {}) => { const p = templateById('balancer').build('Pole'); Object.assign(p.training, { populationSize: 6, episodeSeconds: 0.5, generations: 1 }, cfg); return p; };
 /** Train on the main thread (there are no workers here) until it stops by itself. */
-const trained = (p: ReturnType<typeof project>, onStart?: (s: TrainingSession) => void) => new Promise<TrainingSession>((res, rej) => {
-  const s = new TrainingSession(), late = setTimeout(() => rej(new Error('training did not end')), 20000);
-  s.onUpdate = () => { if (s.state === 'finished' || s.state === 'error') { clearTimeout(late); res(s); } };
+const trained = (p: ReturnType<typeof project>, onStart?: (s: TrainingSession) => void) => new Promise<TrainingSession>(res => {
+  const s = new TrainingSession();
+  s.onUpdate = () => { if (s.state === 'finished' || s.state === 'error') res(s); };
   s.start(p); onStart?.(s);
 });
 

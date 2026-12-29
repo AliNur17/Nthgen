@@ -21,7 +21,7 @@ describe('objects without a volume', () => {
       catch (e) { if (!(e as Error).message.startsWith('“Flat thing” has no shape')) bad.push(`${kind} ${collider} size ${size} scale ${scale}: ${(e as Error).message}`); }
     }
     expect(bad).toEqual([]);
-  }, 30000);
+  });
 });
 
 describe('saved shapes', () => {

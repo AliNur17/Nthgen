@@ -21,7 +21,7 @@ for (const algorithm of ['ga', 'es', 'neat'] as const) it(`${algorithm}: a train
     expect(second.stats.length).toBe(7); expect(plain(second)).toBe(plain(whole));
   }
   const more = new TrainingSession(), nine = run(more, s => s.state === 'finished'); more.start(project(algorithm), null, 9, structuredClone(whole.snapshot())); await nine; expect(more.stats.length).toBe(9); expect(plain({ stats: more.stats.slice(0, 7), champion: 0 })).toBe(plain({ stats: whole.stats, champion: 0 })); // a finished one can go on too
-}, 60000);
+});
 
 it('packed brains come out as they went in, and take little room', () => {
   const s = new TrainingSession(); s.start(project('ga')); const p = s.snapshot().evolver; s.stop(); if (p.kind !== 'ga') throw new Error();

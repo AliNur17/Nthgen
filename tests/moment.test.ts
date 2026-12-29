@@ -61,9 +61,11 @@ it('shows the shape that physics uses, not the mesh', () => {
 });
 
 it('taking a moment at every step costs little', () => {
-  const p = make('quadruped'), sim = new Sim(p, p.agents[0].id, null, { episodeSeconds: 5 }); let spent = 0, n = 0;
-  while (!sim.done) { sim.step(); const t = performance.now(); momentOf(sim); spent += performance.now() - t; n++; }
-  console.log(`moment ${(spent / n).toFixed(3)} ms`); expect(spent / n).toBeLessThan(3); sim.dispose();
+  const p = make('quadruped'), sim = new Sim(p, p.agents[0].id, null, { episodeSeconds: 5 }), steps: number[] = [], moments: number[] = [], quarter = (l: number[]) => l.sort((a, b) => a - b)[l.length >> 2];
+  while (!sim.done) { const a = performance.now(); sim.step(); const b = performance.now(); momentOf(sim); steps.push(b - a); moments.push(performance.now() - b); }
+  // compared with the physics step beside it, because a slow or busy computer slows both; the lower quarter, because pauses by other programs lengthen steps and moments unevenly and make the middle jump
+  const step = quarter(steps), moment = quarter(moments); sim.dispose();
+  expect(moment, `a moment took ${moment.toFixed(2)} ms, the physics step beside it ${step.toFixed(2)} ms`).toBeLessThan(step); // about half of it is usual
 });
 
 it('the shapes and masses of a project at rest are those it runs with', () => {

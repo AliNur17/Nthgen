@@ -24,5 +24,6 @@ export default defineConfig(({ mode }) => ({
   worker: { format: 'es', plugins: () => (mode === 'single' ? [] : [engineAsFile()]) },
   // pre-bundle up front: a mid-session re-optimisation stalls the training workers' module imports in dev
   optimizeDeps: { include: ['three', 'three/addons/controls/OrbitControls.js', 'three/addons/controls/TransformControls.js', '@dimforge/rapier3d-compat'] },
-  test: { environment: 'node' },
+  // a test may take this long because a laptop on battery or a busy computer needs many times the usual time; only a test that hangs reaches it
+  test: { environment: 'node', testTimeout: 180_000, hookTimeout: 180_000 },
 }));

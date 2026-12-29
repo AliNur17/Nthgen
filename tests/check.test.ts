@@ -61,7 +61,7 @@ describe('the check of project data', () => {
       if (!repairs.length) silent++;
     }
     expect(all.length).toBeGreaterThan(300); expect(failed.slice(0, 12)).toEqual([]); expect(silent).toBeLessThan(all.length * 7);
-  }, 60000);
+  });
   it('names what it repaired', () => {
     const raw = plain(full()), repairs: string[] = []; raw.objects[0].transform.p = 'here'; raw.agents[0].joints[1].parentId = 'nobody'; raw.runs.push(null); raw.editor.mode = 'paint';
     migrate(raw, repairs);
