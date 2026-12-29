@@ -10,6 +10,7 @@ export class EdgePanel {
   private tab = h('button', { class: 'edge-tab', onclick: () => this.open(!this.isOpen) });
   private grip = h('div', { class: 'edge-grip', role: 'separator', 'aria-orientation': 'vertical', tabIndex: 0, title: 'Drag to change the width, double-click for the standard width' });
   private name = '';
+  private lent = false;
 
   constructor(private at: 'left' | 'right', private body: HTMLElement, name: string) {
     this.el = h('div', { class: 'edge ' + at }, body, this.grip, this.tab);
@@ -39,13 +40,15 @@ export class EdgePanel {
   get width() { return this.el.offsetWidth; }
 
   open(on = true) { if (on !== this.isOpen) { store.prefs[`${this.at}Open`] = on; store.savePrefs(); } }
+  /** The phone layout shows the content in its sheet instead; back here, it is put in again. */
+  lend(on: boolean) { this.lent = on; if (!on) this.el.prepend(this.body); this.apply(); }
   rename(name: string) { if (name !== this.name) { this.name = name; this.apply(); } }
 
   private apply() {
     const on = this.isOpen, [min, max, usual] = WIDTHS[this.at], root = document.documentElement.style, prop = this.at === 'left' ? '--left-w' : '--side-w', what = this.name.toLowerCase();
     // a width of the person's own; in a small window the scene comes first
     if (this.own > 0) root.setProperty(prop, `min(${Math.min(max, Math.max(min, this.own))}px * var(--ui), ${this.at === 'left' ? 32 : 40}vw)`); else root.removeProperty(prop);
-    this.el.classList.toggle('folded', !on); this.body.hidden = this.grip.hidden = !on;
+    this.el.classList.toggle('folded', !on); this.grip.hidden = !on; this.body.hidden = !on && !this.lent;
     this.tab.title = on ? `Hide the ${what} panel` : `Show the ${what} panel`;
     this.tab.setAttribute('aria-label', this.tab.title); this.tab.setAttribute('aria-expanded', String(on));
     this.tab.replaceChildren(icon('chevron', 14), on ? '' : h('span', {}, this.name));

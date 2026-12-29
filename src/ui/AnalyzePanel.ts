@@ -1,6 +1,7 @@
 // Analyze mode: dashboard over the live session or saved runs, run comparison, and the brain viewer/editor.
 import { h, btn, guard, toast, promptDialog, note, numField, listen, patch } from './dom';
 import { store } from '../app/Store';
+import { isPhone, largerScreen } from './phone';
 import { lineChart, barChart, DASH } from './Charts';
 import { barScale, binRanges, channelName, nodeName } from './chartMath';
 import { downloadText } from '../persistence/ProjectStorage';
@@ -180,7 +181,7 @@ class NNView {
     const wrap = h('div', {}, h('div', { class: 'chart-title' }, h('h2', {}, 'Brain'), h('span', { class: 'legend' }, h('span', {}, h('i', { style: 'background:var(--chart-1)' }), 'positive weight'), h('span', {}, h('i', { style: 'background:var(--neg)' }), 'negative weight'), h('span', {}, 'dashed = disabled'))));
     const g = my.brain;
     if (!g) { wrap.append(h('p', { class: 'sec-help', style: 'padding:0' }, 'No brain to show yet: train a generation or save a brain into the agent.')); return wrap; }
-    wrap.append(h('p', { class: 'sec-help', style: 'padding:0 0 6px' }, `${my.dirty ? 'Edited copy of ' : ''}${name}: ${g.nodes.length} neurons, ${g.conns.filter(c => c.on).length}/${g.conns.length} active connections. Click a connection to inspect, disable or re-weight it. Edits change the real brain once saved.`));
+    wrap.append(h('p', { class: 'sec-help', style: 'padding:0 0 6px' }, `${my.dirty ? 'Edited copy of ' : ''}${name}: ${g.nodes.length} neurons, ${g.conns.filter(c => c.on).length}/${g.conns.length} active connections. ${isPhone() ? `Tap a connection to read its weight. ${largerScreen('Editing weights')}` : 'Click a connection to inspect, disable or re-weight it. Edits change the real brain once saved.'}`));
     const svgWrap = h('div', { class: 'nn-wrap' });
     const layers = [...new Set(g.nodes.map(n => n.layer))].sort((a, b) => a - b);
     const cols = layers.map(l => g.nodes.filter(n => n.layer === l));
@@ -222,8 +223,8 @@ class NNView {
     if (sc) {
       const from = nodeName(g, sc.from), to = nodeName(g, sc.to);
       info.append(h('span', {}, `${from} → ${to}`),
-        numField('Weight', +sc.w.toFixed(4), v => { sc.w = Math.max(-20, Math.min(20, v)); my.dirty = true; store.emit('project'); }, { step: 0.1 }),
-        btn(sc.on ? 'Disable' : 'Enable', () => { sc.on = !sc.on; my.dirty = true; store.emit('project'); }, { cls: 'small' }));
+        ...(isPhone() ? [h('span', {}, `weight ${sc.w.toFixed(4)}${sc.on ? '' : ', disabled'}`)] : [numField('Weight', +sc.w.toFixed(4), v => { sc.w = Math.max(-20, Math.min(20, v)); my.dirty = true; store.emit('project'); }, { step: 0.1 }),
+        btn(sc.on ? 'Disable' : 'Enable', () => { sc.on = !sc.on; my.dirty = true; store.emit('project'); }, { cls: 'small' })]));
     }
     info.append(h('span', { class: 'spacer', style: 'flex:1' }),
       btn('Watch this brain', () => guard(() => { if (!agent) throw new Error('No agent.'); store.setMode('train'); this.sim.nextWatchProvider = null; tell(this.watch(g, agent, my.dirty ? null : cur, name)); }), { icon: 'play', cls: 'small' }),

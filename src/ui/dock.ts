@@ -1,5 +1,6 @@
 // What the dock offers in each mode. Plain data: Toolbar.ts draws it.
 import type { AppMode } from '../model/types';
+import { largerScreen } from './phone';
 
 export interface ToolInfo { icon: string; name: string; desc: string; use: string }
 
@@ -34,28 +35,38 @@ export const TOOLS: Record<string, ToolInfo> = {
   'add.camera': { icon: 'camera', name: 'Camera', desc: 'Add a camera viewpoint you can look through.', use: '' },
 };
 
-/** A tool button; a tool button with alternatives beside it; or a menu of commands (null draws a separator). */
-export type DockEntry = string | { primary: string; items: string[] } | { label: string; icon: string; items: (string | null)[] };
+/** A tool button; a tool button with alternatives beside it; or a menu of commands (null draws a separator), which can end with a remark. */
+export type DockEntry = string | { primary: string; items: string[] } | { label: string; icon: string; items: (string | null)[]; note?: string };
 
 const SELECT: DockEntry = { primary: 'tool.select', items: ['tool.select', 'tool.boxselect'] };
 const BASE: DockEntry[] = [SELECT, 'tool.move', 'tool.rotate', 'tool.scale'];
 const add = (...items: (string | null)[]): DockEntry => ({ label: 'Add', icon: 'plus', items });
 
+const SHAPES = add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.obj', null, 'add.groundlight', 'add.spotlight', 'add.light', null, 'add.camera', 'add.emitter');
+const BODIES = add('add.agent', null, 'add.cube', 'add.sphere', 'add.cylinder', 'add.capsule', null, 'add.obj');
+
 const DOCK: Record<AppMode, DockEntry[]> = {
   project: [], analyze: [],
-  build: [...BASE,
-    add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.obj', null, 'add.groundlight', 'add.spotlight', 'add.light', null, 'add.camera', 'add.emitter'),
+  build: [...BASE, SHAPES,
     { label: 'Draw', icon: 'freehand', items: ['tool.points', 'tool.lines', 'tool.polygon', 'tool.freehand', null, 'tool.objective', null, 'tool.measure'] }],
-  rig: [...BASE, 'tool.joint', add('add.agent', null, 'add.cube', 'add.sphere', 'add.cylinder', 'add.capsule', null, 'add.obj')],
+  rig: [...BASE, 'tool.joint', BODIES],
   animate: BASE,
   experiment: [...BASE, add('tool.objective', 'add.sensor', 'add.emitter')],
   train: BASE,
 };
+/** On a phone, where the menus say what is missing. */
+const PHONE: Partial<Record<AppMode, DockEntry[]>> = {
+  build: [...BASE, SHAPES, { label: 'Draw', icon: 'freehand', items: ['tool.measure'], note: largerScreen('Drawing') }],
+  rig: [...BASE, { ...(BODIES as { label: string; icon: string; items: (string | null)[] }), note: largerScreen('The Joint tool') }],
+  experiment: [...BASE, { label: 'Add', icon: 'plus', items: ['add.sensor', 'add.emitter'], note: largerScreen('Drawing objectives') }],
+};
+/** Tools that the phone layout leaves out. */
+export const PRECISE = ['points', 'lines', 'polygon', 'freehand', 'objective', 'joint'];
 
 export const entryItems = (e: DockEntry): string[] => (typeof e === 'string' ? [e] : (e.items as (string | null)[]).filter((x): x is string => !!x));
 
 /** The dock for a mode. A tool picked by shortcut that the mode does not list is added while it is active. */
-export function dockFor(mode: AppMode, active: string | null): DockEntry[] {
-  const d = DOCK[mode];
+export function dockFor(mode: AppMode, active: string | null, phone = false): DockEntry[] {
+  const d = (phone && PHONE[mode]) || DOCK[mode];
   return active && d.length && !d.some(e => entryItems(e).includes(active)) ? [...d, active] : d;
 }

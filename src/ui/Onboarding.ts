@@ -2,20 +2,22 @@
 import { h, btn, holdKeys } from './dom';
 import { store } from '../app/Store';
 import type { AppMode } from '../model/types';
+import type { SheetTab } from './Sheet';
 
-interface Step { sel: string; title: string; text: string; mode?: AppMode }
+interface Step { sel: string; title: string; text: string; mode?: AppMode; panel?: SheetTab }
 
 const STEPS: Step[] = [
   { sel: '.modes', title: 'One project, step by step', text: 'Build the world, Rig the body, Animate with keyframes, set up the Experiment, Train, then Analyze. Every mode edits the same project.' },
   { sel: '#toolbar', title: 'Tools', text: 'The tools for the current mode. Add holds shapes and lights, Draw holds sketching tools and objectives. Hover a tool to see what it does.', mode: 'build' },
   { sel: '.axis-ball', title: 'Getting around', text: 'Drag to orbit, right-drag to pan, and use the wheel to zoom toward the cursor. Double-click anything to fly to it, right-click for more. Drag this ball to orbit, or click an axis to look along it.', mode: 'build' },
-  { sel: '#tree', title: 'Scene', text: 'Everything in the scene. Select something here or in the view and its settings open on the right. Drag to re-parent, double-click to rename, hover for hide and lock.', mode: 'build' },
+  { sel: '#tree', title: 'Scene', text: 'Everything in the scene. Select something here or in the view and its settings open under Properties. Drag to re-parent, double-click to rename, hover for hide and lock.', mode: 'build', panel: 'scene' },
   { sel: '.timeline', title: 'Timeline', text: 'Keyframes and time ranges. Ranges decide when objects, joints, rewards or particles are active during an episode.', mode: 'animate' },
-  { sel: '#side', title: 'Experiment', text: 'Sensors are what the agent perceives, actions are what it can do, rewards define success. Run a preview to watch it live.', mode: 'experiment' },
-  { sel: '#side', title: 'Train and analyze', text: 'Start training to evolve brains. Watch the best agent, then open Analyze for charts and the neural network. Reopen this tour any time from Help.', mode: 'train' },
+  { sel: '#side', title: 'Experiment', text: 'Sensors are what the agent perceives, actions are what it can do, rewards define success. Run a preview to watch it live.', mode: 'experiment', panel: 'run' },
+  { sel: '#side', title: 'Train and analyze', text: 'Start training to evolve brains. Watch the best agent, then open Analyze for charts and the neural network. Reopen this tour any time from Help.', mode: 'train', panel: 'run' },
 ];
 
-export function startTour(onDone: () => void = () => {}) {
+/** `reveal` makes a panel visible that a step is about. */
+export function startTour(reveal: (panel: SheetTab) => void, onDone: () => void) {
   let i = 0;
   const ring = h('div', { class: 'tour-ring' });
   const card = h('div', { class: 'tour-card', role: 'dialog', 'aria-modal': 'true', 'aria-live': 'polite', 'aria-label': 'Tour' });
@@ -26,6 +28,7 @@ export function startTour(onDone: () => void = () => {}) {
     i = Math.max(0, n);
     const s = STEPS[i];
     if (s.mode && store.mode !== s.mode) store.setMode(s.mode);
+    if (s.panel) reveal(s.panel);
     requestAnimationFrame(() => {
       const el = document.querySelector(s.sel) as HTMLElement | null;
       const r = el?.getBoundingClientRect() ?? new DOMRect(innerWidth / 2 - 100, innerHeight / 2 - 50, 200, 100);

@@ -68,6 +68,10 @@ While an agent runs, the camera follows it; you can still orbit, pan and zoom, a
 
 Dragging draws a selection box with the Box select tool and in mesh edit mode, and draws with Freehand and Objective. Middle-drag and Alt+left-drag orbit there too. In the timeline, Ctrl+wheel zooms time and Shift+wheel scrolls it.
 
+### On a phone
+
+The panels sit in one sheet at the bottom with the tabs **Scene**, **Properties** and **Run**; drag it up or down, or tap a tab. Starting a preview lowers it, so the view stays free. Work that needs precision is left out there and says so: editing a mesh, drawing points, lines and polygons, placing objectives and joints, editing keys, and changing single weights. A tablet has all of it.
+
 ### Keyboard shortcuts
 
 | | |
@@ -118,7 +122,8 @@ src/
                 MeshEditOps.ts, AgentVisual.ts
   app/          Store (state, undo/redo, events), Commands (registry, shortcuts, palette), Ops, SimController,
                 ProjectManager, App (shell)
-  ui/           dock.ts (which tools each mode shows), Toolbar, menu.ts (popovers), Hierarchy, Inspector, Cards, TimelinePanel, ExperimentPanel, TrainPanel, AnalyzePanel, Charts, Home, Onboarding
+  ui/           dock.ts (which tools each mode shows), Toolbar, menu.ts (popovers), EdgePanel (side panels),
+                Sheet and phone.ts (the panels on a phone), Hierarchy, Inspector, Cards, TimelinePanel, ExperimentPanel, TrainPanel, AnalyzePanel, Charts, Home, Onboarding
 ```
 
 - **Stack**: TypeScript, Vite, three.js for rendering, Rapier (WASM) for physics, vanilla DOM for UI (no framework).

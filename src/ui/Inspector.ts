@@ -8,6 +8,7 @@ import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
 import { forwardKinematics, jointById, meshToSkeleton, setJointKind } from '../skeleton/Skeleton';
 import { LIMITS, segmentsOf, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
 import { placeAt, setKey, rangeMembers } from '../animation/Timeline';
+import { isPhone, largerScreen } from './phone';
 import { ops as meshOps, MAX_SPIN, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
 import { sensorCard, actionCard, rewardCard, issueNotes } from './Cards';
 import { setupIssues } from '../agents/Setup';
@@ -138,7 +139,7 @@ export class Inspector {
     const keyed = (k: string) => store.project.animation.tracks.some(t => t.target === `obj:${o.id}:${k}`);
     const key = (k: 'position' | 'rotation' | 'scale') => upd(`Key ${k}`, () => { const now = placeAt(store.project.animation, o, store.frame); setKey(store.project.animation, `obj:${o.id}:${k}`, store.frame, k === 'position' ? now.p : k === 'rotation' ? now.r : now.s); });
     return section('Animation', [
-      h('div', { class: 'btn-row' }, (['position', 'rotation', 'scale'] as const).map(k => btn(`Key ${k}`, () => key(k), { icon: 'key', cls: keyed(k) ? 'on small' : 'small', title: `Insert a ${k} keyframe at frame ${store.frame}` }))),
+      isPhone() ? h('p', { class: 'help-text' }, largerScreen('Setting keys')) : h('div', { class: 'btn-row' }, (['position', 'rotation', 'scale'] as const).map(k => btn(`Key ${k}`, () => key(k), { icon: 'key', cls: keyed(k) ? 'on small' : 'small', title: `Insert a ${k} keyframe at frame ${store.frame}` }))),
       o.physics.body !== 'kinematic' && (keyed('position') || keyed('rotation')) && o.type === 'mesh' ? note('Set Body to Kinematic so the physics follows these keyframes during simulation.', 'warn') : null,
       selectField('Active during', o.rangeId ?? '', rangeOptions(), v => upd('Activation range', () => { o.rangeId = v || null; }), { help: 'Outside this time range the object is disabled (no collision, zone or emitter).' }),
     ], { open: false });
@@ -192,8 +193,9 @@ export class Inspector {
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Topology'), h('span', { style: 'color:var(--text-2)' }, `${m.V.length} points · ${m.F.length} faces · ${m.E.length} loose edges`)),
       ...issues.map(i => note(i, 'warn')),
       h('div', { class: 'btn-row' },
-        btn(store.meshSel ? 'Exit edit mode' : 'Edit mesh', () => guard(toggleEditMode), { icon: 'edit', shortcut: 'Tab', cls: store.meshSel ? 'on' : '', title: pr ? 'Edit points, edges and faces. This turns the shape into a custom mesh.' : undefined }),
+        isPhone() ? null : btn(store.meshSel ? 'Exit edit mode' : 'Edit mesh', () => guard(toggleEditMode), { icon: 'edit', shortcut: 'Tab', cls: store.meshSel ? 'on' : '', title: pr ? 'Edit points, edges and faces. This turns the shape into a custom mesh.' : undefined }),
         useAs),
+      isPhone() ? h('p', { class: 'help-text' }, largerScreen('Editing its points')) : null,
     ]);
   }
 
@@ -372,7 +374,7 @@ export class Inspector {
         numField('Strength', j.motorStrength, v => upd('Motor strength', () => { j.motorStrength = v; }), { min: 0, step: 10, help: 'How hard the motor pulls toward its target (acceleration per radian of error). Weight-bearing joints need more.' }),
         numField('Damping', j.damping, v => upd('Motor damping', () => { j.damping = v; }), { min: 0, step: 1, help: 'Resists fast motion; prevents overshoot and jitter.' }),
       ], { open: false }) : null,
-      store.mode === 'animate' && !isRoot ? section('Pose', [
+      store.mode === 'animate' && !isRoot && isPhone() ? section('Pose', [h('p', { class: 'help-text' }, largerScreen('Setting keys'))]) : store.mode === 'animate' && !isRoot ? section('Pose', [
         ...Array.from({ length: dofCount(j) }, (_, d) => rangeField(j.kind === 'ball' ? `Angle ${'XYZ'[d]}` : lin ? 'Position' : 'Angle', lin ? pose[d] : Math.round(pose[d]), lin ? j.minAngle : Math.max(-180, j.minAngle), lin ? j.maxAngle : Math.min(180, j.maxAngle), () => {},
           v => upd('Key joint pose', () => { const nv = [...jointPose(store.project, a, j, store.frame)]; nv[d] = v; setKey(store.project.animation, `joint:${a.id}:${j.id}:angle`, store.frame, nv); }), lin ? { step: 0.005 } : undefined)),
         h('div', { class: 'btn-row' }, btn('Key current pose', () => upd('Key joint', () => { setKey(store.project.animation, `joint:${a.id}:${j.id}:angle`, store.frame, jointPose(store.project, a, j, store.frame)); }), { icon: 'key', cls: 'small', shortcut: 'K' })),

@@ -24,6 +24,9 @@ import { startTour } from '../ui/Onboarding';
 import { nextStep } from './guide';
 import { ops as meshOps, setSelectMode, toggleEditMode, exitEditMode } from '../editor/MeshEditOps';
 import { EdgePanel } from '../ui/EdgePanel';
+import { Sheet, STOPS, type SheetTab } from '../ui/Sheet';
+import { isPhone, largerScreen, onPhone } from '../ui/phone';
+import { PRECISE } from '../ui/dock';
 import { setupIssues } from '../agents/Setup';
 import { pickAnyFile } from '../persistence/ProjectStorage';
 import { parseGLTF, parseOBJParts } from '../persistence/ModelImport';
@@ -55,7 +58,11 @@ export class App {
   private alerts = h('div', { class: 'alerts' });
   private stats = h('div', { class: 'menu-stats' });
   private bottom = h('div', { id: 'bottom' });
-  private left!: EdgePanel; private right = new EdgePanel('right', this.side, 'Properties');
+  private tree = new Hierarchy();
+  private left = new EdgePanel('left', this.tree.el, 'Scene'); private right = new EdgePanel('right', this.side, 'Properties');
+  private leftSide = h('div', { id: 'left' }, this.left.el);
+  private sheet = new Sheet(() => this.layoutSide(true)); // on a phone, instead of the panels at the edges
+  private ran = false;
   private sideTab: 'inspector' | 'mode' = 'inspector';
   private sideShown = '';
   private stepsHidden = false;
@@ -81,12 +88,12 @@ export class App {
     this.registerCommands();
     const toolbar = new Toolbar(this.cmds, () => 'tool.' + this.tools.tool);
     const viewBtn = btn('View', () => popover(viewBtn, this.viewMenu(), { label: 'View options', right: true }), { icon: 'eye', cls: 'ghost small', title: 'Snap, shading, overlays and statistics' });
-    this.left = new EdgePanel('left', new Hierarchy().el, 'Scene');
-    this.vp.insets = () => [this.left.width, this.right.width];
+    this.vp.insets = () => [this.left.width, this.right.width, this.sheet.height];
     main.append(
-      h('div', { id: 'left' }, this.left.el, this.test.el), this.test.caption, new AxisBall(this.vp).el, this.right.el,
+      this.leftSide, this.test.caption, new AxisBall(this.vp).el, this.right.el,
       h('div', { id: 'dock' }, this.options, toolbar.el));
-    this.root.append(this.topBar(), main, this.bottom,
+    const top = this.topBar(); new ResizeObserver(() => document.documentElement.style.setProperty('--top', `${top.offsetHeight}px`)).observe(top); // messages keep below it
+    this.root.append(top, main, this.bottom, this.sheet.el,
       h('div', { id: 'status', role: 'contentinfo', 'aria-label': 'Status' }, this.guide, this.runEl, this.trainPill, h('span', { class: 'view-only' }, this.selEl, this.snapBtn, this.alerts, viewBtn)));
     this.cmds.add(...this.timeline.commands()); this.cmds.bindKeyboard();
 
@@ -99,13 +106,21 @@ export class App {
       if (k === 'object' && Ops.objectOf(store.active!.id)?.zone) store.check('objective');
       if (!k) this.sideTab = 'mode';
       else if (['object', 'joint', 'part', 'agent', 'range', 'marker'].includes(k)) this.sideTab = 'inspector';
+      // a list the person is working in stays; otherwise the sheet follows, at the height it has
+      if (k && !(this.sheet.tab === 'scene' && this.sheet.isOpen)) this.sheet.tab = 'props'; else if (!k && this.sheet.tab === 'props' && this.modePanel) this.sheet.tab = 'run';
       this.layoutSide();
       this.refreshChrome();
     });
     store.on('frame', () => { if (!this.sim.active) this.vp.updatePose(); });
     store.on('meshsel', () => { this.vp.updateMeshEdit(); this.tools.attachGizmo(); this.refreshChrome(); });
     store.on('mode', () => { this.layout(); this.vp.updatePose(); this.vp.updateOverlays(); });
-    store.on('sim', () => this.refreshChrome());
+    store.on('sim', () => {
+      const on = this.sim.active; if (on === this.ran) { this.refreshChrome(); return; }
+      this.ran = on; if (!isPhone()) { this.refreshChrome(); return; }
+      // a preview is there to be watched; driven by hand, it needs its sliders
+      if (on && this.sim.kind === 'preview') this.sheet.show('run', this.sim.brainLabel === 'Manual control' ? STOPS[1] : STOPS[0]); else this.layoutSide(true);
+      this.refreshChrome();
+    });
     let phase = '';
     store.on('training', () => { this.refreshStatus(); const now = `${this.tc.state}|${this.tc.session.lastGeneration.length > 0}`; if (now !== phase) { phase = now; this.renderGuide(); } });
     store.on('saved', () => { this.refreshTop(); });
@@ -120,13 +135,23 @@ export class App {
     this.pm.onBeforeSave = () => this.vp.saveCamera();
     setInterval(() => this.refreshStatus(), 1000);
     this.applyPrefs();
-    this.layout();
+    onPhone(() => this.arrange()); this.arrange();
     this.vp.sync();
   }
 
-  tour() { this.left.open(); this.right.open(); if (store.mode === 'project') store.setMode('build'); setTimeout(() => { startTour(() => this.renderGuide()); this.renderGuide(); }, 50); }
+  tour() { if (store.mode === 'project') store.setMode('build'); setTimeout(() => { startTour(t => this.reveal(t), () => this.renderGuide()); this.renderGuide(); }, 50); }
 
   // ---------------- layout ----------------
+  /** A phone has one sheet where a larger window has panels at both edges. */
+  private arrange() {
+    const phone = isPhone(); document.body.classList.toggle('phone', phone);
+    this.left.lend(phone); this.right.lend(phone); if (!phone) this.leftSide.append(this.test.el);
+    else { if (store.meshSel) exitEditMode(); if (PRECISE.includes(this.tools.tool)) this.tools.setTool('select'); }
+    this.layout();
+  }
+  private reveal(what: SheetTab) { if (isPhone()) this.sheet.show(what); else (what === 'scene' ? this.left : this.right).open(); }
+  private showOrHide(what: SheetTab, edge: EdgePanel) { if (!isPhone()) edge.open(!edge.isOpen); else if (this.sheet.tab === what && this.sheet.isOpen) this.sheet.open(STOPS[0]); else this.sheet.show(what); }
+  private get modePanel() { return store.mode === 'experiment' ? this.exp : store.mode === 'train' ? this.train : null; }
   private layout() {
     const m = store.mode;
     closeMenu();
@@ -140,23 +165,27 @@ export class App {
     if (m === 'analyze') { this.vpWrap.append(this.analyze.el); this.analyze.render(); }
     this.bottom.hidden = m !== 'animate';
     if (m !== 'build' && store.meshSel) exitEditMode();
-    this.sideTab = m === 'experiment' || m === 'train' ? 'mode' : 'inspector';
+    this.sideTab = this.modePanel ? 'mode' : 'inspector';
+    if (this.modePanel) this.sheet.tab = 'run'; else if (this.sheet.tab === 'run' && !this.sim.active) this.sheet.tab = store.active ? 'props' : 'scene';
     this.layoutSide(true);
     this.refreshTop();
     this.refreshChrome();
     requestAnimationFrame(() => { this.vp.resize(); this.timeline.draw(); });
   }
-  /** The side panel shows the mode's own panel, the selection's inspector, both as tabs, or nothing. */
+  /** The side panel shows the mode's own panel, the selection's inspector, both as tabs, or nothing. On a phone the tabs are those of the sheet. */
   private layoutSide(force = false) {
-    const m = store.mode, modePanel = m === 'experiment' ? this.exp : m === 'train' ? this.train : null, sel = store.selection.length > 0;
-    const showMode = !!modePanel && (this.sideTab === 'mode' || !sel), key = `${m}|${showMode}|${sel}`;
+    const m = store.mode, modePanel = this.modePanel, sel = store.selection.length > 0, at = isPhone() ? this.sheet.tab : null;
+    const showMode = !!modePanel && (at ? at === 'run' : this.sideTab === 'mode' || !sel), key = `${m}|${showMode}|${sel}|${at}`;
     if (key === this.sideShown && !force) return; // the panels redraw themselves
     this.sideShown = key;
     this.right.el.hidden = !modePanel && !sel;
     this.right.rename(!showMode ? 'Properties' : m === 'experiment' ? 'Experiment' : 'Training');
     const tab = (id: 'inspector' | 'mode', label: string) => { const on = showMode === (id === 'mode'); return h('button', { class: 'side-tab' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { this.sideTab = id; this.layoutSide(); } }, label); };
-    const panel = showMode ? modePanel : sel ? this.inspector : null;
-    patch(this.side, modePanel && sel ? h('div', { class: 'side-tabs', role: 'group', 'aria-label': 'Side panel' }, tab('mode', m === 'experiment' ? 'Experiment' : 'Training'), tab('inspector', 'Selection')) : null, panel?.el);
+    const panel = showMode ? modePanel : sel && at !== 'run' ? this.inspector : null;
+    if (at) {
+      patch(this.side, panel?.el ?? h('div', { class: 'empty' }, at === 'run' ? (this.sim.active ? '' : ['Nothing is running.', h('br'), btn('Run preview', () => this.cmds.run('sim.preview'), { cls: 'primary', icon: 'play' }), ' ', btn('Go to Train', () => store.setMode('train'))]) : 'Nothing is selected. Tap something in the view, or in Scene.'));
+      this.sheet.put(at === 'scene' ? [this.tree.el] : at === 'run' ? [this.test.el, this.side] : [this.side], this.sim.active ? () => this.sim.stop() : null);
+    } else patch(this.side, modePanel && sel ? h('div', { class: 'side-tabs', role: 'group', 'aria-label': 'Side panel' }, tab('mode', m === 'experiment' ? 'Experiment' : 'Training'), tab('inspector', 'Selection')) : null, panel?.el);
     panel?.render();
   }
 
@@ -250,7 +279,7 @@ export class App {
     popover(at, [
       ...(s ? [
         cmd('Focus', 'view.frame', 'frame'),
-        obj?.type === 'mesh' && store.selection.length === 1 ? cmd('Edit mesh', 'mesh.toggle', 'edit') : null,
+        obj?.type === 'mesh' && store.selection.length === 1 && !isPhone() ? cmd('Edit mesh', 'mesh.toggle', 'edit') : null,
         s.kind !== 'part' ? cmd('Duplicate', 'edit.duplicate', 'copy') : null,
         s.kind === 'object' || s.kind === 'agent' ? cmd('Hide', 'edit.hide', 'eyeoff') : null,
         cmd('Delete', 'edit.delete', 'trash', true), menuSep(),
@@ -281,17 +310,19 @@ export class App {
       text = 'Watch the best agent of the last generation.'; action = btn('Watch best', () => this.tc.watch('best'), { cls: 'small', icon: 'eye' });
     } else if (!this.stepsHidden) {
       const steps = CHECKLIST.filter(([k]) => k in p.editor.checklist), done = steps.filter(([k]) => p.editor.checklist[k]).length, next = nextStep(store.mode, p.editor.checklist);
-      const hints: Record<string, [string, () => void, string]> = {
+      const zone = p.objects.find(o => o.zone), hints: Record<string, [string, () => void, string]> = {
         agent: ['Click the agent to see its joints.', () => { if (p.agents[0]) store.select({ kind: 'agent', id: p.agents[0].id }); }, 'Select it'],
-        objective: ['Select or draw an objective: the goal the agent should reach.', () => { const z = p.objects.find(o => o.zone); if (z) { store.select({ kind: 'object', id: z.id }); this.vp.frameSelected(); } else this.tools.setTool('objective'); }, 'Show it'],
+        objective: !zone && isPhone() ? [`The agent has no goal yet. ${largerScreen('Drawing one')}`, () => {}, '']
+          : ['Select or draw an objective: the goal the agent should reach.', () => { if (zone) { store.select({ kind: 'object', id: zone.id }); this.vp.frameSelected(); } else this.tools.setTool('objective'); }, 'Show it'],
         // where the panel has the button itself, the hint only names it
         preview: store.mode === 'experiment' ? ['Press Run preview to watch the untrained agent.', () => {}, ''] : ['Run a preview to watch the untrained agent.', () => { store.setMode('experiment'); this.sim.preview('auto'); }, 'Run preview'],
         changeObject: ['Move or change an object.', () => this.tools.setTool('move'), 'Move tool'],
-        reward: ['Adjust a reward so the agent knows what “good” means.', () => { store.setMode('experiment'); this.right.open(); }, 'Open rewards'],
-        training: store.mode !== 'train' ? ['Train for at least one generation.', () => { store.setMode('train'); this.right.open(); }, 'Go to Train']
+        reward: ['Adjust a reward so the agent knows what “good” means.', () => { store.setMode('experiment'); this.reveal('run'); }, 'Open rewards'],
+        training: store.mode !== 'train' ? ['Train for at least one generation.', () => { store.setMode('train'); this.reveal('run'); }, 'Go to Train']
           : this.tc.state === 'running' ? ['Training. The best agent appears here after the first generation.', () => {}, ''] : ['Press Start. The best agent appears here after the first generation.', () => {}, ''],
       };
       if (next) { const [tx, fn, lbl] = hints[next]; text = tx; action = lbl ? btn(lbl, fn, { cls: 'small primary' }) : null; progress = h('span', { class: 'guide-step', title: steps.map(([k, l]) => `${p.editor.checklist[k] ? '✓' : '○'} ${l}`).join('\n') }, `${done + 1}/${steps.length}`); }
+      else if (!p.agents.length && isPhone()) { text = 'There is no agent yet. Start from a template.'; action = btn('Templates', () => this.cmds.run('file.new'), { cls: 'small' }); }
       else if (!p.agents.length) { text = 'Next, build an agent.'; action = btn('Joint tool', () => { store.setMode('rig'); this.tools.setTool('joint'); }, { cls: 'small' }); }
     }
     this.guide.className = 'guide' + (error ? ' error' : '');
@@ -306,7 +337,7 @@ export class App {
   private runEl = h('span', { class: 'st-run' });
   private trainPill = h('button', { class: 'st-item', hidden: true, onclick: () => store.setMode('train') });
   private selEl = h('span', { class: 'st-sel' });
-  private snapBtn = h('button', { class: 'st-item', onclick: () => { store.prefs.snap = !store.prefs.snap; store.savePrefs(); } });
+  private snapBtn = h('button', { class: 'st-item st-snap', onclick: () => { store.prefs.snap = !store.prefs.snap; store.savePrefs(); } });
   /** What is selected, in a few words. */
   private selText() {
     const l = store.selection, s = l[l.length - 1], p = store.project, a = Ops.agentOf(s?.agentId), pts = store.meshSel?.verts.size;
@@ -324,13 +355,13 @@ export class App {
     const slow = !idle && fps < 25 && (this.sim.sims.length > 4 || this.vp.particles.total > 5000);
     patch(this.alerts,
       slow ? h('span', { class: 'alert', title: 'Fewer agents or particles will help.' }, icon('warn', 14), `Slow: ${fps} fps`) : '',
-      issues.length ? h('button', { class: 'alert', title: issues.map(i => i.text).join('\n'), 'aria-label': `${n(issues.length, 'issue')} with the agent`, onclick: () => { if (a) store.select({ kind: 'agent', id: a.id }); this.right.open(); } }, icon('warn', 14), n(issues.length, 'issue')) : '');
+      issues.length ? h('button', { class: 'alert', title: issues.map(i => i.text).join('\n'), 'aria-label': `${n(issues.length, 'issue')} with the agent`, onclick: () => { if (a) store.select({ kind: 'agent', id: a.id }); this.reveal('props'); } }, icon('warn', 14), n(issues.length, 'issue')) : '');
     const busy = s.state === 'running' || s.state === 'paused';
     this.trainPill.hidden = !busy;
     if (busy) {
       this.trainPill.className = 'st-item ' + s.state;
       this.trainPill.title = `Generation ${s.shownGen}${s.champion ? `, champion ${s.champion.result.fitness.toFixed(2)}` : ''}. Click to open Train.`;
-      this.trainPill.replaceChildren(h('span', { class: 'dot' }), `Training ${s.state}, generation ${s.shownGen}`);
+      this.trainPill.replaceChildren(h('span', { class: 'dot' }), isPhone() ? `${s.state === 'paused' ? 'Paused' : 'Training'}, gen ${s.shownGen}` : `Training ${s.state}, generation ${s.shownGen}`);
     }
     const sim = this.sim, state = sim.active ? (sim.paused ? 'paused' : 'running') : store.playing ? 'running' : '', put = (e: HTMLElement, t: string) => { if (e.textContent !== t) e.replaceChildren(h('span', { class: 'dot' }), t); };
     this.root.dataset.run = sim.active ? state : ''; // the border around the view
@@ -399,12 +430,12 @@ export class App {
 
   private registerCommands() {
     const c = this.cmds, edit = () => !!store.meshSel, notEdit = () => !store.meshSel;
-    const tool = (id: ToolId, label: string, keys?: string, enabled?: () => boolean): Command => ({ id: 'tool.' + id, label, group: 'Tools', keys, run: () => { if (store.mode === 'project' || store.mode === 'analyze') store.setMode('build'); this.tools.setTool(id); }, enabled });
+    const tool = (id: ToolId, label: string, keys?: string, enabled?: () => boolean): Command => ({ id: 'tool.' + id, label, group: 'Tools', keys, run: () => { if (store.mode === 'project' || store.mode === 'analyze') store.setMode('build'); this.tools.setTool(id); }, enabled: PRECISE.includes(id) ? () => !isPhone() && (!enabled || enabled()) : enabled });
     const add = (k: PrimitiveKind, label: string): Command => ({ id: 'add.' + k, label: `Add ${label}`, group: 'Add', run: () => { if (store.mode === 'project' || store.mode === 'analyze') store.setMode('build'); Ops.addPrimitive(k, this.groundTarget()); store.check('changeObject'); } });
     // mesh-edit commands first so their keys win while editing
     c.add(...Object.entries(meshOps).map(([k, o]) => ({ id: 'mesh.' + k, label: o.label, group: 'Mesh edit', keys: o.keys, run: o.run, enabled: edit })));
     c.add(
-      { id: 'mesh.toggle', label: 'Toggle edit mode', group: 'Mesh edit', keys: 'Tab', where: 'view', run: toggleEditMode, enabled: () => !!store.meshSel || (store.active?.kind === 'object' && Ops.objectOf(store.active.id)?.type === 'mesh') },
+      { id: 'mesh.toggle', label: 'Toggle edit mode', group: 'Mesh edit', keys: 'Tab', where: 'view', run: toggleEditMode, enabled: () => !!store.meshSel || (!isPhone() && store.active?.kind === 'object' && Ops.objectOf(store.active.id)?.type === 'mesh') },
       { id: 'mesh.vertex', label: 'Point select', group: 'Mesh edit', keys: '1', run: () => setSelectMode('vertex'), enabled: edit },
       { id: 'mesh.edge', label: 'Edge select', group: 'Mesh edit', keys: '2', run: () => setSelectMode('edge'), enabled: edit },
       { id: 'mesh.face', label: 'Face select', group: 'Mesh edit', keys: '3', run: () => setSelectMode('face'), enabled: edit },
@@ -432,14 +463,14 @@ export class App {
       tool('points', 'Points', 'P'), tool('lines', 'Lines', 'Shift+L'), tool('polygon', 'Polygon', 'Shift+P'), tool('freehand', 'Freehand draw', 'D'), tool('objective', 'Objective / boundary', 'O', notEdit), tool('joint', 'Joint', 'J', notEdit),
       add('cube', 'cube'), add('sphere', 'sphere'), add('cylinder', 'cylinder'), add('cone', 'cone'), add('capsule', 'capsule'), add('plane', 'plane'), add('roundedBox', 'rounded box'),
       { id: 'add.obj', label: 'Import model (OBJ, glTF, GLB)…', group: 'Add', run: () => this.importModel() },
-      { id: 'add.agent', label: 'Add agent skeleton', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addAgent([t[0], 1, t[2]]); store.check('agent'); store.setMode('rig'); this.tools.setTool('joint'); } },
-      { id: 'add.sensor', label: 'Add sensor', group: 'Add', run: () => { Ops.addSensor('raycast'); openSection('sensors'); store.setMode('experiment'); this.sideTab = 'mode'; this.layoutSide(true); this.right.open(); } },
+      { id: 'add.agent', label: 'Add agent skeleton', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addAgent([t[0], 1, t[2]]); store.check('agent'); store.setMode('rig'); if (!isPhone()) this.tools.setTool('joint'); } },
+      { id: 'add.sensor', label: 'Add sensor', group: 'Add', run: () => { Ops.addSensor('raycast'); openSection('sensors'); store.setMode('experiment'); this.sideTab = 'mode'; this.layoutSide(true); this.reveal('run'); } },
       { id: 'add.emitter', label: 'Add particle emitter', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addEmitter([t[0], 0.5, t[2]]); } },
       { id: 'add.groundlight', label: 'Add ground light', group: 'Add', run: () => { Ops.addLight('ground'); } },
       { id: 'add.spotlight', label: 'Add spotlight', group: 'Add', run: () => { Ops.addLight('spot'); } },
       { id: 'add.light', label: 'Add bulb light', group: 'Add', run: () => { Ops.addLight('point'); } },
       { id: 'add.camera', label: 'Add camera', group: 'Add', run: () => { Ops.addCamera(); } },
-      { id: 'anim.key', label: 'Insert keyframe', group: 'Animate', keys: 'K / I', run: keySelection, enabled: notEdit },
+      { id: 'anim.key', label: 'Insert keyframe', group: 'Animate', keys: 'K / I', run: keySelection, enabled: () => notEdit() && !isPhone() },
       { id: 'anim.start', label: 'Go to start', group: 'Animate', keys: 'Shift+ArrowLeft', run: () => store.setFrame(store.project.animation.start) },
       { id: 'anim.end', label: 'Go to end', group: 'Animate', keys: 'Shift+ArrowRight', run: () => store.setFrame(store.project.animation.end) },
       { id: 'anim.prev', label: 'Previous frame', group: 'Animate', keys: 'ArrowLeft', run: () => store.setFrame(store.frame - 1) },
@@ -468,8 +499,8 @@ export class App {
       { id: 'view.top', label: 'Top view', group: 'View', keys: 'Numpad7', run: () => this.vp.setView('top') },
       { id: 'view.bottom', label: 'Bottom view', group: 'View', keys: 'Ctrl+Numpad7', run: () => this.vp.setView('bottom') },
       { id: 'view.persp', label: 'Perspective view', group: 'View', keys: 'Numpad0', run: () => this.vp.setView('persp') },
-      { id: 'view.left-panel', label: 'Show or hide the scene panel', group: 'View', run: () => this.left.open(!this.left.isOpen) },
-      { id: 'view.right-panel', label: 'Show or hide the panel on the right', group: 'View', run: () => this.right.open(!this.right.isOpen) },
+      { id: 'view.left-panel', label: 'Show or hide the scene panel', group: 'View', run: () => this.showOrHide('scene', this.left) },
+      { id: 'view.right-panel', label: 'Show or hide the panel on the right', group: 'View', run: () => this.showOrHide(this.modePanel && this.sideTab === 'mode' ? 'run' : 'props', this.right) },
       { id: 'view.ortho', label: 'Toggle orthographic', group: 'View', keys: 'Numpad5', run: () => { this.vp.setOrtho(!this.vp.isOrtho); this.refreshChrome(); } },
       { id: 'app.palette', label: 'Command palette', group: 'Help', keys: 'Ctrl+K / F3', run: () => this.cmds.palette() },
       { id: 'app.help', label: 'Help & shortcuts', group: 'Help', keys: 'F1', run: () => this.helpDialog() },

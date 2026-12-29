@@ -133,7 +133,7 @@ export class Viewport {
     this.particles = new ParticleField(this.scene);
     this.exhaust = new ParticleField(this.scene);
 
-    new ResizeObserver(() => this.resize()).observe(host);
+    new ResizeObserver(() => { this.resize(); cancelAnimationFrame(this.next); this.frame(); }).observe(host); // drawn at once: a canvas is empty after it has changed its size
     this.resize();
   }
 
@@ -197,16 +197,16 @@ export class Viewport {
     this.particles.setHeight(h); this.exhaust.setHeight(h);
     this.request();
   }
-  /** What the panels at the edges cover of the width, in CSS pixels. */
-  insets: () => [left: number, right: number] = () => [0, 0];
+  /** What the panels at the edges cover of the width, and how much taller the view can become, in CSS pixels. */
+  insets: () => [left: number, right: number, below: number] = () => [0, 0, 0];
   /** How far right of the middle the camera's center is, so that what it frames is centered between the panels.
    *  It changes only when something is framed: a panel that opens never moves the picture. */
   private shift = 0;
   private setShift(x: number) { const { w, h } = this.size; this.shift = x; for (const c of [this.persp, this.ortho]) if (x) c.setViewOffset(w, h, -x, 0, w, h); else c.clearViewOffset(); }
-  /** Where the uncovered part is, and how much farther away the camera must be for a thing to fit into it. In a narrow window the panels lie over the picture. */
+  /** Where the uncovered part is, and how much farther away the camera must be for a thing to fit into it, also when a phone's sheet is lowered again. */
   private room() {
-    const { w, h } = this.size, [l, r] = this.insets(), free = w - l - r;
-    return w < 700 || free < 240 ? { shift: 0, back: Math.max(1, h / w) } : { shift: (l - r) / 2, back: Math.max(1, h / free) };
+    const { w, h } = this.size, [l, r, below] = this.insets(), free = w - l - r, tall = h + below;
+    return free < 240 ? { shift: 0, back: Math.max(1, tall / w) } : { shift: (l - r) / 2, back: Math.max(1, tall / free) };
   }
   get isOrtho() { return this.camera === this.ortho; }
   setOrtho(on: boolean) {
@@ -755,13 +755,13 @@ export class Viewport {
 
   // ---------------- loop ----------------
 
-  private waiting = false; private drawing = false; private again = false;
+  private waiting = false; private drawing = false; private again = false; private next = 0;
   /** Draw the next frame. Nothing is drawn unless it is asked for here, or something that moves goes on (see onFrame). */
   request() {
     if (this.drawing) { this.again = true; return; }
     if (this.waiting) return;
     this.last = Math.max(this.last, performance.now() - 17); // time spent idle is not time for a movement
-    this.waiting = true; requestAnimationFrame(this.frame);
+    this.waiting = true; this.next = requestAnimationFrame(this.frame);
   }
   /** Nothing moves and nothing has been drawn for half a second. */
   get idle() { return !this.waiting && performance.now() - this.last > 500; }
@@ -789,7 +789,7 @@ export class Viewport {
     const more = moving || this.again;
     if (!more) this.stopDamping(); // too slow to see, but it would add up to a small jump at the next frame
     this.drawing = false;
-    if (more) { this.waiting = true; requestAnimationFrame(this.frame); }
+    if (more) { this.waiting = true; this.next = requestAnimationFrame(this.frame); }
   };
 }
 

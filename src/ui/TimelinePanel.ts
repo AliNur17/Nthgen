@@ -1,4 +1,5 @@
 // Bottom timeline: ruler + markers, time ranges (first-class, draggable), keyframe tracks.
+import { isPhone, largerScreen, onPhone } from './phone';
 import { h, icon, btn, guard, say, toast, promptDialog, numInput, type NumOpts } from './dom';
 import { menuItem, menuSep, popover } from './menu';
 import { store } from '../app/Store';
@@ -47,6 +48,7 @@ export class TimelinePanel {
     let fitted = false;
     new ResizeObserver(() => { if (!fitted && wrap.clientWidth) { fitted = true; this.fit(); } else this.draw(); }).observe(wrap);
     for (const t of ['project', 'frame', 'selection', 'sim'] as const) store.on(t, () => this.queue());
+    onPhone(() => { this.selKeys = []; this.renderTracks(); });
     store.on('project', () => { if (clampFrame(store.project.animation, store.frame) !== store.frame) store.setFrame(store.frame); this.pickKeys(this.selKeys); this.renderTracks(); });
     this.filter.addEventListener('input', () => { this.pickKeys(this.selKeys); this.renderTracks(); this.draw(); });
     this.canvas.addEventListener('pointerdown', e => this.down(e));
@@ -91,16 +93,16 @@ export class TimelinePanel {
     const first = () => store.setFrame(a().start), last = () => store.setFrame(a().end), range = () => this.addRange(), marker = () => this.addMarker();
     const more: HTMLButtonElement = btn('', () => popover(more, [
       ...(level > 1 ? [menuItem('Go to start', first, { icon: 'first', keys: 'Shift+←' }), menuItem('Previous keyframe', () => this.jumpKey(-1), { icon: 'prev' }), menuItem('Next keyframe', () => this.jumpKey(1), { icon: 'next' }), menuItem('Go to end', last, { icon: 'last', keys: 'Shift+→' }), menuItem('Play backward', () => play(-1), { icon: 'reverse' }), menuSep()] : []),
-      ...(level ? [menuItem('Add a time range', range, { icon: 'plus' }), menuItem('Add a marker', marker, { icon: 'flag' }), extra, menuSep()] : []),
-      settings, menuSep(), menuItem('Scale selected keys…', () => { this.scaleSel(); }, { title: 'Scale the timing of selected keys around the current frame' })], { label: 'Timeline settings', right: true }), { icon: 'dots', iconOnly: true, title: 'Frame rate, start, end and key scaling', cls: 'small' });
+      ...(level ? [...(isPhone() ? [] : [menuItem('Add a time range', range, { icon: 'plus' }), menuItem('Add a marker', marker, { icon: 'flag' })]), extra, menuSep()] : []),
+      settings, menuSep(), isPhone() ? h('p', { class: 'menu-stats' }, largerScreen('Editing keys')) : menuItem('Scale selected keys…', () => { this.scaleSel(); }, { title: 'Scale the timing of selected keys around the current frame' })], { label: 'Timeline settings', right: true }), { icon: 'dots', iconOnly: true, title: 'Frame rate, start, end and key scaling', cls: 'small' });
     const small = (label: string, run: () => void, ic: string, title: string, cls = '') => btn(label, run, { icon: ic, iconOnly: !label, title, cls: `small ${cls}` });
     const fit = small('', () => this.fit(), 'fit', 'Zoom to fit');
     const bar = h('div', { class: 'tl-bar' },
       collapse, small('', first, 'first', 'Go to start (Shift+←)', 'tl-2'), small('', () => this.jumpKey(-1), 'prev', 'Previous keyframe', 'tl-2'), small('', () => play(-1), 'reverse', 'Play backward', 'tl-2'),
       playBtn, small('', () => this.jumpKey(1), 'next', 'Next keyframe', 'tl-2'), small('', last, 'last', 'Go to end (Shift+→)', 'tl-2'),
       loopBtn, this.timeEl,
-      h('span', { class: 'tool-sep' }), small('Key', () => guard(keySelection), 'key', 'Insert keyframe for the selection (K)'),
-      small('Range', range, 'plus', 'Add a time range starting at the current frame', 'tl-1'), small('Marker', marker, 'flag', 'Add a marker at the current frame', 'tl-1'),
+      h('span', { class: 'tool-sep tl-edit' }), small('Key', () => guard(keySelection), 'key', 'Insert keyframe for the selection (K)', 'tl-edit'),
+      small('Range', range, 'plus', 'Add a time range starting at the current frame', 'tl-1 tl-edit'), small('Marker', marker, 'flag', 'Add a marker at the current frame', 'tl-1 tl-edit'),
       h('span', { class: 'spacer' }), fit, more);
     let level = -1;
     const arrange = () => {
@@ -114,15 +116,16 @@ export class TimelinePanel {
   }
 
   private renderTracks() {
-    const ts = this.tracks(), p = store.project;
+    const ts = this.tracks(), p = store.project, phone = isPhone();
     this.trackList.replaceChildren(
       h('div', { class: 'tl-track-row head', style: `height:${RULER}px` }, 'Time'),
       h('div', { class: 'tl-track-row head', style: `height:${RANGE_ROW}px` }, 'Ranges'),
       h('div', { style: `transform:translateY(${-this.scrollY}px)` }, ts.map(t => h('div', { class: 'tl-track-row', style: `height:${ROW}px` },
         h('span', { class: 'name', title: describeTarget(p, t.target) }, describeTarget(p, t.target)),
-        h('button', { class: 'node-btn on', title: t.locked ? 'Unlock track' : 'Lock track', 'aria-label': t.locked ? 'Unlock track' : 'Lock track', onclick: () => store.commit(t.locked ? 'Unlock track' : 'Lock track', () => { t.locked = !t.locked; }) }, icon(t.locked ? 'lock' : 'unlock', 12)),
-        h('button', { class: 'node-btn on', title: 'Delete track', 'aria-label': 'Delete track', onclick: () => guard(() => { if (t.locked) throw new Error('This track is locked. Unlock it first.'); store.commit('Delete track', pr => { pr.animation.tracks = pr.animation.tracks.filter(x => x !== t); }); }) }, icon('trash', 12))))),
-      ...(ts.length ? [] : [h('div', { class: 'tl-track-row', style: 'color:var(--text-2);height:auto;line-height:1.45;white-space:normal;padding:6px' }, store.project.animation.tracks.length ? 'No tracks match the filter.' : 'No keyframes yet. Select an object or joint and press K (or Key) to animate it.')]),
+        ...(phone ? [] : [h('button', { class: 'node-btn on', title: t.locked ? 'Unlock track' : 'Lock track', 'aria-label': t.locked ? 'Unlock track' : 'Lock track', onclick: () => store.commit(t.locked ? 'Unlock track' : 'Lock track', () => { t.locked = !t.locked; }) }, icon(t.locked ? 'lock' : 'unlock', 12)),
+        h('button', { class: 'node-btn on', title: 'Delete track', 'aria-label': 'Delete track', onclick: () => guard(() => { if (t.locked) throw new Error('This track is locked. Unlock it first.'); store.commit('Delete track', pr => { pr.animation.tracks = pr.animation.tracks.filter(x => x !== t); }); }) }, icon('trash', 12))])))),
+      ...(ts.length ? [] : [h('div', { class: 'tl-track-row', style: 'color:var(--text-2);height:auto;line-height:1.45;white-space:normal;padding:6px' }, store.project.animation.tracks.length ? 'No tracks match the filter.' : phone ? 'No keyframes yet.' : 'No keyframes yet. Select an object or joint and press K (or Key) to animate it.')]),
+      ...(phone ? [h('div', { class: 'tl-track-row', style: 'color:var(--text-2);height:auto;line-height:1.45;white-space:normal;padding:6px' }, largerScreen('Editing keys'))] : []),
     );
   }
 
@@ -175,8 +178,8 @@ export class TimelinePanel {
     const { x, y } = this.pos(e), f = Math.round(this.xf(x));
     this.canvas.setPointerCapture(e.pointerId);
     if (e.button === 1) { this.drag = { kind: 'pan', x0: x, y0: y, f0: this.view0 }; return; }
-    if (y < RULER) {
-      const m = this.hitMarker(x);
+    if (y < RULER || isPhone()) {
+      const m = isPhone() ? null : this.hitMarker(x);
       if (m && !e.shiftKey) { this.selKeys = []; store.select({ kind: 'marker', id: m.id }); this.drag = { kind: 'marker', x0: x, y0: y, f0: m.frame, id: m.id, moved: 0 }; return; }
       this.drag = { kind: 'scrub', x0: x, y0: y, f0: f }; store.setFrame(f); return;
     }
@@ -247,6 +250,7 @@ export class TimelinePanel {
     this.canvas.style.cursor = c;
   }
   private async dbl(e: MouseEvent) {
+    if (isPhone()) return;
     const { x, y } = this.pos(e);
     if (y < RULER) { const m = this.hitMarker(x); if (m) { const n = await promptDialog('Rename marker', 'Name', m.name); if (n) store.commit('Rename marker', () => { m.name = n; }); } else this.addMarker(Math.round(this.xf(x))); }
     else if (y < RULER + RANGE_ROW) { const h = this.hitRange(x); if (h) { const n = await promptDialog('Rename time range', 'Name', h.r.name); if (n) store.commit('Rename range', () => { h.r.name = n; }); } else this.addRange(Math.round(this.xf(x))); }
@@ -263,7 +267,7 @@ export class TimelinePanel {
   }
   /** The timeline's own keys: they act on keyframes, markers and ranges, and the scene never hears them while the timeline has the focus. */
   commands(): Command[] {
-    const own = (id: string, label: string, keys: string, run: () => void, enabled: () => boolean): Command => ({ id: 'keys.' + id, label, group: 'Timeline', keys, run, enabled: () => store.mode === 'animate' && enabled(), where: 'timeline' });
+    const own = (id: string, label: string, keys: string, run: () => void, enabled: () => boolean): Command => ({ id: 'keys.' + id, label, group: 'Timeline', keys, run, enabled: () => store.mode === 'animate' && !isPhone() && enabled(), where: 'timeline' });
     const some = () => this.selKeys.length > 0, flag = () => store.active?.kind === 'marker' || store.active?.kind === 'range', copied = () => copyKeys(store.project.animation, this.selKeys);
     const paste = (label: string, c: Clipboard) => {
       const items = c.items.filter(i => hasTarget(store.project, i.target)), left = c.items.length - items.length;

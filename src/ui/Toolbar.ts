@@ -4,19 +4,20 @@ import { menuItem, menuSep, popover } from './menu';
 import { dockFor, entryItems, TOOLS, type DockEntry } from './dock';
 import { store } from '../app/Store';
 import type { Commands } from '../app/Commands';
+import { isPhone, onPhone } from './phone';
 
 export class Toolbar {
   readonly el = h('div', { id: 'toolbar', role: 'toolbar', 'aria-label': 'Tools' });
   private tip: HTMLElement | null = null;
   constructor(private cmds: Commands, private active: () => string) {
     for (const t of ['tool', 'mode', 'meshsel', 'prefs'] as const) store.on(t, () => this.render());
-    this.render();
+    onPhone(() => this.render()); this.render();
   }
   render() {
     this.hideTip();
     const out: HTMLElement[] = [];
     let group = '';
-    for (const e of dockFor(store.mode, this.active())) {
+    for (const e of dockFor(store.mode, this.active(), isPhone())) {
       const g = typeof e === 'string' || 'primary' in e ? 'tools' : 'menus';
       if (group && g !== group) out.push(h('div', { class: 'tool-sep', role: 'separator' }));
       group = g;
@@ -28,7 +29,7 @@ export class Toolbar {
     if (typeof e === 'string') return [this.tool(e)];
     const cur = entryItems(e).find(c => c === this.active());
     const caret = (cls: string, label: string, ...kids: (Node | string)[]) => {
-      return h('button', { class: cls, 'data-key': label, 'aria-label': label, 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (ev: Event) => { this.hideTip(); popover(ev.currentTarget as HTMLElement, e.items.map(c => (c ? this.item(c) : menuSep())), { label }); } }, ...kids, icon('down', 12));
+      return h('button', { class: cls, 'data-key': label, 'aria-label': label, 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: (ev: Event) => { this.hideTip(); popover(ev.currentTarget as HTMLElement, [...e.items.map(c => (c ? this.item(c) : menuSep())), 'note' in e && e.note ? h('p', { class: 'menu-stats' }, e.note) : null], { label }); } }, ...kids, icon('down', 12));
     };
     if ('primary' in e) return [this.tool(cur ?? e.primary), caret('tool caret', 'More selection tools')];
     // a menu shows the tool picked from it, so the active tool is always visible
