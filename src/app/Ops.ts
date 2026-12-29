@@ -1,7 +1,7 @@
 // Document operations: every user edit goes through here (one undo step each, errors surface as toasts).
 import { store, type Sel } from './Store';
 import type { AgentDef, LightKind, PrimitiveKind, Project, SceneObject, Vec3, ZoneRole, SensorDef, ActionDef, RewardRule, MeshData } from '../model/types';
-import { aimRotation, LIGHT_KINDS, newAction, newAgent, newEmitter, newJoint, newObject, newPrimitive, newReward, newSensor, newZone, uid, zoneColors } from '../model/defaults';
+import { aimRotation, layPath, LIGHT_KINDS, newAction, newAgent, newEmitter, newJoint, newObject, newPrimitive, newReward, newSensor, newZone, uid, zoneColors } from '../model/defaults';
 import { agentFromObject, deleteJoint, descendants, duplicateBranch, forwardKinematics, jointById, linkObject, reparent, rootOf } from '../skeleton/Skeleton';
 import { dofLabel, undrivenDofs } from '../agents/AgentIO';
 import { toast } from '../ui/dom';
@@ -60,7 +60,7 @@ export const addLight = (kind: LightKind) => {
   return addObj(o, `Add ${name.toLowerCase()}`);
 };
 export const addCamera = (at: Vec3 = [6, 3, 6]) => { const o = newObject('camera', 'Camera', at); o.transform.r = [-15, 45, 0]; return addObj(o, 'Add camera'); };
-export const addZone = (role: ZoneRole, at: Vec3, size: Vec3 = [2, 1, 2]) => { const z = newZone(role, [at[0], size[1] / 2, at[2]]); z.transform.s = size; return addObj(z, `Add ${role} zone`); };
+export const addZone = (role: ZoneRole, at: Vec3, size: Vec3 = [2, 1, 2]) => { const z = newZone(role, [at[0], size[1] / 2, at[2]]); z.transform.s = size; if (role === 'path') layPath(z); return addObj(z, `Add ${role} zone`); };
 /** Add imported parts as separate objects in one collection, keeping their relative placement; the model lands on the ground at `at`. */
 export function importParts(name: string, parts: ImportedPart[], at: Vec3) {
   const all = bounds(parts.flatMap(pt => pt.mesh.V)); at = freePlace(p(), at, [0, 1, 2].map(i => all.max[i] - all.min[i]) as Vec3);
@@ -82,7 +82,7 @@ export const addMesh = (name: string, mesh: MeshData, at: Vec3 = [0, 0, 0]) => {
 export function addStrokeResult(kind: 'zone' | 'wall' | 'trigger' | 'path' | 'hazard' | 'reward' | 'boundary', pts: Vec3[], closed: boolean) {
   const c = pts.reduce((s, q) => [s[0] + q[0] / pts.length, 0, s[2] + q[2] / pts.length] as Vec3, [0, 0, 0] as Vec3);
   const local = pts.map(q => [q[0] - c[0], 0, q[2] - c[2]] as Vec3);
-  if (kind === 'wall') { const o = newObject('mesh', closed ? 'Wall loop' : 'Wall', c); o.mesh = wallFromPolyline(local, 0.6, 0.15, closed); o.material.color = '#5b6678'; o.meta.kind = 'wall'; return addObj(o, 'Draw wall'); }
+  if (kind === 'wall') { const o = newObject('mesh', closed ? 'Wall loop' : 'Wall', c); o.mesh = wallFromPolyline(local, 0.6, 0.15, closed); if (!o.mesh.F.length) throw new Error('This stroke is too short for a wall. Drag further.'); o.material.color = '#5b6678'; o.meta.kind = 'wall'; return addObj(o, 'Draw wall'); }
   if (kind === 'path') { const z = newZone('path', [c[0], 0.02, c[2]], 'polyline', closed ? [...local, local[0]] : local); return addObj(z, 'Draw path'); }
   const role: ZoneRole = kind === 'hazard' ? 'hazard' : kind === 'reward' ? 'reward' : kind === 'boundary' ? 'boundary' : 'goal';
   if (!closed) throw new Error('The selected points do not form a closed boundary. Close the stroke near its start, or choose Wall or Path.');

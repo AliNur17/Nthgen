@@ -3,7 +3,7 @@
 // in one step brings the repair along; it changes the project and is meant to run inside a commit.
 import type { AgentDef, Project } from '../model/types';
 import { dofLabel, leafJoints, undrivenDofs } from './AgentIO';
-import { newAction, newReward, newSensor } from '../model/defaults';
+import { layPath, newAction, newReward, newSensor } from '../model/defaults';
 import { compileExpr, FORMULA_VARS } from '../rewards/Expr';
 import { worldTransform, zoneCenter } from '../scene/SceneUtil';
 import { ordered, rootOf } from '../skeleton/Skeleton';
@@ -51,6 +51,7 @@ export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'
   const zones = p.objects.filter(o => o.zone), goals = zones.filter(o => o.zone!.role === 'goal' || o.zone!.role === 'finish');
   for (const o of zones) {
     const z = o.zone!;
+    if (z.role === 'path' && z.points.length < 2) add(false, `“${o.name}” is a path without a line to follow, so it never pays.`, { label: 'Lay a line through it', run: () => layPath(o) });
     if ((z.role === 'hazard' || z.role === 'penalty') && z.value > 0) add(false, `“${o.name}” is a ${z.role}, but pays +${z.value}.`, { label: `Make it −${z.value}`, run: () => { z.value = -z.value; } });
     if (root && a.rootFixed && !z.body && ['goal', 'finish', 'reward'].includes(z.role)) {
       const near = [...p.rewards, ...a.sensors].find(x => x.enabled && (x.type === 'targetDistance' || x.type === 'goalEnter') && x.jointId && x.jointId !== root.id && (!x.targetId || x.targetId === o.id))?.jointId;

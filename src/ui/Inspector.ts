@@ -6,9 +6,9 @@ import * as Ops from '../app/Ops';
 import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
 import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
 import { forwardKinematics, jointById, meshToSkeleton, setJointKind } from '../skeleton/Skeleton';
-import { LIMITS, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
+import { LIMITS, segmentsOf, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
 import { setKey, rangeMembers } from '../animation/Timeline';
-import { ops as meshOps, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
+import { ops as meshOps, MAX_SPIN, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
 import { sensorCard, actionCard, rewardCard, issueNotes } from './Cards';
 import { setupIssues } from '../agents/Setup';
 import { brainShape, dofCount, dofUnit, jointPose, renameIn, undrivenDofs } from '../agents/AgentIO';
@@ -185,9 +185,9 @@ export class Inspector {
       !m.F.length && m.E.length ? menuItem('Skeleton', () => guard(() => this.convertToSkeleton(o)), { icon: 'skeleton', title: 'Turn this line structure into an agent skeleton (each point becomes a joint).' }) : null,
     ], { label: 'Use this object as' }), { title: 'Make a body, a hazard or part of an agent from this object' });
     return section('Geometry', [
-      pr ? selectField('Shape', pr.kind, ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as PrimitiveKind[], v => regen(() => { pr.kind = v; pr.size = pr.size.map(x => x || 1) as Vec3; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
+      pr ? selectField('Shape', pr.kind, ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as PrimitiveKind[], v => regen(() => { if (pr.segments < 4 || pr.kind === 'roundedBox' || v === 'roundedBox') pr.segments = segmentsOf(v); pr.kind = v; pr.size = pr.size.map(x => x || 1) as Vec3; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
       pr ? vecField('Dimensions', pr.size, v => regen(() => { if (v.some((x, i) => !(x > 0) && !(pr.kind === 'plane' && i === 1))) throw new Error('Every dimension must be greater than 0.'); pr.size = v; }), { help: 'Width, height, depth (radius = width / 2 for round shapes).' }) : null,
-      pr && pr.kind !== 'cube' && pr.kind !== 'plane' ? numField('Segments', pr.segments, v => regen(() => { pr.segments = v; }), { min: LIMITS.segments[0], max: LIMITS.segments[1], int: true }) : null,
+      pr && !['cube', 'plane', 'roundedBox'].includes(pr.kind) ? numField('Segments', pr.segments, v => regen(() => { pr.segments = v; }), { min: LIMITS.segments[0], max: LIMITS.segments[1], int: true }) : null,
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Topology'), h('span', { style: 'color:var(--text-2)' }, `${m.V.length} points · ${m.F.length} faces · ${m.E.length} loose edges`)),
       ...issues.map(i => note(i, 'warn')),
       h('div', { class: 'btn-row' },
@@ -465,7 +465,7 @@ export class Inspector {
         h('div', { class: 'btn-row' }, opBtn('mirrorX'), opBtn('mirrorY'), opBtn('mirrorZ')),
         h('div', { class: 'btn-row' }, opBtn('spin'), opBtn('flip'), opBtn('recalc')),
         selectField('Spin axis', String(meshParams.spinAxis) as '0' | '1' | '2', [['0', 'X'], ['1', 'Y'], ['2', 'Z']], v => { meshParams.spinAxis = +v as 0 | 1 | 2; }),
-        numField('Spin steps', meshParams.spinSteps, v => { meshParams.spinSteps = v; }, { min: 3, int: true }),
+        numField('Spin steps', meshParams.spinSteps, v => { meshParams.spinSteps = v; }, { min: 3, max: MAX_SPIN, int: true }),
         numField('Spin angle', meshParams.spinAngle, v => { meshParams.spinAngle = v; }, { step: 15, unit: '°' }),
         h('p', { class: 'sec-help', style: 'padding:0' }, 'Add points with the Draw tools while in edit mode to extend this mesh.'),
       ]));

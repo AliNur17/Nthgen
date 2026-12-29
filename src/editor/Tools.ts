@@ -7,7 +7,7 @@ import * as Ops from '../app/Ops';
 import type { MeshData, SceneObject, Vec3, ZoneRole } from '../model/types';
 import { h, guard, say, toast, choiceDialog } from '../ui/dom';
 import { change, degrees as inDegrees, meters, times } from './Labels';
-import { simplifyStroke, centroid, edges as meshEdges } from '../geometry/MeshData';
+import { simplifyStroke, centroid, edges as meshEdges, faceNormal } from '../geometry/MeshData';
 import { forwardKinematics, jointById, toBodySpace } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
 import { DEG, evenScale, quat, v3 } from '../util/math';
@@ -132,6 +132,7 @@ export class Tools {
     if (this.tool === 'objective' && d.world) {
       const p = this.vp.planePoint(e, 'ground'); this.drawPreview();
       if (!p) return;
+      if (this.objectiveRole === 'path') { guard(() => { if (v3.dist(p, d.world!) < 0.5) throw new Error('Drag along the ground to draw the line of the path.'); Ops.addStrokeResult('path', [d.world!, p], false); }); return; }
       const sx = Math.abs(p[0] - d.world[0]), sz = Math.abs(p[2] - d.world[2]);
       const c: Vec3 = [(p[0] + d.world[0]) / 2, 0, (p[2] + d.world[2]) / 2];
       guard(() => Ops.addZone(this.objectiveRole, c, [Math.max(0.5, sx), 1, Math.max(0.5, sz)]));
@@ -150,14 +151,9 @@ export class Tools {
       }
       case 'points': case 'lines': case 'polygon': {
         const p = this.planeHit(e); if (!p) return;
-        if (this.tool === 'polygon' && this.draft.length >= 3) {
-          const s = this.vp.toScreen(this.draft[0]), r = this.vp.renderer.domElement.getBoundingClientRect();
-          if (Math.hypot(s.x - (e.clientX - r.left), s.y - (e.clientY - r.top)) < 12) { this.finishDraft(true); return; }
-        }
-        if (this.tool === 'lines' && this.draft.length >= 3) {
-          const s = this.vp.toScreen(this.draft[0]), r = this.vp.renderer.domElement.getBoundingClientRect();
-          if (Math.hypot(s.x - (e.clientX - r.left), s.y - (e.clientY - r.top)) < 12) { this.finishDraft(true); return; }
-        }
+        const r = this.vp.renderer.domElement.getBoundingClientRect(), off = (q: Vec3) => { const s = this.vp.toScreen(q); return Math.hypot(s.x - (e.clientX - r.left), s.y - (e.clientY - r.top)); };
+        if (this.draft.length >= 3 && off(this.draft[0]) < 12) { this.finishDraft(true); return; }
+        const last = this.draft.at(-1); if (last && (v3.dist(last, p) < 1e-6 || off(last) < 6)) return; // the second click of a double click
         this.draft.push(p); this.drawPreview(); this.onChange(); return;
       }
       case 'joint': {
@@ -262,7 +258,7 @@ export class Tools {
   private measured() { const [a, b] = this.measurePts, d = v3.sub(b, a); return `${meters(Math.hypot(...d))}  (${change(d, '', 2) || 'same place'})`; }
   private drawRect(a: Vec3, b: Vec3) {
     this.drawPreview();
-    const pts = [[a[0], 0.02, a[2]], [b[0], 0.02, a[2]], [b[0], 0.02, b[2]], [a[0], 0.02, b[2]], [a[0], 0.02, a[2]]].map(p => new THREE.Vector3(...(p as Vec3)));
+    const pts = (this.objectiveRole === 'path' ? [[a[0], 0.02, a[2]], [b[0], 0.02, b[2]]] : [[a[0], 0.02, a[2]], [b[0], 0.02, a[2]], [b[0], 0.02, b[2]], [a[0], 0.02, b[2]], [a[0], 0.02, a[2]]]).map(p => new THREE.Vector3(...(p as Vec3)));
     this.previewObj!.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x3ecf6e, depthTest: false })));
   }
 
@@ -271,13 +267,14 @@ export class Tools {
   /** Finish the point/line/polygon draft into a new mesh, or append it to the mesh in edit mode. */
   finishDraft(closed: boolean) {
     const pts = this.draft; if (!pts.length) return;
-    const isPoly = this.tool === 'polygon' || (this.tool === 'lines' && closed);
+    const isPoly = this.tool === 'polygon' || closed;
     if (isPoly && pts.length < 3) { toast('A face requires at least three connected points.', 'error'); return; }
     const build = (m: MeshData, base: number, toLocal: (v: Vec3) => Vec3) => {
       pts.forEach(v => m.V.push(toLocal(v)));
       const ids = pts.map((_, i) => base + i);
-      if (this.tool === 'polygon') m.F.push(ids);
-      else if (this.tool === 'lines') { for (let i = 0; i + 1 < ids.length; i++) m.E.push([ids[i], ids[i + 1]]); if (closed) m.F.push(ids); }
+      if (this.tool === 'lines') for (let i = 0; i + 1 < ids.length; i++) m.E.push([ids[i], ids[i + 1]]);
+      // a face is seen from one side: turn it to whoever draws it, whichever way round it was drawn
+      if (isPoly) m.F.push(v3.dot(faceNormal(m, ids), v3.sub(toLocal(this.vp.pose().p), centroid(m, ids))) < 0 ? [...ids].reverse() : ids);
       return ids;
     };
     const ms = store.meshSel;
@@ -287,8 +284,8 @@ export class Tools {
     } else {
       const c = this.snap(centroid({ V: pts, E: [], F: [] }, pts.map((_, i) => i)));
       const m: MeshData = { V: [], E: [], F: [] };
-      build(m, 0, v => [v[0] - c[0], v[1] - c[1], v[2] - c[2]]);
-      const o = guard(() => Ops.addMesh(this.tool === 'points' ? 'Points' : this.tool === 'lines' ? (closed ? 'Loop' : 'Line structure') : 'Polygon', m, c));
+      build(m, 0, v => v3.sub(v, c));
+      const o = guard(() => Ops.addMesh(this.tool === 'points' && !closed ? 'Points' : this.tool === 'lines' ? (closed ? 'Loop' : 'Line structure') : 'Polygon', m, c));
       if (o) { o.material.color = '#c9d1dc'; o.physics.collider = m.F.length ? 'auto' : 'none'; store.emit('project'); }
     }
     this.draft = []; this.drawPreview(); this.onChange();

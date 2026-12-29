@@ -212,7 +212,7 @@ export class App {
       if (t.plane !== 'ground' && t.plane !== 'camera') { out.push(numInput('Plane offset', t.planeLevel, v => { t.planeLevel = v; }, { step: 0.25, title: 'Plane offset along its normal' })); }
       out.push(h('span', { class: 'lbl' }, 'Point'), ...this.point,
         btn('Add', () => guard(() => { const v = this.point.map(x => parseFloat(x.value)); if (v.some(x => !Number.isFinite(x))) throw new Error('Enter numbers for X, Y and Z.'); t.addTypedPoint(v as Vec3); }), { cls: 'small', title: 'Add a point at exact coordinates' }));
-      if (t.draft.length) out.push(btn('Finish', () => guard(() => t.finishDraft(false)), { cls: 'small primary', shortcut: 'Enter' }), btn('Close loop', () => guard(() => t.finishDraft(true)), { cls: 'small', shortcut: 'Shift+Enter' }), btn('Cancel', () => t.cancelDraft(), { cls: 'small', shortcut: 'Esc' }));
+      if (t.draft.length) out.push(btn('Finish', () => guard(() => t.finishDraft(false)), { cls: 'small primary', shortcut: 'Enter' }), btn('Close loop', () => guard(() => t.finishDraft(true)), { cls: 'small', shortcut: 'Shift+Enter', title: 'Join the last point to the first and fill the shape' }), btn('Cancel', () => t.cancelDraft(), { cls: 'small', shortcut: 'Esc' }));
     }
     if (!out.length && !this.options.hidden) this.options.hidden = true;
     if (out.length) { this.options.hidden = false; patch(this.options, ...out); }
@@ -267,12 +267,12 @@ export class App {
     const errs = store.mode !== 'project' && store.mode !== 'build' ? setupIssues(p, a, store.mode === 'train' ? 'train' : 'preview').filter(i => i.level === 'error') : [];
     if (document.querySelector('.tour-card')) text = '';
     else if (store.meshSel) text = 'Editing points: click or drag a box to select, then use the panel on the right. Tab to finish.';
-    else if (t.isDrawing && t.draft.length) text = `${t.draft.length} point${t.draft.length > 1 ? 's' : ''}. Click the first point to close the shape, or Finish.`;
+    else if (t.isDrawing && t.draft.length) text = `${t.draft.length} point${t.draft.length > 1 ? 's' : ''}. ${t.draft.length > 2 ? 'Click the first point to close the shape, or Finish.' : 'Go on, or Finish.'}`;
     else if (t.tool === 'points') text = 'Click to place points, or type exact coordinates.';
     else if (t.tool === 'lines') text = 'Click to place connected points.';
     else if (t.tool === 'polygon') text = 'Click the corners of a shape, then the first point again to make a face.';
     else if (t.tool === 'freehand') text = 'Drag to draw. You choose what the stroke becomes when you release.';
-    else if (t.tool === 'objective') text = `Drag a rectangle on the ground to create a ${t.objectiveRole} zone.`;
+    else if (t.tool === 'objective') text = t.objectiveRole === 'path' ? 'Drag along the ground to draw a straight path. For a curved one, open Draw and choose Freehand.' : `Drag a rectangle on the ground to create a ${t.objectiveRole} zone.`;
     else if (t.tool === 'joint') text = a ? 'Click an object to connect it to the selected body, or empty space for a bare joint. Click a joint to build from it.' : 'Click an object to make it the first body, or empty space for a bare joint.';
     else if (t.tool === 'measure') text = 'Click two points to measure between them.';
     else if (this.sim.active) text = ''; // the preview panel says it all

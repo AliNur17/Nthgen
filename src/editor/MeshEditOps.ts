@@ -6,6 +6,8 @@ import { toast } from '../ui/dom';
 
 export const meshParams = { extrude: 0.5, inset: 0.25, spinSteps: 12, spinAngle: 360, spinAxis: 1 as 0 | 1 | 2 };
 
+export const MAX_SPIN = 360;
+
 export function enterEditMode() {
   const s = store.active;
   const o = s?.kind === 'object' ? objectOf(s.id) : null;
@@ -25,7 +27,8 @@ function edit(label: string, fn: (m: import('../model/types').MeshData, sel: num
   const o = objectOf(ms.objectId)!;
   store.commit(label, () => {
     o.primitive = undefined; // edited primitives become custom meshes
-    const out = fn(o.mesh!, [...ms.verts]);
+    const m = o.mesh!, before = m.V.length, out = fn(m, [...ms.verts]);
+    if (m.V.length < Math.min(2, before)) throw new M.MeshError(`That would leave nothing of “${o.name}”. To remove the whole object, press Tab to finish editing, then Delete.`);
     if (out) ms.verts = new Set(out);
     ms.verts = new Set([...ms.verts].filter(i => i < o.mesh!.V.length));
   });
@@ -49,11 +52,11 @@ export const ops: Record<string, { label: string; keys?: string; help: string; r
   mergeDist: { label: 'Merge by distance', help: 'Weld points closer than 1 mm.', run: () => edit('Merge by distance', m => { M.mergeByDistance(m, 0.001); return []; }) },
   delete: { label: 'Delete', keys: 'X / Delete', help: 'Delete selected points and the faces that use them.', run: () => edit('Delete geometry', (m, s) => { need(s, 1, 'Select geometry to delete.'); M.deleteVerts(m, s); return []; }) },
   deleteFaces: { label: 'Delete faces', help: 'Delete selected faces only, keeping their outline.', run: () => edit('Delete faces', (m, s) => { const f = M.facesInside(m, s); if (!f.length) throw new M.MeshError('Select whole faces to delete them.'); M.deleteFaces(m, f); return []; }) },
-  dissolve: { label: 'Dissolve', help: 'Remove points while keeping the surrounding faces.', run: () => edit('Dissolve', (m, s) => { need(s, 1, 'Select points to dissolve.'); M.dissolve(m, s); return []; }) },
+  dissolve: { label: 'Dissolve', help: 'Remove points and join the faces around them.', run: () => edit('Dissolve', (m, s) => { need(s, 1, 'Select points to dissolve.'); M.dissolve(m, s); return []; }) },
   mirrorX: { label: 'Mirror X', help: 'Mirror the mesh across its local X = 0 plane and weld the seam.', run: () => edit('Mirror', m => { M.mirror(m, 0); }) },
   mirrorY: { label: 'Mirror Y', help: 'Mirror across local Y = 0.', run: () => edit('Mirror', m => { M.mirror(m, 1); }) },
   mirrorZ: { label: 'Mirror Z', help: 'Mirror across local Z = 0.', run: () => edit('Mirror', m => { M.mirror(m, 2); }) },
-  spin: { label: 'Spin', help: 'Revolve the selected profile around the chosen local axis.', run: () => edit('Spin', (m, s) => { M.spin(m, s, meshParams.spinAxis, Math.max(3, meshParams.spinSteps), meshParams.spinAngle); }) },
+  spin: { label: 'Spin', help: 'Revolve the selected profile around the chosen local axis.', run: () => edit('Spin', (m, s) => { M.spin(m, s, meshParams.spinAxis, Math.min(MAX_SPIN, Math.max(3, meshParams.spinSteps)), meshParams.spinAngle); }) },
   flip: { label: 'Flip normals', help: 'Reverse the facing of selected faces (or all).', run: () => edit('Flip normals', (m, s) => { const f = M.facesInside(m, s); M.flip(m, f.length ? f : undefined); }) },
   recalc: { label: 'Recalculate normals', help: 'Make all faces point outward consistently.', run: () => edit('Recalculate normals', m => { M.orient(m); }) },
 };

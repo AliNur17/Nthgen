@@ -7,6 +7,8 @@ export class MeshError extends Error {}
 
 export const cloneMesh = (m: MeshData): MeshData => ({ V: m.V.map(p => [...p] as Vec3), E: m.E.map(e => [e[0], e[1]]), F: m.F.map(f => [...f]) });
 const key = (a: number, b: number) => (a < b ? a + '_' + b : b + '_' + a);
+/** What one operation may add, so that the page stays quick. */
+const MOST_FACES = 20000;
 
 // ---------------- primitives ----------------
 
@@ -187,6 +189,9 @@ export function removeUnused(m: MeshData): MeshData {
   return deleteVerts(m, m.V.map((_, i) => i).filter(i => !used.has(i)));
 }
 
+/** How many points belong to no edge and no face: drawn on purpose, so cleaning up must leave them. */
+const looseCount = (m: MeshData) => m.V.length - new Set([...m.F.flat(), ...m.E.flat()]).size;
+
 /** Drop loose edges that duplicate face edges, and duplicate loose edges. */
 function tidy(m: MeshData) {
   const fe = new Set<string>(); for (const f of m.F) f.forEach((a, i) => fe.add(key(a, f[(i + 1) % f.length])));
@@ -234,6 +239,9 @@ export function fill(m: MeshData, verts: number[]): number {
   const loop = orderLoop(m, verts);
   const k = [...loop].sort().join(',');
   if (m.F.some(f => [...f].sort().join(',') === k)) throw new MeshError('A face already exists on these points.');
+  // neighbours run along a shared edge the other way round; without any, a flat face looks up
+  const ways = new Set(m.F.flatMap(f => f.map((a, i) => a + '>' + f[(i + 1) % f.length]))), votes = loop.reduce((s, a, i) => { const b = loop[(i + 1) % loop.length]; return s + +ways.has(a + '>' + b) - +ways.has(b + '>' + a); }, 0);
+  if (votes > 0 || (!votes && faceNormal(m, loop)[1] < -1e-6)) loop.reverse();
   m.F.push(loop);
   tidy(m);
   return m.F.length - 1;
@@ -253,6 +261,7 @@ export function extrude(m: MeshData, verts: number[], dist: number, dir?: Vec3):
     for (const f of inF) f.forEach((a, i) => { const b = f[(i + 1) % f.length], k = key(a, b); const c = cnt.get(k); cnt.set(k, c ? [c[0] + 1, a, b] : [1, a, b]); });
     const allCnt = new Map<string, number>(); for (const f of m.F) f.forEach((a, i) => { const k = key(a, f[(i + 1) % f.length]); allCnt.set(k, (allCnt.get(k) ?? 0) + 1); });
     const rim = [...cnt.entries()].filter(([, c]) => c[0] === 1);
+    if (!rim.length) throw new MeshError('The whole closed shape is selected, so nothing can be pulled out of it. Select some of its faces.');
     const open = rim.some(([k]) => (allCnt.get(k) ?? 0) < 2); // extruding a lone face keeps a bottom cap
     m.F = m.F.filter(f => !inF.includes(f));
     if (open) for (const f of inF) m.F.push([...f].reverse());
@@ -267,7 +276,10 @@ export function extrude(m: MeshData, verts: number[], dist: number, dir?: Vec3):
   }
   for (const n of map.values()) m.V[n] = v3.add(m.V[n], v3.mul(d, dist));
   tidy(m);
-  return [...map.values()];
+  // points from the middle of the old faces hold nothing any more; all of them come before the new ones
+  const used = new Set([...m.F.flat(), ...m.E.flat()]), left = inF.length ? [...map.keys()].filter(i => !used.has(i)) : [];
+  if (left.length) deleteVerts(m, left);
+  return [...map.values()].map(i => i - left.length);
 }
 
 /** Inset each selected face individually by `amount` (0..1 of the way to its centre). Returns new inner points. */
@@ -313,41 +325,61 @@ export function subdivide(m: MeshData, verts: number[] | null, levels = 1): Mesh
 /** Merge selected points into one at their centre. */
 export function merge(m: MeshData, verts: number[]): MeshData {
   if (verts.length < 2) throw new MeshError('Select at least two points to merge.');
-  const target = verts[0], c = centroid(m, verts), s = new Set(verts);
+  const target = verts[0], c = centroid(m, verts), s = new Set(verts), loose = looseCount(m);
   m.V[target] = c;
   const r = (i: number) => (s.has(i) ? target : i);
   m.F = m.F.map(f => f.map(r).filter((v, i, a) => v !== a[(i + 1) % a.length])).filter(f => new Set(f).size >= 3);
   m.E = m.E.map(([a, b]) => [r(a), r(b)] as [number, number]).filter(([a, b]) => a !== b);
   tidy(m);
-  return removeUnused(m);
+  return loose ? deleteVerts(m, verts.slice(1)) : removeUnused(m);
 }
 
-/** Merge points closer than `eps`. */
+/** Merge points closer than `eps`, and faces that become the same one. */
 export function mergeByDistance(m: MeshData, eps = 1e-4): MeshData {
-  const groups = new Map<number, number[]>(), rep: number[] = [];
-  m.V.forEach((p, i) => { const j = rep.findIndex(r => v3.dist(m.V[r], p) < eps); if (j < 0) { rep.push(i); groups.set(i, [i]); } else groups.get(rep[j])!.push(i); });
-  const map = new Map<number, number>(); for (const [r, g] of groups) for (const i of g) map.set(i, r);
-  const r = (i: number) => map.get(i)!;
+  // points are kept by the cell of a grid they lie in, so each is compared with those of the cells it is close to: mostly one, at most eight. Two cells that share a key do no harm
+  const cells = new Map<number, number[]>(), map: number[] = [], cell = (x: number, y: number, z: number) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) | 0;
+  m.V.forEach((p, i) => {
+    const at = (c: number) => Math.floor(c / (eps * 8)), [x0, y0, z0] = p.map(c => at(c - eps)), [x1, y1, z1] = p.map(c => at(c + eps)); let to = i;
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (const j of cells.get(cell(x, y, z)) ?? []) if (j < to && v3.dist(m.V[j], p) < eps) to = j;
+    map.push(to); if (to === i) { const k = cell(at(p[0]), at(p[1]), at(p[2])), l = cells.get(k); if (l) l.push(i); else cells.set(k, [i]); }
+  });
+  const r = (i: number) => map[i], loose = looseCount(m);
   m.F = m.F.map(f => f.map(r).filter((v, i, a) => v !== a[(i + 1) % a.length])).filter(f => new Set(f).size >= 3);
   m.E = m.E.map(([a, b]) => [r(a), r(b)] as [number, number]).filter(([a, b]) => a !== b);
+  const seen = new Map<string, Vec3[]>(); // two faces back to back stay: they are the two sides of a sheet
+  m.F = m.F.filter(f => { const k = [...f].sort((a, b) => a - b).join(), n = faceNormal(m, f), l = seen.get(k) ?? []; if (l.some(o => v3.dot(o, n) > 0)) return false; l.push(n); seen.set(k, l); return true; });
   tidy(m);
-  return removeUnused(m);
+  return loose ? deleteVerts(m, map.flatMap((to, i) => (to === i ? [] : [i]))) : removeUnused(m);
 }
 
-/** Dissolve points: remove them from face loops without deleting the faces. */
+/** Dissolve points: take them out, and join the faces around each into one, so that no hole is left. */
 export function dissolve(m: MeshData, verts: number[]): MeshData {
-  const s = new Set(verts);
-  m.F = m.F.map(f => f.filter(v => !s.has(v))).filter(f => f.length >= 3);
-  m.E = m.E.filter(([a, b]) => !s.has(a) && !s.has(b));
-  return removeUnused(m);
+  const loose = looseCount(m);
+  for (const v of verts) {
+    const around = m.F.filter(f => f.includes(v)), ends = new Set(around.flatMap(f => { const i = f.indexOf(v); return [f[(i + 1) % f.length], f[(i + f.length - 1) % f.length]]; }));
+    if (ends.size > 2 && around.length > 1) {
+      // each face runs from one neighbour of the point to the next: put these runs one after the other
+      const runs = around.map(f => { const i = f.indexOf(v); return [...f.slice(i + 1), ...f.slice(0, i)]; }), first = runs.find(a => !runs.some(b => b.at(-1) === a[0])) ?? runs[0];
+      const loop = [...first]; let left = runs.filter(x => x !== first);
+      for (let next; (next = left.find(x => x[0] === loop.at(-1))); left = left.filter(x => x !== next)) loop.push(...next.slice(1));
+      if (loop.length > 1 && loop[0] === loop.at(-1)) loop.pop();
+      for (let i = 0; i < loop.length && loop.length > 2;) { const a = loop[(i + loop.length - 1) % loop.length], b = loop[(i + 1) % loop.length]; if (a === b) { const gone = new Set([i, (i + 1) % loop.length]), kept = loop.filter((_, k) => !gone.has(k)); loop.splice(0, loop.length, ...kept); i = 0; } else i++; } // there and back again is no edge
+      if (!left.length && new Set(loop).size === loop.length) { m.F = m.F.filter(f => !around.includes(f)); if (loop.length > 2) m.F.push(loop); continue; }
+    }
+    m.F = m.F.map(f => f.filter(x => x !== v)).filter(f => f.length >= 3);
+  }
+  const s = new Set(verts); m.E = m.E.filter(([a, b]) => !s.has(a) && !s.has(b)); tidy(m);
+  deleteVerts(m, verts);
+  return loose ? m : removeUnused(m);
 }
 
 /** Mirror the whole mesh across a local axis plane through the origin and weld the seam. */
 export function mirror(m: MeshData, axis: 0 | 1 | 2): MeshData {
-  const n = m.V.length;
+  const n = m.V.length, flat = (f: number[]) => f.every(i => Math.abs(m.V[i][axis]) < 1e-5);
+  if (!m.F.every(flat)) m.F = m.F.filter(f => !flat(f)); // a face on the mirror itself would end up inside the shape
   for (let i = 0; i < n; i++) { const p: Vec3 = [...m.V[i]]; p[axis] = -p[axis]; m.V.push(p); }
-  m.F.push(...m.F.map(f => [...f].reverse().map(i => i + n)));
-  m.E.push(...m.E.map(([a, b]) => [a + n, b + n] as [number, number]));
+  for (const f of m.F.filter(f => !flat(f))) m.F.push([...f].reverse().map(i => i + n));
+  for (const [a, b] of m.E.slice()) m.E.push([a + n, b + n]);
   return mergeByDistance(m, 1e-5);
 }
 
@@ -355,6 +387,7 @@ export function mirror(m: MeshData, axis: 0 | 1 | 2): MeshData {
 export function spin(m: MeshData, verts: number[], axis: 0 | 1 | 2, steps: number, degrees = 360): MeshData {
   const S = new Set(verts), prof = edges(m).filter(([a, b]) => S.has(a) && S.has(b));
   if (!prof.length) throw new MeshError('Spin requires selected connected points (a profile of at least one edge).');
+  if (prof.length * steps > MOST_FACES) throw new MeshError(`This spin would make ${(prof.length * steps).toLocaleString('en')} faces. Select a simpler profile or take fewer steps.`);
   const full = Math.abs(degrees) >= 359.999, count = full ? steps : steps + 1, ring: Map<number, number>[] = [];
   const rot = (p: Vec3, a: number): Vec3 => { const c = Math.cos(a), s = Math.sin(a), q: Vec3 = [...p]; const [i, j] = axis === 0 ? [1, 2] : axis === 1 ? [2, 0] : [0, 1]; q[i] = p[i] * c - p[j] * s; q[j] = p[i] * s + p[j] * c; return q; };
   for (let k = 0; k < count; k++) {
@@ -367,7 +400,7 @@ export function spin(m: MeshData, verts: number[], axis: 0 | 1 | 2, steps: numbe
     const A = ring[k], B = ring[(k + 1) % count];
     for (const [a, b] of prof) m.F.push([A.get(a)!, A.get(b)!, B.get(b)!, B.get(a)!]);
   }
-  mergeByDistance(m, 1e-5);
+  removeUnused(mergeByDistance(m, 1e-5));
   return orient(m);
 }
 
@@ -412,7 +445,7 @@ export function wallFromPolyline(points: Vec3[], height: number, thickness: numb
   for (let i = 0; i < segs; i++) {
     const a = points[i], b = points[(i + 1) % points.length], len = Math.hypot(b[0] - a[0], b[2] - a[2]);
     if (len < 1e-6) continue;
-    const bx = box(len + thickness, height, thickness), ang = Math.atan2(b[2] - a[2], b[0] - a[0]), c = Math.cos(-ang), s = Math.sin(-ang);
+    const bx = box(len + thickness, height, thickness), c = (b[0] - a[0]) / len, s = (b[2] - a[2]) / len;
     const o = out.V.length, mx = (a[0] + b[0]) / 2, mz = (a[2] + b[2]) / 2;
     for (const p of bx.V) out.V.push([p[0] * c - p[2] * s + mx, p[1] + height / 2, p[0] * s + p[2] * c + mz]);
     for (const f of bx.F) out.F.push(f.map(x => x + o));
@@ -434,7 +467,7 @@ export function simplifyStroke(pts: Vec3[], eps: number): Vec3[] {
   let idx = -1, max = 0;
   for (let i = 1; i < pts.length - 1; i++) {
     const p = pts[i], dx = b[0] - a[0], dz = b[2] - a[2], L = Math.hypot(dx, dz) || 1;
-    const d = Math.abs(dz * p[0] - dx * p[2] + b[0] * a[2] - b[2] * a[0]) / L;
+    const d = Math.hypot(dx, dz) < 1e-9 ? Math.hypot(p[0] - a[0], p[2] - a[2]) : Math.abs(dz * p[0] - dx * p[2] + b[0] * a[2] - b[2] * a[0]) / L; // a loop that ends where it began has no line to measure from
     if (d > max) { max = d; idx = i; }
   }
   if (max <= eps) return [a, b];

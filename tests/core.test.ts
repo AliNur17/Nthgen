@@ -47,7 +47,7 @@ describe('mesh editing', () => {
     M.merge(m, [2, 3]); expect(M.validate(m)).toEqual([]); expect(m.V.length).toBe(7);
     const c = M.box(1, 1, 1); M.deleteVerts(c, [0]); expect(c.V.length).toBe(7); expect(c.F.length).toBe(3);
     const d = M.subdivide(M.box(1, 1, 1), null); const n = d.V.length; M.dissolve(d, [n - 1]); expect(d.V.length).toBe(n - 1);
-    const h = M.box(1, 1, 1, [0.5, 0, 0]); M.mirror(h, 0); expect(h.V.length).toBe(12); expect(h.F.length).toBe(12);
+    const h = M.box(1, 1, 1, [0.5, 0, 0]); M.mirror(h, 0); expect(h.V.length).toBe(12); expect(h.F.length).toBe(10); // the two faces on the mirror would be inside
     const f = M.box(1, 1, 1); const before = [...f.F[0]]; M.flip(f, [0]); expect(f.F[0]).toEqual(before.reverse());
     const prof: ReturnType<typeof M.box> = { V: [[0.5, 0, 0], [0.5, 1, 0]], E: [[0, 1]], F: [] };
     M.spin(prof, [0, 1], 1, 8); expect(prof.F.length).toBe(8); expect(M.validate(prof)).toEqual([]);

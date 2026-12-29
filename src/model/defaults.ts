@@ -37,11 +37,13 @@ export function newObject(type: SceneObject['type'], name: string, p: Vec3 = [0,
   };
 }
 
+/** How finely a shape is made unless something else is chosen. */
+export const segmentsOf = (kind: PrimitiveKind) => (kind === 'cube' || kind === 'plane' ? 1 : kind === 'roundedBox' ? 3 : 16);
+
 export function newPrimitive(kind: PrimitiveKind, p: Vec3 = [0, 0.5, 0], size: Vec3 = [1, 1, 1]): SceneObject {
   const names: Record<PrimitiveKind, string> = { cube: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', plane: 'Plane', roundedBox: 'Rounded box' };
   const o = newObject('mesh', names[kind], p);
-  const segments = kind === 'cube' || kind === 'plane' ? 1 : kind === 'roundedBox' ? 3 : 16;
-  o.primitive = { kind, size: kind === 'plane' ? [size[0] * 4, 0, size[2] * 4] : [...size], segments };
+  o.primitive = { kind, size: kind === 'plane' ? [size[0] * 4, 0, size[2] * 4] : [...size], segments: segmentsOf(kind) };
   o.mesh = primitiveMesh(o.primitive);
   return o;
 }
@@ -71,6 +73,14 @@ export function setRole(o: SceneObject, role: ZoneRole) {
   if (o.material.color === zoneColors[z.role]) o.material.color = zoneColors[role];
   if ((costs(role) && z.value > 0) || (pays(role) && z.value < 0)) z.value = -z.value;
   z.role = role;
+  if (role === 'path' && z.points.length < 2) layPath(o);
+}
+
+/** A path is followed along a line: turn a box or ball zone into one along its longer side. */
+export function layPath(o: SceneObject) {
+  const z = o.zone!, t = o.transform, [x, y, w] = z.shape === 'sphere' ? t.s.map(v => v * 2) : t.s, long = x >= w, half = Math.max(x, w) / 2;
+  z.shape = 'polyline'; z.points = long ? [[-half, 0, 0], [half, 0, 0]] : [[0, 0, -half], [0, 0, half]]; z.pathWidth = Math.min(x, w);
+  t.p = [t.p[0], t.p[1] - y / 2 + 0.02, t.p[2]]; t.s = [1, 1, 1];
 }
 
 export const emitterDefaults = (): EmitterProps => ({
