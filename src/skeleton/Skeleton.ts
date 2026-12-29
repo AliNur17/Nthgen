@@ -237,3 +237,16 @@ export function lowestPoint(a: AgentDef): number {
   for (const p of a.parts) { const j = jointById(a, p.jointId); if (j) min = Math.min(min, j.position[1] + p.offset[1] - Math.max(...p.size) / 2); }
   return Number.isFinite(min) ? min : 0;
 }
+
+/** A copy with ids of its own; what pointed into the original points into the copy. */
+export function cloneAgent(a: AgentDef): AgentDef {
+  const c = structuredClone(a), map = new Map<string, string>();
+  c.id = uid(); c.name = a.name + ' copy';
+  for (const j of c.joints) { const n = uid(); map.set(j.id, n); j.id = n; }
+  for (const j of c.joints) j.parentId = j.parentId ? map.get(j.parentId)! : null;
+  for (const pt of c.parts) { pt.id = uid(); pt.jointId = map.get(pt.jointId)!; }
+  for (const s of c.sensors) { s.id = uid(); s.jointId = s.jointId ? map.get(s.jointId) ?? null : null; }
+  for (const x of c.actions) { x.id = uid(); x.jointIds = x.jointIds.map(k => map.get(k) ?? k); }
+  c.failure.tiltJointId = map.get(c.failure.tiltJointId ?? '') ?? null;
+  return c;
+}

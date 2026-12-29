@@ -777,6 +777,8 @@ export class Viewport {
     if (hit) return hit;
     const p = this.surfacePoint(ev); return p && { p, kind: 'surface' };
   }
+  /** Meters per pixel at a point. */
+  perPixel(p: Vec3) { const c = this.camera, h = this.renderer.domElement.clientHeight || 1; return c instanceof THREE.OrthographicCamera ? (c.top - c.bottom) / c.zoom / h : 2 * c.position.distanceTo(v3t(p)) * Math.tan((c as THREE.PerspectiveCamera).fov * DEG / 2) / (c as THREE.PerspectiveCamera).zoom / h; }
   toScreen(p: Vec3) {
     const v = v3t(p).project(this.camera), r = this.renderer.domElement.getBoundingClientRect();
     return { x: ((v.x + 1) / 2) * r.width, y: ((1 - v.y) / 2) * r.height, behind: v.z > 1 };

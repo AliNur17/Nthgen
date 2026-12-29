@@ -8,13 +8,13 @@ export interface ToolInfo { icon: string; name: string; desc: string; use: strin
 export const TOOLS: Record<string, ToolInfo> = {
   'tool.select': { icon: 'select', name: 'Select', desc: 'Pick objects, joints and zones.', use: 'Click to select, Shift+click to add. Double-click to fly to something.' },
   'tool.boxselect': { icon: 'box', name: 'Box select', desc: 'Select everything inside a dragged rectangle.', use: 'Drag in the viewport. Shift adds to the selection. In edit mode it selects points.' },
-  'tool.move': { icon: 'move', name: 'Move', desc: 'Move the selection.', use: 'Drag an arrow to move along one axis, a square for a plane; while dragging, type a distance such as 25 cm and press Enter for an exact one. With Snap on it lands on the grid; hold Ctrl for the opposite.' },
+  'tool.move': { icon: 'move', name: 'Move', desc: 'Move the selection.', use: 'Drag an arrow to move along one axis, a square for a plane; while dragging, type a distance such as 25 cm and press Enter for an exact one. With Snap on it lands on the grid, or meets the corners and faces of objects close by; hold Ctrl for the opposite.' },
   'tool.rotate': { icon: 'rotate', name: 'Rotate', desc: 'Rotate the selection.', use: 'Drag a ring; while dragging, type an angle and press Enter for an exact one. With Snap on it turns in steps of 15°; hold Ctrl for the opposite.' },
   'tool.scale': { icon: 'scale', name: 'Scale', desc: 'Resize the selection.', use: 'Drag a handle to scale one axis, the center for all; while dragging, type a factor such as 1.5 or 50% and press Enter. With Snap on, sizes land on the grid; hold Ctrl for the opposite.' },
   'tool.measure': { icon: 'measure', name: 'Measure', desc: 'Measure the distance between two points.', use: 'Click two points.' },
   'tool.points': { icon: 'points', name: 'Points', desc: 'Place loose points, building a mesh one point at a time.', use: 'Click on the drawing plane or type coordinates.' },
   'tool.lines': { icon: 'lines', name: 'Lines', desc: 'Connected points: the start of walls, paths or a skeleton.', use: 'Click points in order; click the first point to close the loop.' },
-  'tool.polygon': { icon: 'polygon', name: 'Polygon', desc: 'Draw a closed outline and turn it into a face.', use: 'Click corners, then click the first point.' },
+  'tool.polygon': { icon: 'polygon', name: 'Polygon', desc: 'Draw a closed outline and turn it into a face, or into a block with a height.', use: 'Click corners, then click the first point. The height is above the tools.' },
   'tool.freehand': { icon: 'freehand', name: 'Freehand', desc: 'Sketch a wall, path, region or boundary.', use: 'Drag to draw, then choose what the stroke becomes.' },
   'tool.objective': { icon: 'objective', name: 'Objective', desc: 'Mark goals, hazards, reward zones, boundaries and finish lines.', use: 'Pick a role, then drag a rectangle on the ground.' },
   'tool.joint': { icon: 'joint', name: 'Joint', desc: 'Build a body from joints and objects, any shape you like.', use: 'Click an object to give it a center-of-mass node; with a body selected, click another object to connect the two centers. Click empty space to add a bare joint.' },
@@ -23,9 +23,13 @@ export const TOOLS: Record<string, ToolInfo> = {
   'add.cylinder': { icon: 'cylinder', name: 'Cylinder', desc: 'Pillars, wheels, posts.', use: '' },
   'add.cone': { icon: 'cone', name: 'Cone', desc: 'A cone.', use: '' },
   'add.capsule': { icon: 'capsule', name: 'Capsule', desc: 'A rounded cylinder. Good for limbs.', use: '' },
-  'add.plane': { icon: 'plane', name: 'Plane', desc: 'A flat surface for ramps and platforms.', use: '' },
+  'add.plane': { icon: 'plane', name: 'Plane', desc: 'A flat surface.', use: '' },
   'add.roundedBox': { icon: 'cube', name: 'Rounded box', desc: 'A box with soft edges.', use: '' },
+  'add.ramp': { icon: 'ramp', name: 'Ramp', desc: 'A slope that goes up along X. Set its length and height in Properties.', use: '' },
+  'add.stairs': { icon: 'stairs', name: 'Stairs', desc: 'Steps that go up along X. Set their number and height in Properties.', use: '' },
+  'add.gap': { icon: 'gap', name: 'Gap', desc: 'Two platforms with a gap to jump or step over.', use: '' },
   'add.obj': { icon: 'mesh', name: 'Import model…', desc: 'Import .obj, .glb or .gltf. Each part becomes its own object.', use: '' },
+  'library.open': { icon: 'folder', name: 'From library…', desc: 'Add a copy of an object or agent you kept with “Save to library…”.', use: '' },
   'add.agent': { icon: 'skeleton', name: 'New agent', desc: 'Start a new agent with a root body, then add joints with the Joint tool.', use: '' },
   'add.sensor': { icon: 'sensor', name: 'Ray sensor', desc: 'Give the current agent a way to perceive the world.', use: '' },
   'add.emitter': { icon: 'particles', name: 'Particle emitter', desc: 'Visual effects triggered by events (goal, crash, spawn…).', use: '' },
@@ -42,8 +46,8 @@ const SELECT: DockEntry = { primary: 'tool.select', items: ['tool.select', 'tool
 const BASE: DockEntry[] = [SELECT, 'tool.move', 'tool.rotate', 'tool.scale'];
 const add = (...items: (string | null)[]): DockEntry => ({ label: 'Add', icon: 'plus', items });
 
-const SHAPES = add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.obj', null, 'add.groundlight', 'add.spotlight', 'add.light', null, 'add.camera', 'add.emitter');
-const BODIES = add('add.agent', null, 'add.cube', 'add.sphere', 'add.cylinder', 'add.capsule', null, 'add.obj');
+const SHAPES = add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.ramp', 'add.stairs', 'add.gap', null, 'add.obj', 'library.open', null, 'add.groundlight', 'add.spotlight', 'add.light', null, 'add.camera', 'add.emitter');
+const BODIES = add('add.agent', null, 'add.cube', 'add.sphere', 'add.cylinder', 'add.capsule', null, 'add.obj', 'library.open');
 
 const DOCK: Record<AppMode, DockEntry[]> = {
   project: [], analyze: [],

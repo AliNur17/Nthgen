@@ -9,11 +9,12 @@ import type { MeshData, SceneObject, Vec3, ZoneRole } from '../model/types';
 import { h, guard, say, toast, choiceDialog } from '../ui/dom';
 import { change, degrees as inDegrees, times } from './Labels';
 import type { Caught } from './catch';
-import { simplifyStroke, centroid, edges as meshEdges, faceNormal } from '../geometry/MeshData';
+import { solid, stick, type Solid } from './stick';
+import { simplifyStroke, centroid, edges as meshEdges, extrude, faceNormal, orient, triangulate } from '../geometry/MeshData';
 import { forwardKinematics, jointById, toBodySpace } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
 import { DEG, evenScale, quat, v3 } from '../util/math';
-import { follow, isShown, toParent, worldTransform, type WorldTf } from '../scene/SceneUtil';
+import { follow, isShown, toParent, toWorld, worldTransform, type WorldTf } from '../scene/SceneUtil';
 
 export type ToolId = 'select' | 'boxselect' | 'move' | 'rotate' | 'scale' | 'measure' | 'points' | 'lines' | 'polygon' | 'freehand' | 'objective' | 'joint';
 
@@ -26,6 +27,8 @@ export class Tools {
   private stroke: Vec3[] | null = null;
   private down: { x: number; y: number; world: Vec3 | null } | null = null;
   private boxEl: HTMLElement | null = null;
+  /** How high a drawn outline becomes; 0: a flat face. */
+  height = 0;
   private measurePts: Vec3[] = [];
   /** While measuring: what a click would take. */
   private caught: Caught | null = null;
@@ -316,8 +319,9 @@ export class Tools {
     } else {
       const c = this.snap(centroid({ V: pts, E: [], F: [] }, pts.map((_, i) => i)));
       const m: MeshData = { V: [], E: [], F: [] };
-      build(m, 0, v => v3.sub(v, c));
-      const o = guard(() => Ops.addMesh(this.tool === 'points' && !closed ? 'Points' : this.tool === 'lines' ? (closed ? 'Loop' : 'Line structure') : 'Polygon', m, c));
+      const ids = build(m, 0, v => v3.sub(v, c)), up = isPoly && this.tool === 'polygon' && this.height > 0;
+      if (up) { extrude(m, ids, this.height, this.plane === 'ground' || this.plane === 'top' ? [0, 1, 0] : faceNormal(m, m.F[0])); orient(m); }
+      const o = guard(() => Ops.addMesh(this.tool === 'points' && !closed ? 'Points' : this.tool === 'lines' ? (closed ? 'Loop' : 'Line structure') : up ? 'Block' : 'Polygon', m, c));
       if (o) { o.material.color = '#c9d1dc'; o.physics.collider = m.F.length ? 'auto' : 'none'; store.emit('project'); }
     }
     this.draft = []; this.drawPreview(); this.onChange();
@@ -330,7 +334,7 @@ export class Tools {
     const closed = pts.length >= 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][2] - pts[pts.length - 1][2]) < 0.6;
     if (closed) pts.pop();
     const choices = closed
-      ? [{ value: 'zone', label: 'Filled zone (goal)', desc: 'A goal region agents should reach.' }, { value: 'wall', label: 'Physical wall', desc: 'A solid wall along the outline.' }, { value: 'trigger', label: 'Trigger volume', desc: 'An invisible volume you can attach rules to.' }, { value: 'path', label: 'Navigation path', desc: 'A loop path with progress rewards.' }, { value: 'hazard', label: 'Hazard region', desc: 'Touching it penalizes or ends the episode.' }, { value: 'reward', label: 'Reward region', desc: 'Gives reward every second an agent is inside.' }, { value: 'boundary', label: 'Boundary', desc: 'Leaving it fails the episode.' }]
+      ? [{ value: 'zone', label: 'Filled zone (goal)', desc: 'A goal region agents should reach.' }, { value: 'wall', label: 'Physical wall', desc: 'A solid wall along the outline.' }, { value: 'block', label: 'Solid block', desc: 'The outline filled, half a meter high.' }, { value: 'trigger', label: 'Trigger volume', desc: 'An invisible volume you can attach rules to.' }, { value: 'path', label: 'Navigation path', desc: 'A loop path with progress rewards.' }, { value: 'hazard', label: 'Hazard region', desc: 'Touching it penalizes or ends the episode.' }, { value: 'reward', label: 'Reward region', desc: 'Gives reward every second an agent is inside.' }, { value: 'boundary', label: 'Boundary', desc: 'Leaving it fails the episode.' }]
       : [{ value: 'wall', label: 'Physical wall', desc: 'A solid wall along the stroke.' }, { value: 'path', label: 'Navigation path', desc: 'Reward progress along this line.' }];
     const kind = await choiceDialog(closed ? 'Closed stroke' : 'Open stroke', closed ? 'What should this outline become?' : 'This stroke is open. Close it near its start for zones and boundaries.', choices);
     if (kind) guard(() => Ops.addStrokeResult(kind as Parameters<typeof Ops.addStrokeResult>[0], pts, closed));
@@ -393,7 +397,7 @@ export class Tools {
   private setSnap(e: PointerEvent) {
     const g = store.prefs.snap !== (e.ctrlKey || e.metaKey) ? store.prefs.gridSize || 0.25 : null, z = this.vp.gizmo as typeof this.vp.gizmo & { axis: string | null };
     this.snapStep = g;
-    z.setTranslationSnap(store.prefs.ownAxes ? null : g); z.setRotationSnap(g && Math.PI / 12);
+    z.setTranslationSnap(store.prefs.ownAxes || this.meets ? null : g); z.setRotationSnap(g && Math.PI / 12);
     z.setScaleSnap(z.axis === 'XYZ' ? null : g); // the centre handle keeps the proportions: see gizmoLive
   }
   private snapStep: number | null = null;
@@ -464,10 +468,32 @@ export class Tools {
     return out;
   }
 
+  /** Whether what is dragged also catches on other objects: whole objects do, while Snap is on. */
+  private get meets() { const gs = this.gizmoStart; return gs?.kind === 'items' && this.snapStep !== null && store.prefs.snapObjects && gs.items.length > 0 && gs.items.every(d => d.node); }
+  /** Moving: to where the objects meet something close by, and every other way to the grid. */
+  private meet(gs: Drag & { kind: 'items' }, axis: string) {
+    const p = store.project, own = store.prefs.ownAxes, g = this.snapStep!, proxy = this.vp.gizmoProxy, q = own ? gs.from.q : quat.id(), inv = quat.inv(q), axes = ([0, 1, 2] as const).filter(i => axis.includes('XYZ'[i]));
+    if (!gs.solids) {
+      const mine = new Set(gs.items.map(d => d.node)), out: { moving: Solid[]; still: Solid[] } = { moving: [], still: [] };
+      for (const o of p.objects) {
+        const n = this.vp.objectNode(o.id); if (!n || o.type !== 'mesh' || !o.mesh?.V.length || !isShown(p, o)) continue;
+        const own = mine.has(n), tf = own ? gs.items.find(d => d.node === n)!.from : tfOf(n);
+        (own ? out.moving : out.still).push(solid(o.mesh.V.map(v => quat.rotate(inv, toWorld(tf, v))), triangulate(o.mesh)));
+      }
+      gs.solids = out;
+    }
+    const raw = quat.rotate(inv, v3.sub(proxy.position.toArray() as Vec3, gs.from.p)), upright = Math.abs(quat.rotate(q, [0, 1, 0])[1]) > 1 - 1e-9;
+    const hit = stick(gs.solids.moving, gs.solids.still, raw, axes, Math.min(0.5, 10 * this.vp.perPixel(proxy.position.toArray() as Vec3)), upright ? 0 : null);
+    for (const k of axes) if (!hit.on[k]) hit.d[k] = own ? Math.round(raw[k] / g) * g : Math.round((gs.from.p[k] + raw[k]) / g) * g - gs.from.p[k];
+    proxy.position.set(...v3.add(gs.from.p, quat.rotate(q, hit.d)));
+    this.caught = hit.at && { p: quat.rotate(q, hit.at), kind: 'corner' }; this.drawPreview();
+  }
+
   private gizmoLive() {
     const gs = this.gizmoStart; if (!gs) return;
     const proxy = this.vp.gizmoProxy, s = store.active, z = this.vp.gizmo as unknown as { axis: string | null; mode: string };
-    if (this.typed) this.placeTyped(gs.from);
+    if (this.typed) { this.placeTyped(gs.from); if (this.caught) { this.caught = null; this.drawPreview(); } }
+    else if (z.mode === 'translate' && gs.kind === 'items' && z.axis && this.meets) this.meet(gs, z.axis);
     else if (z.mode === 'translate' && store.prefs.ownAxes && this.snapStep) { // along its own axes the way moved lands on whole steps; the grid of the world lies askew
       const q = new THREE.Quaternion(...gs.from.q), from = new THREE.Vector3(...gs.from.p), d = proxy.position.clone().sub(from).applyQuaternion(q.clone().invert()), g = this.snapStep;
       proxy.position.copy(from.add(d.set(...d.toArray().map(v => Math.round(v / g) * g) as Vec3).applyQuaternion(q)));
@@ -508,7 +534,7 @@ export class Tools {
   }
 
   private gizmoEnd() {
-    const gs = this.gizmoStart; this.gizmoStart = null; this.typed = ''; this.vp.labels.set('drag', []); if (!gs) return;
+    const gs = this.gizmoStart; this.gizmoStart = null; this.typed = ''; if (this.caught) { this.caught = null; this.drawPreview(); } this.vp.labels.set('drag', []); if (!gs) return;
     const s = store.active, to = tfOf(this.vp.gizmoProxy), moved = differ(gs.from.p, to.p), turned = differ(gs.from.q, to.q), sized = differ(gs.from.s, to.s), any = moved || turned || sized;
     if (gs.kind === 'mesh') { if (any) this.applyMeshDelta(gs, true); else { Ops.objectOf(store.meshSel!.objectId)!.mesh!.V = gs.V; this.vp.sync(); } }
     else if (gs.kind === 'pivot') {
@@ -529,7 +555,7 @@ export class Tools {
 /** Something a handle drag moves. `node` follows the mouse; `write` stores the result, and is missing for what a parent carries. */
 interface Dragged { label: string; from: WorldTf; node?: THREE.Object3D; write?: (to: WorldTf, turned: boolean, sized: boolean) => void }
 interface MeshDrag { kind: 'mesh'; from: WorldTf; V: Vec3[] }
-type Drag = MeshDrag | { kind: 'pivot'; from: WorldTf; pivot: Vec3 | null } | { kind: 'items'; from: WorldTf; items: Dragged[] };
+type Drag = MeshDrag | { kind: 'pivot'; from: WorldTf; pivot: Vec3 | null } | { kind: 'items'; from: WorldTf; items: Dragged[]; /** The shapes that can meet, in the frame of the handles; made when first needed. */ solids?: { moving: Solid[]; still: Solid[] } };
 
 const tfOf = (o: THREE.Object3D): WorldTf => ({ p: o.position.toArray() as Vec3, q: o.quaternion.toArray() as WorldTf['q'], s: o.scale.toArray() as Vec3 });
 const differ = (a: number[], b: number[]) => a.some((c, i) => Math.abs(c - b[i]) > 1e-9);

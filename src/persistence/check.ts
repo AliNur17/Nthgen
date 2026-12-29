@@ -78,7 +78,7 @@ function repairParents(items: { id: string; name: string; parentId: string | nul
 }
 
 const TYPES = ['mesh', 'zone', 'emitter', 'light', 'camera', 'group'] as const satisfies readonly SceneObject['type'][];
-const SHAPES = ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as const satisfies readonly PrimitiveParams['kind'][];
+const SHAPES = ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox', 'ramp', 'stairs', 'gap'] as const satisfies readonly PrimitiveParams['kind'][];
 const SENSORS = ['position', 'velocity', 'rotation', 'jointAngle', 'jointVelocity', 'raycast', 'targetDistance', 'groundContact', 'collision', 'boundaryProximity', 'timeRemaining', 'objectProximity', 'clock'] as const satisfies readonly SensorType[];
 const ACTIONS = ['jointTarget', 'jointTorque', 'jointSpeed', 'moveForward', 'turn', 'jump', 'flap', 'extend', 'retract', 'particleEvent', 'thrust', 'custom'] as const satisfies readonly ActionType[];
 const REWARDS = ['goalEnter', 'boundaryLeave', 'hazardTouch', 'targetDistance', 'velocity', 'stability', 'upright', 'groundContact', 'energy', 'survival', 'pathProgress', 'collisionCount', 'completionTime', 'formula'] as const satisfies readonly RewardType[];
@@ -108,8 +108,10 @@ function object(c: Checker, x: Raw): SceneObject {
   delete o.primitive; delete o.mesh; delete o.zone; delete o.emitter; delete o.light;
   if (type === 'mesh') {
     const pr = x.primitive, whole = isObj(pr) && SHAPES.includes(pr.kind as 'cube') && isVec(pr.size) && isNum(pr.segments);
-    if (whole) o.primitive = { ...(pr as unknown as PrimitiveParams), segments: Math.max(1, Math.min(LIMITS.segments[1], Math.round(pr.segments as number))) };
-    else if (pr !== undefined) c.bad('shape settings', null);
+    if (whole) {
+      o.primitive = { ...(pr as unknown as PrimitiveParams), segments: Math.max(1, Math.min(LIMITS.segments[1], Math.round(pr.segments as number))) };
+      if (o.primitive.gap !== undefined && !(isNum(o.primitive.gap) && o.primitive.gap >= 0)) o.primitive.gap = c.bad('gap', 0.5);
+    } else if (pr !== undefined) c.bad('shape settings', null);
     const m = mesh(c, x.mesh);
     o.mesh = m.ok ? m.mesh : c.bad('mesh', o.primitive ? primitiveMesh(o.primitive) : m.mesh);
   }

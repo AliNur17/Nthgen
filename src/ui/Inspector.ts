@@ -6,7 +6,7 @@ import * as Ops from '../app/Ops';
 import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
 import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
 import { forwardKinematics, jointById, meshToSkeleton, setJointKind } from '../skeleton/Skeleton';
-import { LIMITS, segmentsOf, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
+import { LIMITS, segmentsOf, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid, SHAPE_NAMES } from '../model/defaults';
 import { placeAt, setKey, rangeMembers } from '../animation/Timeline';
 import { isPhone, largerScreen } from './phone';
 import { ops as meshOps, MAX_SPIN, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
@@ -152,7 +152,7 @@ export class Inspector {
   private dimensions(os: SceneObject[], help?: string) {
     return vecField('Dimensions', os[0].primitive!.size, (v, i) => each(os, 'Edit primitive', o => {
       const pr = o.primitive!; if (!(v[i] > 0) && !(pr.kind === 'plane' && i === 1)) throw new Error('Every dimension must be greater than 0.');
-      pr.size = pr.size.map((x, j) => (j === i ? v[i] : x)) as Vec3; o.mesh = primitiveMesh(pr);
+      pr.size = pr.size.map((x, j) => (j === i ? v[i] : x)) as Vec3; if (pr.gap && pr.gap > pr.size[0] * 0.9) throw new Error('The gap needs more width than that: make the gap smaller first.'); o.mesh = primitiveMesh(pr);
     }), { help, mixed: axes(os, o => o.primitive!.size) });
   }
   /** Several objects: what they all have. */
@@ -210,9 +210,11 @@ export class Inspector {
       !m.F.length && m.E.length ? menuItem('Skeleton', () => guard(() => this.convertToSkeleton(o)), { icon: 'skeleton', title: 'Turn this line structure into an agent skeleton (each point becomes a joint).' }) : null,
     ], { label: 'Use this object as' }), { title: 'Make a body, a hazard or part of an agent from this object' });
     return section('Geometry', [
-      pr ? selectField('Shape', pr.kind, ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as PrimitiveKind[], v => regen(() => { if (pr.segments < 4 || pr.kind === 'roundedBox' || v === 'roundedBox') pr.segments = segmentsOf(v); pr.kind = v; pr.size = pr.size.map(x => x || 1) as Vec3; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
+      pr ? selectField('Shape', pr.kind, Object.entries(SHAPE_NAMES) as [PrimitiveKind, string][], v => regen(() => { if (segmentsOf(pr.kind) !== segmentsOf(v)) pr.segments = segmentsOf(v); pr.kind = v; if (v === 'gap') pr.gap ??= 0.5; else delete pr.gap; pr.size = pr.size.map(x => x || 1) as Vec3; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
       pr ? this.dimensions([o], 'Width, height, depth (radius = width / 2 for round shapes).') : null,
-      pr && !['cube', 'plane', 'roundedBox'].includes(pr.kind) ? numField('Segments', pr.segments, v => regen(() => { pr.segments = v; }), { min: LIMITS.segments[0], max: LIMITS.segments[1], int: true }) : null,
+      pr?.kind === 'stairs' ? numField('Steps', pr.segments, v => regen(() => { pr.segments = v; }), { min: 1, max: LIMITS.segments[1], int: true, help: `Each is ${+(pr.size[1] * o.transform.s[1] / pr.segments).toFixed(3)} m high.` }) : null,
+      pr?.kind === 'gap' ? numField('Gap', pr.gap ?? 0.5, v => regen(() => { if (v > pr.size[0] * 0.9) throw new Error('The gap has to leave room for both platforms: make the width bigger first.'); pr.gap = v; }), { min: 0, step: 0.1, unit: 'm', help: 'The free way between the two platforms. It is part of the width.' }) : null,
+      pr && segmentsOf(pr.kind) === 16 ? numField('Segments', pr.segments, v => regen(() => { pr.segments = v; }), { min: LIMITS.segments[0], max: LIMITS.segments[1], int: true }) : null,
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Topology'), h('span', { style: 'color:var(--text-2)' }, `${m.V.length} points · ${m.F.length} faces · ${m.E.length} loose edges`)),
       ...issues.map(i => note(i, 'warn')),
       h('div', { class: 'btn-row' },

@@ -305,6 +305,9 @@ body:has(.caption:not([hidden])) .toasts { top: calc(var(--top, 40px) + 84px); }
 .wizard { display: grid; grid-template-columns: 1fr 300px; gap: 16px; }
 .tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; align-content: start; }
 .tpl { background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px; cursor: pointer; text-align: left; display: grid; align-content: start; gap: 4px; }
+.lib-grid { min-height: 120px; max-height: 60vh; overflow: auto; padding: 2px; } .lib-item { position: relative; display: grid; } .lib-item canvas, .no-pic { width: 100%; height: auto; border-radius: 4px; display: block; } .no-pic { aspect-ratio: 19 / 11; display: grid; place-content: center; color: var(--text-2); }
+.lib-what { color: var(--text-2); font-size: var(--fs-s); }
+.lib-item > .btn { position: absolute; top: 12px; right: 12px; background: var(--bg-1); } .lib-grid > .empty { grid-column: 1 / -1; }
 .tpl:hover { border-color: var(--line-strong); }
 .tpl.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .tpl canvas { display: block; width: 100%; height: auto; aspect-ratio: 400 / 180; border-radius: 4px; }

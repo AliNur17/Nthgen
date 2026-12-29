@@ -11,11 +11,13 @@ export interface Transform { p: Vec3; r: Vec3; s: Vec3 } // r = euler XYZ in deg
 /** Polygon mesh: V points, E loose edges (not part of a face), F faces (loops of point indices). */
 export interface MeshData { V: Vec3[]; E: [number, number][]; F: number[][] }
 
-export type PrimitiveKind = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'plane' | 'roundedBox';
+export type PrimitiveKind = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'plane' | 'roundedBox' | 'ramp' | 'stairs' | 'gap';
 export interface PrimitiveParams {
   kind: PrimitiveKind;
   size: Vec3;        // width (x), height (y), depth (z); radius = size.x/2 for round shapes
-  segments: number;
+  segments: number;  // stairs: the number of steps
+  /** gap: the free way between its two platforms. */
+  gap?: number;
 }
 
 export type BodyType = 'static' | 'dynamic' | 'kinematic' | 'none';

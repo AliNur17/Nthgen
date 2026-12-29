@@ -14,7 +14,7 @@ import { quat } from '../src/util/math';
 
 describe('mesh editing', () => {
   it('builds valid primitives', () => {
-    for (const kind of ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as const) {
+    for (const kind of ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox', 'ramp', 'stairs', 'gap'] as const) {
       const m = M.primitiveMesh({ kind, size: [1, 1, 1], segments: 12 });
       expect(M.validate(m), kind).toEqual([]);
       expect(M.triangulate(m).length).toBeGreaterThan(0);

@@ -26,6 +26,16 @@ export function primitiveMesh(pr: PrimitiveParams): MeshData {
       for (let i = 0; i <= k; i++) { const a = (i / k) * (Math.PI / 2); prof.push([Math.cos(a) * r, half + Math.sin(a) * r]); }
       return lathe(prof, n);
     }
+    case 'ramp': return standing([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2]], d);
+    case 'stairs': {
+      const n = Math.max(1, pr.segments | 0), out: [number, number][] = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2]], x = (i: number) => -w / 2 + (i / n) * w, y = (i: number) => -h / 2 + (i / n) * h;
+      for (let i = n - 1; i > 0; i--) out.push([x(i), y(i + 1)], [x(i), y(i)]);
+      out.push([x(0), y(1)]); return standing(out, d);
+    }
+    case 'gap': {
+      const g = Math.max(0, Math.min(pr.gap ?? 0.5, w * 0.9)), side = (w - g) / 2, a = box(side, h, d, [-(g + side) / 2, 0, 0]), b = box(side, h, d, [(g + side) / 2, 0, 0]);
+      return { V: [...a.V, ...b.V], E: [], F: [...a.F, ...b.F.map(f => f.map(i => i + a.V.length))] };
+    }
     case 'roundedBox': {
       const m = subdivide(box(w, h, d), null, Math.max(1, Math.min(3, pr.segments | 0)));
       const r = Math.min(w, h, d) * 0.2, inner: Vec3 = [w / 2 - r, h / 2 - r, d / 2 - r];
@@ -33,6 +43,12 @@ export function primitiveMesh(pr: PrimitiveParams): MeshData {
       return m;
     }
   }
+}
+
+/** An outline in the XY plane, counterclockwise, given a depth along Z. */
+function standing(outline: [number, number][], d: number): MeshData {
+  const n = outline.length, at = (z: number) => outline.map(([x, y]) => [x, y, z] as Vec3), ids = outline.map((_, i) => i);
+  return { V: [...at(d / 2), ...at(-d / 2)], E: [], F: [ids, ids.map(i => 2 * n - 1 - i), ...ids.map(i => { const j = (i + 1) % n; return [i, i + n, j + n, j]; })] };
 }
 
 export function box(w: number, h: number, d: number, c: Vec3 = [0, 0, 0]): MeshData {

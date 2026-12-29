@@ -1,17 +1,18 @@
 // Document operations: every user edit goes through here (one undo step each, errors surface as toasts).
 import { store, type Sel } from './Store';
 import type { AgentDef, LightKind, PrimitiveKind, Project, SceneObject, Vec3, ZoneRole, SensorDef, ActionDef, RewardRule, MeshData } from '../model/types';
-import { aimRotation, layPath, LIGHT_KINDS, newAction, newAgent, newEmitter, newJoint, newObject, newPrimitive, newReward, newSensor, newZone, uid, zoneColors } from '../model/defaults';
-import { agentFromObject, deleteJoint, descendants, duplicateBranch, forwardKinematics, jointById, linkObject, reparent, rootOf } from '../skeleton/Skeleton';
+import { aimRotation, layPath, LIGHT_KINDS, newAction, newAgent, newEmitter, newJoint, newObject, newPrimitive, newReward, newSensor, newZone, zoneColors, startSize } from '../model/defaults';
+import { agentFromObject, cloneAgent, deleteJoint, descendants, duplicateBranch, forwardKinematics, jointById, linkObject, reparent, rootOf } from '../skeleton/Skeleton';
 import { dofLabel, undrivenDofs } from '../agents/AgentIO';
 import { toast } from '../ui/dom';
-import { bounds, wallFromPolyline } from '../geometry/MeshData';
+import { bounds, prismFromPolygon, wallFromPolyline } from '../geometry/MeshData';
 import { setPlace } from '../animation/Timeline';
 import { hazardBox } from '../scene/SceneUtil';
 import { quat, v3 } from '../util/math';
 import { copyBranch, freePlace, moveUnder, releaseChildren, tops } from '../scene/Tree';
 import { aligned, boxOf, fall, posed, rowOf, shifted, spaced, type Axis, type Moves } from '../scene/Arrange';
 import type { ImportedPart } from '../persistence/ModelImport';
+import { unpack } from '../persistence/Library';
 import { emitterDefaults } from '../model/defaults';
 import { PARTICLE_PRESETS, presetValues } from '../particles/ParticleSystem';
 
@@ -42,7 +43,7 @@ export function hazardFromObject(objId: string, margin = 0.2) {
 }
 
 /** Add a shape on the ground at `at`, or beside it when something is there already. */
-export const addPrimitive = (k: PrimitiveKind, at: Vec3 = [0, 0, 0]) => { const [x, y, z] = k === 'plane' ? at : freePlace(p(), at, [1, 1, 1]), o = newPrimitive(k, [x, k === 'plane' ? y : y + 0.5, z]); return addObj(o, `Add ${o.name}`); };
+export const addPrimitive = (k: PrimitiveKind, at: Vec3 = [0, 0, 0]) => { const size = startSize(k), [x, y, z] = k === 'plane' ? at : freePlace(p(), at, size), o = newPrimitive(k, [x, y + size[1] / 2, z]); return addObj(o, `Add ${o.name}`); };
 export const addEmitter = (at: Vec3 = [0, 0.5, 0]) => addObj(newEmitter(at), 'Add particle emitter');
 /** Particles that a zone sets off: sparks for a hazard, confetti for anything else. */
 export function addParticleResponse(zone: SceneObject) {
@@ -81,10 +82,11 @@ export function importParts(name: string, parts: ImportedPart[], at: Vec3) {
 export const addMesh = (name: string, mesh: MeshData, at: Vec3 = [0, 0, 0]) => { const o = newObject('mesh', name, at); o.mesh = mesh; return addObj(o, `Add ${name}`); };
 
 /** Freehand/polygon stroke results. Points are world XZ. */
-export function addStrokeResult(kind: 'zone' | 'wall' | 'trigger' | 'path' | 'hazard' | 'reward' | 'boundary', pts: Vec3[], closed: boolean) {
+export function addStrokeResult(kind: 'zone' | 'wall' | 'block' | 'trigger' | 'path' | 'hazard' | 'reward' | 'boundary', pts: Vec3[], closed: boolean) {
   const c = pts.reduce((s, q) => [s[0] + q[0] / pts.length, 0, s[2] + q[2] / pts.length] as Vec3, [0, 0, 0] as Vec3);
   const local = pts.map(q => [q[0] - c[0], 0, q[2] - c[2]] as Vec3);
   if (kind === 'wall') { const o = newObject('mesh', closed ? 'Wall loop' : 'Wall', c); o.mesh = wallFromPolyline(local, 0.6, 0.15, closed); if (!o.mesh.F.length) throw new Error('This stroke is too short for a wall. Drag further.'); o.material.color = '#5b6678'; o.meta.kind = 'wall'; return addObj(o, 'Draw wall'); }
+  if (kind === 'block') { const o = newObject('mesh', 'Block', c); o.mesh = prismFromPolygon(local, 0.5); o.material.color = '#5b6678'; return addObj(o, 'Draw block'); }
   if (kind === 'path') { const z = newZone('path', [c[0], 0.02, c[2]], 'polyline', closed ? [...local, local[0]] : local); return addObj(z, 'Draw path'); }
   const role: ZoneRole = kind === 'hazard' ? 'hazard' : kind === 'reward' ? 'reward' : kind === 'boundary' ? 'boundary' : 'goal';
   if (!closed) throw new Error('The selected points do not form a closed boundary. Close the stroke near its start, or choose Wall or Path.');
@@ -214,6 +216,16 @@ export function copyRow(n: number, k: Axis, dir: 1 | -1, gap: number) {
   store.selection = [...ids, ...made.filter(o => !o.parentId || !inside.has(o.parentId)).map(o => o.id)].map(id => ({ kind: 'object', id })); store.emit('selection');
 }
 
+/** Put copies from the library into the scene, where there is room for them, and select them. */
+export function insertFrom(item: { name: string; project: string }, at: Vec3) {
+  const all = unpack(item.project, [0, 0, 0]), small = { ...p(), objects: all.objects, agents: [] }, ids = all.objects.filter(o => !o.parentId).map(o => o.id), b = ids.length ? boxOf(small, ids) : null;
+  const to = freePlace(p(), at, b ? v3.sub(b.max, b.min) : [1.5, 2, 1.5]);
+  for (const o of all.objects) if (!o.parentId) o.transform.p = v3.add(o.transform.p, to);
+  for (const a of all.agents) a.spawn.p = v3.add(a.spawn.p, to);
+  store.commit(`Add “${item.name}”`, pr => { pr.objects.push(...all.objects); pr.agents.push(...all.agents); pr.training.agentId ??= pr.agents[0]?.id ?? null; });
+  store.selection = [...ids.map(id => ({ kind: 'object' as const, id })), ...all.agents.map(a => ({ kind: 'agent' as const, id: a.id }))]; store.emit('selection');
+}
+
 export function duplicateSelection() {
   const sel = store.selection; if (!sel.length) return;
   const out: Sel[] = [];
@@ -229,18 +241,6 @@ export function duplicateSelection() {
     }
   });
   if (out.length) { store.selection = out; store.emit('selection'); }
-}
-
-export function cloneAgent(a: AgentDef): AgentDef {
-  const c = structuredClone(a), map = new Map<string, string>();
-  c.id = uid(); c.name = a.name + ' copy';
-  for (const j of c.joints) { const n = uid(); map.set(j.id, n); j.id = n; }
-  for (const j of c.joints) j.parentId = j.parentId ? map.get(j.parentId)! : null;
-  for (const pt of c.parts) { pt.id = uid(); pt.jointId = map.get(pt.jointId)!; }
-  for (const s of c.sensors) { s.id = uid(); s.jointId = s.jointId ? map.get(s.jointId) ?? null : null; }
-  for (const x of c.actions) { x.id = uid(); x.jointIds = x.jointIds.map(k => map.get(k) ?? k); }
-  c.failure.tiltJointId = map.get(c.failure.tiltJointId ?? '') ?? null;
-  return c;
 }
 
 export function mirrorJointBranch() {

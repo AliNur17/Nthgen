@@ -38,12 +38,15 @@ export function newObject(type: SceneObject['type'], name: string, p: Vec3 = [0,
 }
 
 /** How finely a shape is made unless something else is chosen. */
-export const segmentsOf = (kind: PrimitiveKind) => (kind === 'cube' || kind === 'plane' ? 1 : kind === 'roundedBox' ? 3 : 16);
+export const segmentsOf = (kind: PrimitiveKind) => (kind === 'roundedBox' ? 3 : kind === 'stairs' ? 5 : ['cube', 'plane', 'ramp', 'gap'].includes(kind) ? 1 : 16);
+export const SHAPE_NAMES: Record<PrimitiveKind, string> = { cube: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', plane: 'Plane', roundedBox: 'Rounded box', ramp: 'Ramp', stairs: 'Stairs', gap: 'Gap' };
+/** Size of a new shape. Ramps and stairs go up, and a gap is crossed, along +X: the way the agents of the templates walk. */
+const START: Partial<Record<PrimitiveKind, Vec3>> = { plane: [4, 0, 4], ramp: [2, 0.5, 2], stairs: [2, 1, 2], gap: [4.5, 0.5, 2] };
+export const startSize = (kind: PrimitiveKind): Vec3 => START[kind] ?? [1, 1, 1];
 
 export function newPrimitive(kind: PrimitiveKind, p: Vec3 = [0, 0.5, 0], size: Vec3 = [1, 1, 1]): SceneObject {
-  const names: Record<PrimitiveKind, string> = { cube: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', plane: 'Plane', roundedBox: 'Rounded box' };
-  const o = newObject('mesh', names[kind], p);
-  o.primitive = { kind, size: kind === 'plane' ? [size[0] * 4, 0, size[2] * 4] : [...size], segments: segmentsOf(kind) };
+  const o = newObject('mesh', SHAPE_NAMES[kind], p);
+  o.primitive = { kind, size: startSize(kind).map((v, i) => v * size[i]) as Vec3, segments: segmentsOf(kind), ...(kind === 'gap' ? { gap: 0.5 } : {}) };
   o.mesh = primitiveMesh(o.primitive);
   return o;
 }

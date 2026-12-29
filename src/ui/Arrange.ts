@@ -25,7 +25,7 @@ const WAYS: [string, string][] = [['0+', 'Right (+X)'], ['0-', 'Left (−X)'], [
 let row = { n: 5, way: '0+', gap: 0.5 }; // the last choice comes up again
 export function rowDialog() {
   const ids = store.selection.filter(s => s.kind === 'object').map(s => s.id); if (!Ops.arrangeable()) return;
-  const b = boxOf(posed(store.project, store.frame), ids), note = h('p', { class: 'dim', 'aria-live': 'polite' });
+  const b = boxOf(posed(store.project, store.frame), ids), note = h('p', { class: 'help-text', 'aria-live': 'polite' });
   const say = () => { const k = +row.way[0], size = b.max[k] - b.min[k]; note.textContent = `The row is ${+(row.n * size + (row.n - 1) * row.gap).toFixed(3)} m long, from the first to the last.`; };
   modal('Row of copies', [
     numField('How many', row.n, v => { row = { ...row, n: v }; say(); }, { int: true, min: 2, max: 200, help: 'The original counts too.' }),

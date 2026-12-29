@@ -26,6 +26,7 @@ import { ops as meshOps, setSelectMode, toggleEditMode, exitEditMode } from '../
 import { EdgePanel } from '../ui/EdgePanel';
 import { arrangePanel, rowDialog } from '../ui/Arrange';
 import { posed, sizeOf } from '../scene/Arrange';
+import { canKeep, openLibrary, saveToLibrary } from '../ui/Library';
 import { Sheet, STOPS, type SheetTab } from '../ui/Sheet';
 import { isPhone, isTouch, largerScreen, onPhone } from '../ui/phone';
 import { PRECISE } from '../ui/dock';
@@ -243,6 +244,7 @@ export class App {
     if (t.isDrawing) {
       out.push(h('span', { class: 'lbl' }, 'Plane'), sel<DrawPlane>('Drawing plane', t.plane, [['ground', 'Ground'], ['top', 'Top (XZ at height)'], ['front', 'Front (XY)'], ['side', 'Side (ZY)'], ['camera', 'Camera-facing']], v => { t.plane = v; this.refreshChrome(); }, 'Plane that clicks are projected onto'));
       if (t.plane !== 'ground' && t.plane !== 'camera') { out.push(numInput('Plane offset', t.planeLevel, v => { t.planeLevel = v; }, { step: 0.25, title: 'Plane offset along its normal' })); }
+      if (t.tool === 'polygon' && !store.meshSel) out.push(h('span', { class: 'lbl' }, 'Height'), numInput('Height of the block', t.height, v => { t.height = v; }, { step: 0.25, min: 0, title: 'How far the outline is raised into a block. 0 draws a flat face.' }));
       out.push(h('span', { class: 'lbl' }, 'Point'), ...this.point,
         btn('Add', () => guard(() => { const v = this.point.map(x => parseFloat(x.value)); if (v.some(x => !Number.isFinite(x))) throw new Error('Enter numbers for X, Y and Z.'); t.addTypedPoint(v as Vec3); }), { cls: 'small', title: 'Add a point at exact coordinates' }));
       if (t.draft.length) out.push(btn('Finish', () => guard(() => t.finishDraft(false)), { cls: 'small primary', shortcut: 'Enter' }), btn('Close loop', () => guard(() => t.finishDraft(true)), { cls: 'small', shortcut: 'Shift+Enter', title: 'Join the last point to the first and fill the shape' }), btn('Cancel', () => t.cancelDraft(), { cls: 'small', shortcut: 'Esc' }));
@@ -279,7 +281,8 @@ export class App {
     const shade = ([['material', 'Material'], ['solid', 'Solid'], ['wire', 'Wire']] as [Shading, string][]).map(([v, l]) => { const b: HTMLButtonElement = h('button', { class: vp.shading === v ? 'active' : '', onclick: () => { vp.shading = v; vp.sync(); shade.forEach(x => x.classList.toggle('active', x === b)); } }, l); return b; });
     const own = pr.layers[store.mode], layers: [LayerId, string][] = [['grid', 'Grid'], ['axes', 'Axes'], ['edges', 'Edges'], ['skeleton', 'Skeleton'], ['limits', 'Joint limits'], ['collision', 'Collision'], ['sensors', 'Sensor rays'], ['rewards', 'Targets'], ['particles', 'Particles'], ['paths', 'Trails'], ['names', 'Zone names']];
     return [
-      h('div', { class: 'menu-split' }, check('Snap to grid', pr.snap, v => { pr.snap = v; store.savePrefs(); }), h('span', { class: 'with-unit' }, size, h('span', { class: 'unit' }, 'm'))),
+      h('div', { class: 'menu-split' }, check('Snap', pr.snap, v => { pr.snap = v; store.savePrefs(); }), h('span', { class: 'with-unit' }, size, h('span', { class: 'unit' }, 'm'))),
+      Object.assign(check('Snap to objects too', pr.snapObjects, v => { pr.snapObjects = v; store.savePrefs(); }), { title: 'With Snap on, a moved object catches on the corners, edges and faces of others, and on the ground' }),
       check('Orthographic', vp.isOrtho, v => { vp.setOrtho(v); }),
       check('Follow the running agent', vp.follow, v => { vp.follow = v; vp.request(); }),
       h('div', { class: 'modes', role: 'group', 'aria-label': 'Shading' }, shade), menuSep(),
@@ -306,6 +309,7 @@ export class App {
         cmd('Focus', 'view.frame', 'frame'),
         obj?.type === 'mesh' && store.selection.length === 1 && !isPhone() ? cmd('Edit mesh', 'mesh.toggle', 'edit') : null,
         s.kind !== 'part' ? cmd('Duplicate', 'edit.duplicate', 'copy') : null,
+        s.kind === 'object' || s.kind === 'agent' ? cmd('Save to library…', 'library.save', 'folder') : null,
         s.kind === 'object' || s.kind === 'agent' ? cmd('Hide', 'edit.hide', 'eyeoff') : null,
         ...(s.kind === 'object' && Ops.arrangeable() ? [menuSep(), cmd('Drop to ground', 'arrange.drop', 'drop'), cmd('Row of copies…', 'arrange.row', 'row'), Ops.arrangeable() > 1 ? menuItem('Align and space…', () => arrangePanel(at), { icon: 'align' }) : null, menuSep()] : []),
         cmd('Delete', 'edit.delete', 'trash', true), menuSep(),
@@ -400,7 +404,7 @@ export class App {
     this.sizeEl.hidden = !size; this.sizeEl.textContent = size ? size.map(v => v.toFixed(3)).join(' × ') + ' m' : '';
     this.sizeEl.title = ids.length > 1 ? 'Size of the box around the selection: X × Y × Z' : 'Size along its own axes: X × Y × Z';
     this.snapBtn.textContent = pr.snap ? `Snap ${pr.gridSize} m` : 'Snap off';
-    this.snapBtn.title = pr.snap ? 'Positions snap to the grid. Click to turn it off; the size is in the View menu.' : 'Positions do not snap. Click to snap them to the grid.';
+    this.snapBtn.title = pr.snap ? `Positions snap to the grid${pr.snapObjects ? ' and to other objects' : ''}. Click to turn it off; more is in the View menu.` : 'Positions do not snap. Click to snap them to the grid.';
     this.snapBtn.setAttribute('aria-pressed', String(pr.snap));
   }
 
@@ -421,7 +425,8 @@ export class App {
       selectField('Motion', pr.motion, [['system', 'Same as the system'], ['full', 'Full'], ['reduced', 'Reduced']], v => { pr.motion = v; save(); }, { help: 'Reduced turns off camera easing and animated signal flow.' }),
       checkField('Show tooltips', pr.showTips, v => { pr.showTips = v; save(); }),
       checkField('Watch the best', pr.autoWatch, v => { pr.autoWatch = v; save(); }, { help: 'In Train mode, replay the best agent as soon as the first generation is done. Turn this off if training or the picture is slow on your computer.' }),
-      checkField('Snap to grid', pr.snap, v => { pr.snap = v; save(); }),
+      checkField('Snap', pr.snap, v => { pr.snap = v; save(); }, { help: 'Positions land on the grid.' }),
+      checkField('Snap to objects too', pr.snapObjects, v => { pr.snapObjects = v; save(); }, { help: 'Moved objects also catch on corners, edges and faces of others.' }),
       numField('Grid size', pr.gridSize, v => { pr.gridSize = v; save(); }, { min: 0.01, step: 0.05, unit: 'm' }),
       numField('Max particles', pr.maxParticles, v => { pr.maxParticles = v; save(); }, { min: 100, max: LIMITS.particles[1], int: true, step: 500, help: 'Global cap on live particles for performance.' }),
       checkField('Single-key shortcuts', pr.singleKeys, v => { pr.singleKeys = v; save(); }, { help: 'Letters and digits work in the 3D view, such as G for Move. Ctrl, Alt and function keys always work.' }),
@@ -492,13 +497,15 @@ export class App {
       { id: 'edit.deselect', label: 'Deselect all', group: 'Edit', keys: 'Alt+A', run: () => store.select(null) },
       { id: 'edit.group', label: 'Group selected objects', group: 'Edit', keys: 'Ctrl+G', run: groupSelection },
       { id: 'edit.hide', label: 'Hide selected', group: 'Edit', keys: 'H', run: () => store.commit('Hide', () => { for (const s of store.selection) { const o = s.kind === 'object' ? Ops.objectOf(s.id) : s.kind === 'agent' ? Ops.agentOf(s.id) : null; if (o) o.visible = false; } }), enabled: () => store.selection.length > 0 && notEdit() },
+      { id: 'library.save', label: 'Save selection to library…', group: 'Edit', run: () => { void saveToLibrary(); }, enabled: () => canKeep() && notEdit() },
+      { id: 'library.open', label: 'Add from library…', group: 'Add', run: () => { if (store.mode === 'project' || store.mode === 'analyze') store.setMode('build'); void openLibrary((p, w, h) => this.vp.thumbnail(p, w, h), () => this.groundTarget()); }, enabled: notEdit },
       { id: 'arrange.drop', label: 'Drop to ground', group: 'Arrange', run: Ops.dropSelection, enabled: () => Ops.arrangeable() > 0 && notEdit() },
       { id: 'arrange.row', label: 'Row of copies…', group: 'Arrange', run: rowDialog, enabled: () => Ops.arrangeable() > 0 && notEdit() },
       { id: 'arrange.align', label: 'Align and space…', group: 'Arrange', run: () => arrangePanel({ x: innerWidth / 2 - 130, y: innerHeight / 3 }), enabled: () => Ops.arrangeable() > 1 && notEdit() },
       { id: 'edit.unhide', label: 'Show everything', group: 'Edit', keys: 'Alt+H', run: () => store.commit('Show all', p => { for (const o of p.objects) o.visible = true; for (const a of p.agents) a.visible = true; }) },
       tool('select', 'Select', 'Q'), tool('boxselect', 'Box select', 'B'), tool('move', 'Move', 'G'), tool('rotate', 'Rotate', 'R'), tool('scale', 'Scale', 'S'), tool('measure', 'Measure', 'Shift+M'),
       tool('points', 'Points', 'P'), tool('lines', 'Lines', 'Shift+L'), tool('polygon', 'Polygon', 'Shift+P'), tool('freehand', 'Freehand draw', 'D'), tool('objective', 'Objective / boundary', 'O', notEdit), tool('joint', 'Joint', 'J', notEdit),
-      add('cube', 'cube'), add('sphere', 'sphere'), add('cylinder', 'cylinder'), add('cone', 'cone'), add('capsule', 'capsule'), add('plane', 'plane'), add('roundedBox', 'rounded box'),
+      add('cube', 'cube'), add('sphere', 'sphere'), add('cylinder', 'cylinder'), add('cone', 'cone'), add('capsule', 'capsule'), add('plane', 'plane'), add('roundedBox', 'rounded box'), add('ramp', 'ramp'), add('stairs', 'stairs'), add('gap', 'gap'),
       { id: 'add.obj', label: 'Import model (OBJ, glTF, GLB)…', group: 'Add', run: () => this.importModel() },
       { id: 'add.agent', label: 'Add agent skeleton', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addAgent([t[0], 1, t[2]]); store.check('agent'); store.setMode('rig'); if (!isPhone()) this.tools.setTool('joint'); } },
       { id: 'add.sensor', label: 'Add sensor', group: 'Add', run: () => { Ops.addSensor('raycast'); openSection('sensors'); store.setMode('experiment'); this.sideTab = 'mode'; this.layoutSide(true); this.reveal('run'); } },

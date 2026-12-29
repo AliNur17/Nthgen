@@ -73,10 +73,14 @@ Dragging draws a selection box with the Box select tool and in mesh edit mode, a
 
 - **Typing during a drag** gives an exact move, turn or scale (see above). It wins over the grid.
 - **Several objects at once**: with more than one selected, the panel shows what they have in common. A field that differs reads “mixed”; a new value goes to all of them in one undo step.
+- **Snap** (status bar) lands on the grid and, close to another object, on its corners, edges and faces, so two walls meet with no gap; a yellow mark shows where. Hold **Ctrl** for the opposite. *Snap to objects too* and the grid size are in the View menu.
 - **Axes** (above the tools, with Move and Rotate): *World* follows the grid, *Own* the object itself, so a turned wall slides along its length. **Around** says whether several things turn and grow around the last selected one or around their middle.
 
 - **Measure** catches corners and edges near the pointer (a yellow mark shows which); the length is shown while the second point is still open. The status bar reads the **size** of what is selected.
 - **Right-click an object** for *Drop to ground* (it rests on whatever is below), *Row of copies…* (how many, which way, the free gap between them) and, with several selected, *Align and space…* (sides or middles in line with the last selected; equal or typed gaps).
+- **Course pieces** in *Add*: *Ramp*, *Stairs* and *Gap*. Length, height, number of steps and the gap are fields in Properties. They go up along +X, the way the template agents walk.
+- **A block from an outline**: choose *Draw → Polygon*, set a *Height* above the tools, click the corners and then the first one again. Height 0 draws a flat face.
+- **Library**: right-click an object or an agent and choose *Save to library…*; *Add → From library…* puts a copy into any project in this browser, a trained agent with its brain. Keys on the timeline and reward rules stay behind.
 - **Ctrl+K** also finds objects, agents and joints by name. **Right-click Undo** (or *Undo history…* in the search) lists every step to jump to.
 
 ### Touch

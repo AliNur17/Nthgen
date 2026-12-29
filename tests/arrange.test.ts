@@ -4,6 +4,8 @@ import { newObject, newPrimitive, newProject } from '../src/model/defaults';
 import { setKey } from '../src/animation/Timeline';
 import { aligned, boxOf, fall, posed, rowOf, shifted, sizeOf, spaced, type Moves } from '../src/scene/Arrange';
 import { store } from '../src/app/Store';
+import { solid, stick } from '../src/editor/stick';
+import { box, triangulate } from '../src/geometry/MeshData';
 import { catchLine, nearestOnEdge, type Eye } from '../src/editor/catch';
 import type { Project, SceneObject, Vec3 } from '../src/model/types';
 
@@ -65,5 +67,24 @@ describe('the undo list', () => {
     for (const l of ['A', 'B', 'C']) store.commit(l, p => { p.objects.push(newPrimitive('cube', [0, 0, 0])); });
     expect(store.history()).toEqual({ steps: ['A', 'B', 'C'], at: 3 }); expect(store.undo(2)).toBe('B'); expect(n()).toBe(1); expect(store.history()).toEqual({ steps: ['A', 'B', 'C'], at: 1 });
     expect(store.redo()).toBe('B'); expect(n()).toBe(2); store.undo(9); expect(n()).toBe(0); expect(store.redo(9)).toBe('C'); expect(n()).toBe(3);
+  });
+});
+
+describe('meeting other objects while moving', () => {
+  const cube = (c: Vec3, s: Vec3 = [1, 1, 1], yaw = 0) => { const m = box(...s), a = yaw * Math.PI / 180; return solid(m.V.map(v => [v[0] * Math.cos(a) + v[2] * Math.sin(a) + c[0], v[1] + c[1], -v[0] * Math.sin(a) + v[2] * Math.cos(a) + c[2]] as Vec3), triangulate(m)); };
+  const wall = cube([0, 0.5, 0], [4, 1, 0.15]);
+  it('two walls meet with no gap', () => {
+    const a = stick([cube([5, 0.5, 0], [4, 1, 0.15])], [wall], [-0.93, 0, 0], [0], 0.1, null); expect(a.on).toEqual([true, false, false]); expect(a.d[0]).toBeCloseTo(-1, 9);
+    const far = stick([cube([5, 0.5, 0], [4, 1, 0.15])], [wall], [-0.5, 0, 0], [0], 0.1, null); expect(far.on[0]).toBe(false); expect(far.d).toEqual([-0.5, 0, 0]);
+    const beside = stick([cube([5, 0.5, 9], [4, 1, 0.15])], [wall], [-0.93, 0, 0], [0], 0.1, null); expect(beside.on[0]).toBe(false); // nothing there to meet
+  });
+  it('a corner reaches a turned face, and a face a turned corner', () => {
+    const turned = cube([0, 0.5, 0], [4, 1, 1], 45), b = stick([cube([5, 0.5, -0.2], [1, 0.5, 0.2])], [turned], [-3.6, 0, 0], [0], 0.15, null); // the face is at x = √½ − z
+    expect(b.on[0]).toBe(true); expect(4.5 + b.d[0]).toBeCloseTo(Math.SQRT1_2 + 0.3, 6);
+    const post = cube([0, 0.5, 0], [1, 1, 1], 45), c = stick([cube([5, 0.5, 0], [1, 2, 3])], [post], [-3.75, 0, 0], [0], 0.1, null); expect(4.5 + c.d[0]).toBeCloseTo(Math.SQRT1_2, 6);
+  });
+  it('settles corner on corner when it can go more ways, and meets the ground', () => {
+    const e = stick([cube([1.04, 0.5, 1.05])], [cube([0, 0.5, 0])], [0, 0, 0], [0, 2], 0.1, null); expect(e.on).toEqual([true, false, true]); [1.04 + e.d[0], 1.05 + e.d[2]].forEach(x => expect(x).toBeCloseTo(1, 9));
+    const g = stick([cube([0, 3, 0])], [], [0, -2.46, 0], [1], 0.1, 0); expect(g.d[1]).toBeCloseTo(-2.5, 9); expect(stick([cube([0, 3, 0])], [], [0, -2.46, 0], [1], 0.1, null).on[1]).toBe(false);
   });
 });
