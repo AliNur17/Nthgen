@@ -329,8 +329,8 @@ export class App {
     this.trainPill.hidden = !busy;
     if (busy) {
       this.trainPill.className = 'st-item ' + s.state;
-      this.trainPill.title = `Generation ${s.gen}${s.champion ? `, champion ${s.champion.result.fitness.toFixed(2)}` : ''}. Click to open Train.`;
-      this.trainPill.replaceChildren(h('span', { class: 'dot' }), `Training ${s.state}, generation ${s.gen}`);
+      this.trainPill.title = `Generation ${s.shownGen}${s.champion ? `, champion ${s.champion.result.fitness.toFixed(2)}` : ''}. Click to open Train.`;
+      this.trainPill.replaceChildren(h('span', { class: 'dot' }), `Training ${s.state}, generation ${s.shownGen}`);
     }
     const sim = this.sim, state = sim.active ? (sim.paused ? 'paused' : 'running') : store.playing ? 'running' : '', put = (e: HTMLElement, t: string) => { if (e.textContent !== t) e.replaceChildren(h('span', { class: 'dot' }), t); };
     this.root.dataset.run = sim.active ? state : ''; // the border around the view

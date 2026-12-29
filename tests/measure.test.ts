@@ -1,10 +1,10 @@
 // Rewards and sensors measure what their help texts say, and joints move as they are told. One small scene each.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { setKey } from '../src/animation/Timeline';
-import { newAction, newJoint, newObject, newReward, newSensor, newZone } from '../src/model/defaults';
+import { newAction, newJoint, newObject, newProject, newReward, newSensor, newZone } from '../src/model/defaults';
 import type { SceneObject, Vec3 } from '../src/model/types';
 import { deserialize, serialize } from '../src/persistence/Serializer';
-import { initPhysics } from '../src/physics/Sim';
+import { initPhysics, payNames } from '../src/physics/Sim';
 import { templateById } from '../src/templates/templates';
 import { arm, cube, looseBody, moveTo, play } from './scenes';
 
@@ -132,4 +132,10 @@ describe('joints', () => {
     const { p, a } = looseBody([0, 1, 0], 9.81); a.actions.push(Object.assign(newAction('thrust', [a.joints[0].id]), { dof: 1, max: 1.2 }));
     expect(play(p, 1, s => s.rootPos()[1], { actions: [1] })).toBeGreaterThan(1.2);
   });
+});
+
+it('rules and zones that share a name keep their own lines in a breakdown', () => {
+  const p = newProject('x'); p.rewards = [newReward('survival', 1, 'Alive'), newReward('survival', 2, 'Alive'), newReward('survival', 3, 'Alive (2)')];
+  const z = newZone('goal'); z.name = 'Alive'; p.objects.push(z);
+  expect([...payNames(p).values()]).toEqual(['Alive', 'Alive (2)', 'Alive (2) (2)', 'Alive (3)']);
 });

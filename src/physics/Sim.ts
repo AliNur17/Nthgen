@@ -37,7 +37,10 @@ export class Sim {
   readonly agent: AgentDef;
   readonly T: number;
   t = 0; steps = 0; done = false; outcome = ''; success = false;
-  reward = 0; breakdown: Record<string, number> = {};
+  reward = 0;
+  /** What each rule and zone paid so far, by its name in `payNames`. */
+  breakdown: Record<string, number> = {};
+  private names: Map<string, string>;
   sensorLabels: string[] = []; sensorValues: number[] = [];
   actionLabels: string[] = []; actionValues: number[] = [];
   energy = 0; collisions = 0;
@@ -85,7 +88,7 @@ export class Sim {
   constructor(readonly project: Project, agentId: string | null, genome: Genome | null, opts: SimOptions = {}) {
     const a = agentId ? project.agents.find(x => x.id === agentId) : project.agents[0];
     if (!a) throw new Error('No agent exists in this project.');
-    this.agent = a;
+    this.agent = a; this.names = payNames(project);
     this.r = rng(opts.seed ?? project.settings.seed);
     this.dt = 1 / project.settings.physicsHz;
     this.T = opts.episodeSeconds ?? project.training.episodeSeconds;
@@ -621,8 +624,9 @@ export class Sim {
 
   // ---------------- zones, rewards, failure ----------------
 
-  private add(name: string, v: number) {
+  private add(from: { id: string; name: string }, v: number) {
     if (!v || !Number.isFinite(v)) return;
+    const name = this.names.get(from.id) ?? from.name;
     this.reward += v; this.breakdown[name] = (this.breakdown[name] ?? 0) + v;
     if (Math.abs(v) > 0) for (const th of [1, 5, 10, 25, 50, 100]) if (this.reward >= th && !this.thresholdsHit.has(th)) { this.thresholdsHit.add(th); this.events.push({ kind: 'reward', p: this.rootPos(), value: th }); }
   }
@@ -633,7 +637,7 @@ export class Sim {
   }
   private addReward(type: RewardRule['type'], mult: number) {
     const f = this.frame();
-    for (const rr of this.project.rewards) if (rr.type === type && this.ruleOn(rr, f)) this.add(rr.name, rr.value * mult);
+    for (const rr of this.project.rewards) if (rr.type === type && this.ruleOn(rr, f)) this.add(rr, rr.value * mult);
   }
 
   private evaluateZonesAndRewards(frame: number) {
@@ -643,25 +647,25 @@ export class Sim {
       const has = (id: string | null) => active && zoneContains(zp, z.tf, this.bodyPos(id)), wins = zp.role === 'goal' || zp.role === 'finish';
       const who = zp.role === 'hazard' ? 'any' : wins || zp.role === 'reward' || zp.role === 'penalty' ? zp.body ?? null : null;
       const anyInside = who === 'any' ? [...this.bodies.keys()].some(has) : has(who);
-      if (wins) for (const rr of this.project.rewards) if (rr.type === 'goalEnter' && this.begins(`enter ${rr.id} ${z.o.id}`, rr.jointId ? has(rr.jointId) : anyInside) && this.ruleOn(rr, frame)) this.add(rr.name, rr.value);
+      if (wins) for (const rr of this.project.rewards) if (rr.type === 'goalEnter' && this.begins(`enter ${rr.id} ${z.o.id}`, rr.jointId ? has(rr.jointId) : anyInside) && this.ruleOn(rr, frame)) this.add(rr, rr.value);
       if (!active) { z.inside = false; continue; }
       const entered = anyInside && !z.inside;
       z.inside = anyInside;
       switch (zp.role) {
         case 'goal': case 'finish':
           if (entered && !z.done) {
-            z.done = true; this.add(z.o.name, zp.value);
+            z.done = true; this.add(z.o, zp.value);
             this.events.push({ kind: 'goal', p, targetId: z.o.id });
             if (zp.endEpisode && F.goalEnds) { this.addReward('completionTime', 1 - this.t / this.T); this.finish('Reached goal', true, true); return; }
           }
           break;
         case 'hazard':
-          if (entered) { this.add(z.o.name, zp.value); this.addReward('hazardTouch', 1); if (zp.endEpisode && F.hazardEnds) { this.finish('Hit hazard', false); return; } }
+          if (entered) { this.add(z.o, zp.value); this.addReward('hazardTouch', 1); if (zp.endEpisode && F.hazardEnds) { this.finish('Hit hazard', false); return; } }
           break;
-        case 'reward': case 'penalty': if (anyInside) this.add(z.o.name, zp.value * dt); break;
+        case 'reward': case 'penalty': if (anyInside) this.add(z.o, zp.value * dt); break;
         case 'boundary':
           if (zp.shape === 'polygon' || zp.shape === 'box' || zp.shape === 'sphere') {
-            if (!anyInside && !z.touched) { z.touched = true; this.add(z.o.name, zp.value); this.addReward('boundaryLeave', 1); if (F.boundaryEnds) { this.finish('Left boundary', false); return; } }
+            if (!anyInside && !z.touched) { z.touched = true; this.add(z.o, zp.value); this.addReward('boundaryLeave', 1); if (F.boundaryEnds) { this.finish('Left boundary', false); return; } }
           }
           break;
         case 'path': {
@@ -670,8 +674,8 @@ export class Sim {
           const prev = this.prevArc.get(z.o.id) ?? info.arc, on = info.dist <= zp.pathWidth / 2; // the width is drawn half to each side
           if (on) {
             const d = info.arc - prev;
-            for (const rr of this.project.rewards) if (rr.type === 'pathProgress' && this.ruleOn(rr, frame) && (!rr.targetId || rr.targetId === z.o.id)) this.add(rr.name, rr.value * d);
-            if (zp.value) this.add(z.o.name, zp.value * d);
+            for (const rr of this.project.rewards) if (rr.type === 'pathProgress' && this.ruleOn(rr, frame) && (!rr.targetId || rr.targetId === z.o.id)) this.add(rr, rr.value * d);
+            if (zp.value) this.add(z.o, zp.value * d);
             this.prevArc.set(z.o.id, info.arc);
           }
           if (info.arc >= info.total * 0.98 && on && !z.done) {
@@ -695,20 +699,20 @@ export class Sim {
         case 'targetDistance': {
           const tp = this.targetPoint(rr.targetId); if (!tp) break;
           const d = rr.height ? v3.dist(tp, bp) : Math.hypot(tp[0] - bp[0], tp[2] - bp[2]), prev = this.prevDist.get(rr.id) ?? d;
-          this.prevDist.set(rr.id, d); this.add(rr.name, rr.value * (prev - d));
+          this.prevDist.set(rr.id, d); this.add(rr, rr.value * (prev - d));
           break;
         }
-        case 'velocity': { const s = rr.axis === 'forward' ? v3.dot(bv, fwd) : bv['xyz'.indexOf(rr.axis)]; this.add(rr.name, rr.value * s * dt); break; }
-        case 'stability': { const w = this.bodies.get(rr.jointId ?? this.rootId())!.angvel(); this.add(rr.name, rr.value * (1 - clamp(Math.hypot(w.x, w.y, w.z) / 5, 0, 1)) * dt); break; }
-        case 'upright': this.add(rr.name, rr.value * Math.max(0, quat.rotate(bq, [0, 1, 0])[1]) * dt); break;
-        case 'groundContact': this.add(rr.name, rr.value * (rr.jointId ? (this.touchingEnv(rr.jointId) ? 1 : 0) : contacts() / Math.max(1, this.bodies.size)) * dt); break;
-        case 'energy': this.add(rr.name, rr.value * this.energy); break;
-        case 'survival': this.add(rr.name, rr.value * dt); break;
+        case 'velocity': { const s = rr.axis === 'forward' ? v3.dot(bv, fwd) : bv['xyz'.indexOf(rr.axis)]; this.add(rr, rr.value * s * dt); break; }
+        case 'stability': { const w = this.bodies.get(rr.jointId ?? this.rootId())!.angvel(); this.add(rr, rr.value * (1 - clamp(Math.hypot(w.x, w.y, w.z) / 5, 0, 1)) * dt); break; }
+        case 'upright': this.add(rr, rr.value * Math.max(0, quat.rotate(bq, [0, 1, 0])[1]) * dt); break;
+        case 'groundContact': this.add(rr, rr.value * (rr.jointId ? (this.touchingEnv(rr.jointId) ? 1 : 0) : contacts() / Math.max(1, this.bodies.size)) * dt); break;
+        case 'energy': this.add(rr, rr.value * this.energy); break;
+        case 'survival': this.add(rr, rr.value * dt); break;
         case 'formula': {
           const fn = this.exprs.get(rr.id); if (!fn) break;
           const tp = this.targetPoint(rr.targetId);
           const vars = { x: p[0] - this.spawnP[0], y: p[1], z: p[2] - this.spawnP[2], vx: v[0], vy: v[1], vz: v[2], speed: v3.len(v), height: p[1], upright: up[1], energy: this.energy, t: this.t, dt, dist: tp ? v3.dist(tp, p) : 0, progress: [...this.prevArc.values()][0] ?? 0, contacts: contacts(), collisions: this.collisions };
-          this.add(rr.name, rr.value * fn(vars) * dt);
+          this.add(rr, rr.value * fn(vars) * dt);
           break;
         }
       }
@@ -736,6 +740,15 @@ export class Sim {
   dispose() { this.eq.free(); this.world.free(); }
 }
 
+/** What every rule and zone is called in a breakdown: its own name, and a number when others have the same one. */
+export function payNames(p: Project): Map<string, string> {
+  const names = new Map<string, string>(), used = new Set<string>();
+  for (const x of [...p.rewards, ...p.objects.filter(o => o.zone)]) {
+    let name = x.name; for (let k = 2; used.has(name); k++) name = `${x.name} (${k})`;
+    used.add(name); names.set(x.id, name);
+  }
+  return names;
+}
 const vec = (v: Vec3) => ({ x: v[0], y: v[1], z: v[2] });
 const qrot = (q: Quat) => ({ x: q[0], y: q[1], z: q[2], w: q[3] });
 function boundsOf(V: Vec3[]) {

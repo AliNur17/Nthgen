@@ -64,7 +64,7 @@ export class TrainController {
   /** Individuals to watch, replaying the exact episode seed they were evaluated with. */
   watchItems(which: Watched): WatchItem[] {
     const g = this.session.lastGeneration;
-    const gen = this.session.stats.at(-1)?.gen ?? 0; // the generation these came from; session.gen is already the next one
+    const gen = (this.session.stats.at(-1)?.gen ?? 0) + 1; // the generation these came from, counted from 1
     const item = (x: Individual, label: string): WatchItem => ({ genome: x.genome, seed: x.seed, label, score: x.result.fitness, gen, config: this.session.cfg });
     if (which === 'champion') { const c = this.session.champion; return c ? [item(c, 'Champion')] : []; }
     if (!g.length) return [];
@@ -133,7 +133,7 @@ export class TrainPanel {
     const last = s.stats[s.stats.length - 1], watching = this.shown = this.tc.watching;
     const upd = (label: string, fn: () => void) => guard(() => store.commit(label, fn));
     patch(this.el,
-      !running && !s.gen ? '' : h('div', { class: 'status-strip' }, h('span', { class: 'state ' + st }, st), h('span', {}, running || s.gen ? `Generation ${s.gen}${own.generations ? ' / ' + own.generations : ''}` : 'Not started'), h('span', { class: 'spacer' }), running ? h('span', { style: 'color:var(--text-2)' }, s.workerCount ? `${s.workerCount} workers` : 'main thread') : null),
+      !running && !s.gen ? '' : h('div', { class: 'status-strip' }, h('span', { class: 'state ' + st }, st), h('span', {}, running || s.gen ? `Generation ${s.shownGen}${own.generations ? ' / ' + own.generations : ''}` : 'Not started'), h('span', { class: 'spacer' }), running ? h('span', { style: 'color:var(--text-2)' }, s.workerCount ? `${s.workerCount} workers` : 'main thread') : null),
       h('div', { class: 'pad' },
         st === 'error' ? note(s.error, 'error') : null,
         // one main button; what can be done with the result comes below the result
@@ -141,7 +141,7 @@ export class TrainPanel {
           !running ? btn(s.gen ? 'Restart' : 'Start', () => guard(() => this.tc.start(false)), { key: 'run', icon: 'play', cls: 'primary', title: 'Start training from scratch (or from the agent’s saved brain).' }) : st === 'running' ? btn('Pause', () => s.pause(), { key: 'run', icon: 'pause', cls: 'primary' }) : btn('Resume', () => s.resume(), { key: 'run', icon: 'play', cls: 'primary' }),
           running && btn('Stop', () => s.stop(), { icon: 'stop' })),
         last ? null : h('p', { class: 'sec-help', style: 'padding:0' }, (running ? 'The first results appear after one generation. ' : 'Press Start. ') + 'Each generation, every brain in the population runs one episode and gets a fitness score; the best are kept and varied to form the next generation.'),
-        s.stats.length ? lineChart('Fitness', [{ name: 'Best', values: s.stats.map(x => x.best), slot: 0 }, { name: 'Average', values: s.stats.map(x => x.avg), slot: 1 }, { name: 'Worst', values: s.stats.map(x => x.worst), slot: 2 }], { xLabel: 'Generation', height: 140 }) : null,
+        s.stats.length ? lineChart('Fitness', [{ name: 'Best', values: s.stats.map(x => x.best), slot: 0 }, { name: 'Average', values: s.stats.map(x => x.avg), slot: 1 }, { name: 'Worst', values: s.stats.map(x => x.worst), slot: 2 }], { xLabel: 'Generation', xOffset: 1, height: 140 }) : null,
         last ? this.values(last) : null,
         last && last.ms / Math.max(1, own.populationSize) > 400 ? note(`Each episode takes ~${(last.ms / own.populationSize / 1000 * Math.max(1, s.workerCount)).toFixed(1)}s of CPU. Shorter episodes, fewer rays or a lower physics rate will train faster.`, 'warn') : null,
         !s.lastGeneration.length && !s.champion ? null : h('div', { class: 'watch-row' }, h('span', { class: 'field-label' }, 'Watch'),

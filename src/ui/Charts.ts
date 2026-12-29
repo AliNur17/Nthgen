@@ -65,13 +65,14 @@ export function lineChart(title: string, series: Series[], opts: { height?: numb
       const tx = s('text', { x: L - 4, y: Y(t) + 4, 'text-anchor': 'end' }); tx.textContent = fmt(t); tx.setAttribute('class', 'axis-t'); svg.append(tx);
     }
     const xt = s('text', { x: W - R, y: H - 4, 'text-anchor': 'end', class: 'axis-t' }); xt.textContent = `${opts.xLabel ?? ''} ${n - 1 + (opts.xOffset ?? 0)}`; svg.append(xt);
-    const x0t = s('text', { x: L, y: H - 4, class: 'axis-t' }); x0t.textContent = String(opts.xOffset ?? 0); svg.append(x0t);
+    if (n > 1) { const x0t = s('text', { x: L, y: H - 4, class: 'axis-t' }); x0t.textContent = String(opts.xOffset ?? 0); svg.append(x0t); }
     if (opts.marker !== undefined && opts.marker >= 0 && opts.marker < n) svg.append(s('line', { x1: X(opts.marker), x2: X(opts.marker), y1: T, y2: H - B, stroke: 'var(--text-2)', 'stroke-width': 1, 'stroke-dasharray': '3 3' }));
     // every line is named at its end; crowded labels move apart, with a tick in the line's colour
     const ends: { y: number; x: Series }[] = [];
     for (const x of series) {
       const d = x.values.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
       svg.append(s('path', { d, fill: 'none', stroke: stroke(x), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': x.dash ? 'butt' : 'round', ...(x.dash ? { 'stroke-dasharray': x.dash } : {}) }));
+      if (x.values.length === 1 && Number.isFinite(x.values[0])) svg.append(s('circle', { class: 'only', cx: X(0), cy: Y(x.values[0]), r: 3.5, fill: stroke(x) })); // a line of one value has no length
       const v = x.values[x.values.length - 1];
       if (Number.isFinite(v)) ends.push({ y: Y(v), x });
     }

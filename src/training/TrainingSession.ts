@@ -7,7 +7,7 @@ import { brainShape } from '../agents/AgentIO';
 import { evaluate, spawnJitter, type EpisodeResult } from './Episode';
 import { initPhysics } from '../physics/Sim';
 
-export type TrainState = 'idle' | 'running' | 'paused' | 'stopped' | 'error';
+export type TrainState = 'idle' | 'running' | 'paused' | 'stopped' | 'finished' | 'error';
 export interface Individual { genome: Genome; result: EpisodeResult; seed: number }
 
 export class TrainingSession {
@@ -29,6 +29,8 @@ export class TrainingSession {
   private skipRequested = false;
 
   get running() { return this.state === 'running'; }
+  /** The generation to name, counted from 1: the one in progress, else the last that finished. */
+  get shownGen() { return this.gen + (this.state === 'running' || this.state === 'paused' ? 1 : 0); }
 
   start(project: Project, seed?: Genome | null) {
     this.stopWorkers();
@@ -86,7 +88,7 @@ export class TrainingSession {
 
   private runGeneration() {
     if (this.state !== 'running') return;
-    if (this.cfg.generations > 0 && this.gen >= this.cfg.generations) { this.state = 'stopped'; this.stopWorkers(); this.onUpdate(); return; }
+    if (this.cfg.generations > 0 && this.gen >= this.cfg.generations) { this.state = 'finished'; this.stopWorkers(); this.onUpdate(); return; }
     const pop = this.evolver.population, job = ++this.job, seedBase = this.seedBase(), jitter = this.jitter();
     this.pending = { results: new Array(pop.length).fill(null), left: pop.length, seedBase, t0: performance.now() };
     if (this.useWorkers && this.workers.length) {

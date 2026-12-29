@@ -16,7 +16,7 @@ const project = (cfg: Partial<TrainingConfig> = {}) => { const p = templateById(
 /** Train on the main thread (there are no workers here) until it stops by itself. */
 const trained = (p: ReturnType<typeof project>, onStart?: (s: TrainingSession) => void) => new Promise<TrainingSession>((res, rej) => {
   const s = new TrainingSession(), late = setTimeout(() => rej(new Error('training did not end')), 20000);
-  s.onUpdate = () => { if (s.state === 'stopped' || s.state === 'error') { clearTimeout(late); res(s); } };
+  s.onUpdate = () => { if (s.state === 'finished' || s.state === 'error') { clearTimeout(late); res(s); } };
   s.start(p); onStart?.(s);
 });
 
@@ -25,6 +25,7 @@ describe('a generation', () => {
     const p = project(); p.agents[0].spawn.jitter = 0.3; p.agents[0].sensors.push(Object.assign(newSensor('velocity', 'Noisy'), { noise: 0.5 }));
     const s = await trained(p);
     expect(new Set(s.lastGeneration.map(x => x.seed)).size).toBe(1);
+    expect([s.state, s.shownGen]).toEqual(['finished', 1]);
   });
   it('that is skipped at once has a tested champion, also when all scores are negative', async () => {
     const p = project({ populationSize: 200, episodeSeconds: 4 }); p.rewards = [newReward('survival', -20, 'Hurry')];

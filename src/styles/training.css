@@ -11,6 +11,7 @@
 .status-strip .state { font-weight: 700; text-transform: uppercase; letter-spacing: .6px; font-size: var(--fs-s); padding: 2px 8px; border-radius: 10px; background: var(--bg-3); }
 .status-strip .state.running { background: rgba(62,207,110,.18); color: #7fe3a2; }
 .status-strip .state.paused { background: rgba(232,197,71,.18); color: #f0d77b; }
+.status-strip .state.finished { background: rgba(76,154,255,.2); color: #a9ceff; }
 .status-strip .state.error { background: rgba(229,72,77,.2); color: #ff9a9d; }
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; }

@@ -86,10 +86,13 @@ export class TestPanel {
     store.on('sim', () => this.update());
   }
 
+  /** The panel is built anew when what it lists changes: another project can have as many actions with other names. */
+  private key() { const s = this.sim, x = s.primary!; return JSON.stringify([s.kind, s.brainLabel, s.sims.length, x.actionLabels, x.agent.joints.map(j => [j.name, j.kind, j.controlMode, j.minAngle, j.maxAngle])]); }
+
   private build() {
-    const s = this.sim, sim = s.primary!;
+    const s = this.sim;
     this.shownPaused = s.paused;
-    this.built = `${s.kind}|${s.brainLabel}|${sim.sensorLabels.length}|${sim.actionLabels.length}|${s.sims.length}`;
+    this.built = this.key();
     const speed = h('select', { 'aria-label': 'Simulation speed', style: 'width:auto' }, [0.1, 0.25, 0.5, 1, 2, 4, 8].map(v => h('option', { value: String(v), selected: v === s.speed }, `${v}×`)));
     listen(speed, 'change', e => { s.speed = +(e.currentTarget as HTMLSelectElement).value; });
     const brainSel = h('select', { 'aria-label': 'Brain', style: 'width:auto' }, ([['auto', 'Best available'], ['random', 'Random brain'], ['saved', 'Saved brain'], ['champion', 'Training champion'], ['default', 'Default outputs'], ['manual', 'Manual control']] as [BrainSource, string][]).map(([v, l]) => h('option', { value: v }, l)));
@@ -146,8 +149,9 @@ export class TestPanel {
   }
 
   private bars(el: HTMLElement, labels: string[], values: number[], signed = true, fmt = (v: number, _i: number) => v.toFixed(2), max = 1, name = (raw: string) => channelName(raw, 'out')) {
-    if (el.childElementCount !== labels.length * 3) {
-      clear(el);
+    const of = labels.join('\n');
+    if (el.dataset.of !== of || el.childElementCount !== labels.length * 3) {
+      clear(el); el.dataset.of = of;
       labels.forEach(raw => { const l = name(raw); el.append(h('span', { class: 'bl', title: l }, l), h('span', { class: 'bar' + (signed ? ' signed' : '') }, h('i')), h('span', { class: 'bv' })); });
     }
     for (let i = 0; i < labels.length; i++) {
@@ -164,8 +168,7 @@ export class TestPanel {
     if (!s.active || !s.primary) { if (this.built) say('Preview closed'); this.el.style.display = 'none'; this.caption.hidden = true; this.built = this.said = ''; return; }
     this.el.style.display = ''; this.caption.hidden = false;
     const sim = s.primary;
-    const key = `${s.kind}|${s.brainLabel}|${sim.sensorLabels.length}|${sim.actionLabels.length}|${s.sims.length}`;
-    if (key !== this.built) { this.build(); this.said = ''; } else if (s.paused !== this.shownPaused) this.build();
+    if (this.key() !== this.built) { this.build(); this.said = ''; } else if (s.paused !== this.shownPaused) this.build();
     // the title changes many times a second; screen readers hear the start, a pause and the first result
     const state = s.paused ? 'paused' : 'running', news = !this.said.includes(state) || (this.said.includes('paused') !== s.paused) ? state : sim.done && s.sims.length === 1 && !this.said.includes('ended') ? `ended: ${sim.outcome}, reward ${sim.reward.toFixed(2)}` : '';
     if (news) { say(`${s.brainLabel} ${news}`); this.said = (this.said.includes('ended') || news.startsWith('ended') ? 'ended ' : '') + state; }

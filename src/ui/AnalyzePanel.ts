@@ -2,7 +2,7 @@
 import { h, btn, guard, toast, promptDialog, note, numField, listen, patch } from './dom';
 import { store } from '../app/Store';
 import { lineChart, barChart, DASH } from './Charts';
-import { barScale, binRanges, channelName } from './chartMath';
+import { barScale, binRanges, channelName, nodeName } from './chartMath';
 import { downloadText } from '../persistence/ProjectStorage';
 import { brainShape } from '../agents/AgentIO';
 import type { AgentDef, GenerationStats, Project, SavedRun } from '../model/types';
@@ -67,8 +67,8 @@ export class AnalyzePanel {
     const names = (kind: 'in' | 'out') => cur.champion?.nodes.filter(n => n.kind === kind).map(n => n.label) ?? [], shape = { inputs: names('in'), outputs: names('out') };
     out.append(h('div', { class: 'analyze-head' },
       h('h2', {}, 'Analysis'), srcSel,
-      stats.length ? h('span', { class: 'lbl', style: 'color:var(--text-2)' }, `Generation ${g?.gen ?? 0}${this.gen < 0 ? ' (latest)' : ''}`) : null,
-      stats.length > 1 ? slider : null,
+      stats.length > 1 ? slider : null, // before its label: that changes its width, and would push the slider away under the pointer
+      stats.length ? h('span', { class: 'lbl', style: 'color:var(--text-2)' }, `Generation ${(g?.gen ?? 0) + 1}${this.gen < 0 ? ' (latest)' : ''}`) : null,
       h('span', { class: 'spacer', style: 'flex:1' }),
       btn('Export CSV', () => guard(() => { if (!stats.length) throw new Error('No data to export yet.'); downloadText(`${cur.name}.csv`, statsCSV(stats), 'text/csv'); }), { icon: 'download', cls: 'small' }),
       btn('Export JSON', () => guard(async () => { if (!stats.length) throw new Error('No data to export yet.'); downloadText(`${cur.name}.json`, JSON.stringify(cur.run ? (await withCopies({ ...p, runs: [cur.run] })).runs[0] : { name: cur.name, stats, champion: cur.champion }, null, 1)); }), { icon: 'download', cls: 'small' }),
@@ -86,18 +86,18 @@ export class AnalyzePanel {
     const rewards = barScale(Object.values(g.breakdown), Object.values(g.bestBreakdown)), bins = binRanges(g.worst, g.best, g.histogram.length);
     const sameScale = () => h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Average and best use the same scale, so bar lengths can be compared.');
     out.append(h('div', { class: 'dash' },
-      panel('span2', lineChart('Fitness per generation', [{ name: 'Best', values: fit, slot: 0 }, { name: 'Average', values: stats.map(s => s.avg), slot: 1 }, { name: 'Median', values: stats.map(s => s.median), slot: 3, color: 'var(--text-1)', dash: '4 3' }, { name: 'Worst', values: stats.map(s => s.worst), slot: 2 }], { xLabel: 'Generation', height: 190, marker: gi }),
+      panel('span2', lineChart('Fitness per generation', [{ name: 'Best', values: fit, slot: 0 }, { name: 'Average', values: stats.map(s => s.avg), slot: 1 }, { name: 'Median', values: stats.map(s => s.median), slot: 3, color: 'var(--text-1)', dash: '4 3' }, { name: 'Worst', values: stats.map(s => s.worst), slot: 2 }], { xLabel: 'Generation', xOffset: 1, height: 190, marker: gi }),
         fit.length > 15 && Math.abs(improving) < 1e-3 * Math.max(1, Math.abs(fit[fit.length - 1])) ? note('Best fitness has not improved for 10 generations. Try a larger mutation amount, a different reward, or a new seed.', 'warn') : null),
-      panel('', lineChart('Success rates (%)', [{ name: 'Survival', values: stats.map(s => s.survival * 100), slot: 0 }, { name: 'Goal reached', values: stats.map(s => s.completion * 100), slot: 1 }], { xLabel: 'Generation', marker: gi })),
-      panel('', barChart(`Fitness distribution (gen ${g.gen})`, bins.map((label, i) => ({ label, value: g.histogram[i], fmt: String(g.histogram[i]) }))),
+      panel('', lineChart('Success rates (%)', [{ name: 'Survival', values: stats.map(s => s.survival * 100), slot: 0 }, { name: 'Goal reached', values: stats.map(s => s.completion * 100), slot: 1 }], { xLabel: 'Generation', xOffset: 1, marker: gi })),
+      panel('', barChart(`Fitness distribution (gen ${g.gen + 1})`, bins.map((label, i) => ({ label, value: g.histogram[i], fmt: String(g.histogram[i]) }))),
         h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'How many individuals scored in each range.')),
-      panel('', barChart(`Average reward by rule (gen ${g.gen})`, Object.entries(g.breakdown).map(([k, v]) => ({ label: k, value: v })), { scale: rewards }), sameScale()),
-      panel('', barChart(`Best individual’s rewards (gen ${g.gen})`, Object.entries(g.bestBreakdown).map(([k, v]) => ({ label: k, value: v })), { scale: rewards }), sameScale()),
-      panel('', barChart(`How episodes ended (gen ${g.gen})`, Object.entries(g.failures).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v, fmt: String(v) })))),
-      panel('', barChart(`Action usage (gen ${g.gen})`, g.actionActivity.map((v, i) => ({ label: shape.outputs[i] ? channelName(shape.outputs[i], 'out') : `Output ${i + 1}`, value: v }))), h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Mean |output| per action. Near-zero bars are actions the population ignores.')),
-      panel('', barChart(`Sensor activity (gen ${g.gen})`, g.sensorActivity.map((v, i) => ({ label: shape.inputs[i] ? channelName(shape.inputs[i]) : `Input ${i + 1}`, value: v }))), h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Mean |reading|. A flat zero means the sensor never sees anything.')),
-      panel('', lineChart('Population diversity', [{ name: 'Diversity', values: stats.map(s => s.diversity), slot: 0 }], { xLabel: 'Generation', marker: gi }), stats.some(s => s.species > 1) ? lineChart('Species', [{ name: 'Species', values: stats.map(s => s.species), slot: 1 }], { xLabel: 'Generation', height: 100 }) : null),
-      panel('', lineChart('Generation time (s)', [{ name: 'Seconds', values: stats.map(s => s.ms / 1000), slot: 0 }], { xLabel: 'Generation', marker: gi }), lineChart('Average episode length (s)', [{ name: 'Seconds', values: stats.map(s => s.avgDuration), slot: 2 }], { xLabel: 'Generation', height: 100 })),
+      panel('', barChart(`Average reward by rule (gen ${g.gen + 1})`, Object.entries(g.breakdown).map(([k, v]) => ({ label: k, value: v })), { scale: rewards }), sameScale()),
+      panel('', barChart(`Best individual’s rewards (gen ${g.gen + 1})`, Object.entries(g.bestBreakdown).map(([k, v]) => ({ label: k, value: v })), { scale: rewards }), sameScale()),
+      panel('', barChart(`How episodes ended (gen ${g.gen + 1})`, Object.entries(g.failures).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v, fmt: String(v) })))),
+      panel('', barChart(`Action usage (gen ${g.gen + 1})`, g.actionActivity.map((v, i) => ({ label: shape.outputs[i] ? channelName(shape.outputs[i], 'out') : `Output ${i + 1}`, value: v }))), h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Mean |output| per action. Near-zero bars are actions the population ignores.')),
+      panel('', barChart(`Sensor activity (gen ${g.gen + 1})`, g.sensorActivity.map((v, i) => ({ label: shape.inputs[i] ? channelName(shape.inputs[i]) : `Input ${i + 1}`, value: v }))), h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Mean |reading|. A flat zero means the sensor never sees anything.')),
+      panel('', lineChart('Population diversity', [{ name: 'Diversity', values: stats.map(s => s.diversity), slot: 0 }], { xLabel: 'Generation', xOffset: 1, marker: gi }), stats.some(s => s.species > 1) ? lineChart('Species', [{ name: 'Species', values: stats.map(s => s.species), slot: 1 }], { xLabel: 'Generation', xOffset: 1, height: 100 }) : null),
+      panel('', lineChart('Generation time (s)', [{ name: 'Seconds', values: stats.map(s => s.ms / 1000), slot: 0 }], { xLabel: 'Generation', xOffset: 1, marker: gi }), lineChart('Average episode length (s)', [{ name: 'Seconds', values: stats.map(s => s.avgDuration), slot: 2 }], { xLabel: 'Generation', xOffset: 1, height: 100 })),
       panel('span2', this.nn.render(cur)),
       this.compareChart(),
       this.runsPanel(),
@@ -109,7 +109,7 @@ export class AnalyzePanel {
     if (runs.length < 1) return h('div', { class: 'panel short' }, h('div', { class: 'chart-title' }, h('h2', {}, 'Compare runs')), h('p', { class: 'sec-help', style: 'padding:0' }, 'Tick two or more saved runs below to overlay their best fitness.'));
     // color follows the run's position in the project's run list, so toggling others never repaints it
     const all = store.project.runs;
-    return h('div', { class: 'panel span2' }, lineChart('Best fitness: run comparison', runs.slice(0, 6).map(r => ({ name: r.name, values: r.stats.map(s => s.best), slot: all.indexOf(r) % 6, dash: DASH[all.indexOf(r) % 6] })), { xLabel: 'Generation', height: 180 }),
+    return h('div', { class: 'panel span2' }, lineChart('Best fitness: run comparison', runs.slice(0, 6).map(r => ({ name: r.name, values: r.stats.map(s => s.best), slot: all.indexOf(r) % 6, dash: DASH[all.indexOf(r) % 6] })), { xLabel: 'Generation', xOffset: 1, height: 180 }),
       runs.length > 6 ? note('Only the first six selected runs are drawn.', 'info') : null,
       new Set(runs.map(simulationOf)).size > 1 ? note('These runs were scored by different versions of the simulation, so their heights cannot be compared. The list below says which version each run used.', 'warn') : null);
   }
@@ -194,7 +194,7 @@ class NNView {
       const a = pos.get(c.from), b = pos.get(c.to); if (!a || !b) return;
       const line = sv('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: c.w >= 0 ? 'var(--chart-1)' : 'var(--neg)', 'stroke-width': i === my.sel ? 3.5 : 0.6 + 2.4 * Math.abs(c.w) / maxW, 'stroke-opacity': i === my.sel ? 1 : 0.25 + 0.6 * Math.abs(c.w) / maxW, class: 'conn' + (c.on ? '' : ' off') });
       const hit = sv('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: 'transparent', 'stroke-width': 7, class: 'conn' });
-      const t = sv('title', {}); t.textContent = `${g.nodes.find(n => n.id === c.from)?.label} → ${g.nodes.find(n => n.id === c.to)?.label}: ${c.w.toFixed(3)}${c.on ? '' : ' (disabled)'}`; hit.append(t);
+      const t = sv('title', {}); t.textContent = `${nodeName(g, c.from)} → ${nodeName(g, c.to)}: ${c.w.toFixed(3)}${c.on ? '' : ' (disabled)'}`; hit.append(t);
       hit.addEventListener('click', () => { my.sel = i; store.emit('project'); });
       svg.append(line, hit);
     });
@@ -203,7 +203,7 @@ class NNView {
       const [x, y] = pos.get(n.id)!;
       const c = sv('circle', { cx: x, cy: y, r: 5, fill: n.kind === 'in' ? 'var(--bg-3)' : n.kind === 'out' ? 'var(--bg-3)' : n.kind === 'bias' ? 'var(--line-strong)' : 'var(--bg-2)', stroke: n.kind === 'out' ? 'var(--accent)' : 'var(--text-2)', 'stroke-width': 1.2, class: 'node-c' });
       circles.set(n.id, c);
-      const tt = sv('title', {}); const label = n.kind === 'in' || n.kind === 'out' ? channelName(n.label, n.kind) : n.label; tt.textContent = `${label} (${n.kind})`; c.append(tt);
+      const tt = sv('title', {}); const label = nodeName(g, n.id); tt.textContent = label; c.append(tt);
       svg.append(c);
       if (n.kind === 'in' || n.kind === 'bias' || n.kind === 'out') { const tx = sv('text', { x: n.kind === 'out' ? x + 9 : x - 9, y: y + 4, 'text-anchor': n.kind === 'out' ? 'start' : 'end' }); const room = n.kind === 'out' ? 21 : 30; tx.textContent = label.length > room ? label.slice(0, room - 1) + '…' : label; svg.append(tx); }
     }
@@ -220,7 +220,7 @@ class NNView {
     const info = h('div', { class: 'nn-info' });
     const sc = g.conns[my.sel];
     if (sc) {
-      const from = g.nodes.find(n => n.id === sc.from)?.label, to = g.nodes.find(n => n.id === sc.to)?.label;
+      const from = nodeName(g, sc.from), to = nodeName(g, sc.to);
       info.append(h('span', {}, `${from} → ${to}`),
         numField('Weight', +sc.w.toFixed(4), v => { sc.w = Math.max(-20, Math.min(20, v)); my.dirty = true; store.emit('project'); }, { step: 0.1 }),
         btn(sc.on ? 'Disable' : 'Enable', () => { sc.on = !sc.on; my.dirty = true; store.emit('project'); }, { cls: 'small' }));
