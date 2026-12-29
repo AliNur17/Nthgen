@@ -139,6 +139,7 @@ src/
 
 - **Stack**: TypeScript, Vite, three.js for rendering, Rapier (WASM) for physics, vanilla DOM for UI (no framework).
 - **One source of truth**: the `Project` JSON in `Store`. Every edit goes through `store.commit(label, fn)`, which takes a snapshot for undo, rolls back if `fn` throws, and notifies listeners.
+- **The engine is one file**: Rapier's package carries its WebAssembly as text inside the script. `vite.config.ts` lets the served build load the same bytes as a separate file, once for the page and all training workers; the single-file build and the tests keep the text.
 - **Physics is real**: every preview, replay and training episode builds a Rapier world from the project and steps it at `physicsHz`. Training workers run the very same `Sim` code headlessly, so what you watch is what was scored.
 - **Data model**: see [docs/DATA_MODEL.md](docs/DATA_MODEL.md).
 

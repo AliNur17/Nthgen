@@ -73,7 +73,7 @@ export class TrainingSession {
   /** Finish the current generation as soon as there is a result; brains that did not run rank below all others. */
   skip() { if (this.pending) { this.skipRequested = true; this.completeIfDone(); } }
 
-  /** A worker failed to load (e.g. file:// pages block module workers): redo this generation on the main thread. */
+  /** A worker or its engine failed to load (e.g. file:// pages block module workers): redo this generation on the main thread. */
   private workerFailed() {
     if (!this.useWorkers) return;
     this.useWorkers = false; this.stopWorkers();
@@ -112,6 +112,7 @@ export class TrainingSession {
   }
 
   private onWorker(m: { type: string; job: number; offset: number; results: EpisodeResult[]; message: string }) {
+    if (m.type === 'no-engine') { this.workerFailed(); return; }
     if (m.job !== this.job || !this.pending) return;
     if (m.type === 'error') { this.state = 'error'; this.error = m.message; this.stopWorkers(); this.onUpdate(); return; }
     m.results.forEach((r, k) => { this.pending!.results[m.offset + k] = r; this.pending!.left--; });
