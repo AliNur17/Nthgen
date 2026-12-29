@@ -22,7 +22,8 @@ export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'
 
   // the skeleton
   if (!root) add(true, a.joints.length ? `“${a.name}” has no root joint.` : `“${a.name}” has no joints. Add one with the Joint tool in Rig mode.`,
-    a.joints.length ? { label: `Make “${a.joints[0].name}” the root`, run: () => { a.joints[0].parentId = null; a.joints[0].controlMode = 'free'; } } : undefined);
+    a.joints.length ? { label: `Make “${a.joints[0].name}” the root`, run: () => { a.joints[0].parentId = null; a.joints[0].controlMode = 'free'; } }
+      : { label: `Delete “${a.name}”`, run: () => { p.agents = p.agents.filter(x => x.id !== a.id); if (p.training.agentId === a.id) p.training.agentId = p.agents[0]?.id ?? null; } });
   else {
     const joined = new Set(ordered(a).map(j => j.id)), loose = a.joints.filter(j => !joined.has(j.id));
     if (loose.length) add(false, `Not connected to the root, so left out of the simulation: ${loose.map(j => `“${j.name}”`).join(', ')}.`,
@@ -56,6 +57,11 @@ export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'
       const j = a.joints.find(k => k.id === near) ?? leafJoints(a).at(-1);
       if (j) add(false, `“${o.name}” counts the root of “${a.name}”, which is fixed in place and never gets there.`, { label: `Count “${j.name}”`, run: () => { z.body = j.id; } });
     }
+  }
+  // rules belong to the project, so a copied agent is measured by rules that name a body of the original
+  for (const r of p.rewards) if (root && r.enabled && r.jointId && !a.joints.some(j => j.id === r.jointId)) {
+    const other = p.agents.flatMap(x => x.joints).find(j => j.id === r.jointId), twin = other && a.joints.find(j => j.name === other.name);
+    add(false, `The rule “${r.name}” measures ${other ? `“${other.name}” of another agent` : 'a body that is gone'}, so for “${a.name}” it uses the root.`, twin && { label: `Measure “${twin.name}” of “${a.name}”`, run: () => { r.jointId = twin.id; } });
   }
   // projects from before simulation 2 leave height out without having chosen to; `false` is a choice
   if (root) {

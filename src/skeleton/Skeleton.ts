@@ -44,11 +44,27 @@ export function deleteJoint(a: AgentDef, id: string) {
   a.joints = a.joints.filter(x => x.id !== id);
   a.parts = a.parts.filter(p => p.jointId !== id);
   for (const s of a.sensors) if (s.jointId === id) s.jointId = null;
-  for (const x of a.actions) x.jointIds = x.jointIds.filter(k => k !== id);
+  a.actions = a.actions.filter(x => { const had = x.jointIds.includes(id); if (had) x.jointIds = x.jointIds.filter(k => k !== id); return !had || x.jointIds.length > 0; }); // one that moved only this joint goes with it
+  if (a.failure.tiltJointId === id) a.failure.tiltJointId = null;
+}
+
+/** Give a joint another type. Its keys on the timeline turn along between hinge and ball. A slider counts in meters, so keys in
+ *  degrees mean nothing to it, nor the other way round: they are removed. Returns how many were. */
+export function setJointKind(p: Project, a: AgentDef, j: JointDef, kind: JointDef['kind']): number {
+  const was = j.kind, t = p.animation.tracks.find(x => x.target === `joint:${a.id}:${j.id}:angle`); if (kind === was) return 0;
+  j.kind = kind;
+  if ((kind === 'slider') !== (was === 'slider')) {
+    [j.minAngle, j.maxAngle, j.restAngle] = kind === 'slider' ? [-0.1, 0.1, 0] : [-60, 60, 0];
+    p.animation.tracks = p.animation.tracks.filter(x => x !== t); return t?.keys.length ?? 0;
+  }
+  const turn = (v: number[]) => (kind === 'ball' ? ballAngles(quat.axisAngle(j.axis, (v[0] ?? 0) * DEG)) : [quat.twist(ballQuat(v), v3.norm(j.axis)) / DEG]);
+  for (const k of t?.keys ?? []) k.value = turn(k.value).map(x => Math.round(x * 1000) / 1000 + 0);
+  return 0;
 }
 
 /** Duplicate a branch (joint + descendants + parts), optionally mirrored across agent Z (left/right). */
 export function duplicateBranch(a: AgentDef, id: string, mirrorZ: boolean): string {
+  if (!jointById(a, id)?.parentId) throw new SkeletonError(`The root joint holds “${a.name}” together, so it cannot be copied on its own. Select the agent to copy all of it.`);
   const ids = [id, ...descendants(a, id)], map = new Map<string, string>();
   for (const k of ids) map.set(k, uid());
   const mz = (p: Vec3): Vec3 => (mirrorZ ? [p[0], p[1], -p[2]] : [p[0] + 0.2, p[1], p[2]]);
@@ -59,7 +75,8 @@ export function duplicateBranch(a: AgentDef, id: string, mirrorZ: boolean): stri
     c.position = mz(j.position);
     c.pivot = j.pivot && mz(j.pivot);
     c.name = mirrorZ ? mirrorName(j.name) : j.name + ' copy';
-    if (mirrorZ) { c.axis = [-j.axis[0], -j.axis[1], j.axis[2]]; }
+    // a slider moves along its axis, the others turn around it: a mirror flips the opposite parts of the two
+    if (mirrorZ) c.axis = j.kind === 'slider' ? [j.axis[0], j.axis[1], -j.axis[2]] : [-j.axis[0], -j.axis[1], j.axis[2]];
     a.joints.push(c);
   }
   for (const p of a.parts.filter(p => ids.includes(p.jointId))) {

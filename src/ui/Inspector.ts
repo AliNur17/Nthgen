@@ -5,7 +5,7 @@ import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
 import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
 import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
-import { forwardKinematics, jointById, meshToSkeleton } from '../skeleton/Skeleton';
+import { forwardKinematics, jointById, meshToSkeleton, setJointKind } from '../skeleton/Skeleton';
 import { LIMITS, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid } from '../model/defaults';
 import { setKey, rangeMembers } from '../animation/Timeline';
 import { ops as meshOps, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
@@ -337,10 +337,10 @@ export class Inspector {
     const modeBtn = (m: ControlMode, label: string) => h('button', { class: 'btn small' + (j.controlMode === m ? ' on' : ''), 'aria-pressed': String(j.controlMode === m), onclick: () => upd('Control mode', () => { j.controlMode = m; reset(); }), title: CONTROL_HELP[m] }, ctlDot(m), label);
     const hasAction = !undrivenDofs(a).some(d => d.j.id === j.id);
     const KIND_HELP: Record<JointDef['kind'], string> = { hinge: 'Rotates about one axis, like a knee or a wheel.', ball: 'Rotates about all three axes (the parent’s X, Y and Z), like a hip or shoulder. The brain gets one action per axis.', slider: 'Moves along one axis without rotating, like a piston. Limits are in meters.' };
-    const setKind = (k: JointDef['kind']) => upd('Joint type', () => {
-      if ((k === 'slider') !== (j.kind === 'slider')) { [j.minAngle, j.maxAngle, j.restAngle] = k === 'slider' ? [-0.1, 0.1, 0] : [-60, 60, 0]; }
-      j.kind = k; reset();
-    });
+    const setKind = (k: JointDef['kind']) => {
+      let lost = 0; upd('Joint type', () => { lost = setJointKind(store.project, a, j, k); reset(); });
+      if (lost) toast(`${lost} ${lost > 1 ? 'keys' : 'key'} of “${j.name}” removed: ${lost > 1 ? 'they were' : 'it was'} in ${k === 'slider' ? 'degrees, and a slider moves in meters' : 'meters, and this joint turns in degrees'}. Undo brings ${lost > 1 ? 'them' : 'it'} back.`, 'warn');
+    };
     return [this.head('joint', isRoot ? 'root joint' : 'joint', j.name, v => upd('Rename joint', () => renameIn(a, () => { j.name = v; }))),
       section('Joint', [
         isRoot ? h('div', { class: 'sec-help', style: 'padding:0' }, 'The root joint carries the main body. Moving it moves the spawn point.') :

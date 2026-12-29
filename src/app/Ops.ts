@@ -1,12 +1,13 @@
 // Document operations: every user edit goes through here (one undo step each, errors surface as toasts).
 import { store, type Sel } from './Store';
-import type { AgentDef, LightKind, PrimitiveKind, SceneObject, Vec3, ZoneRole, SensorDef, ActionDef, RewardRule, MeshData } from '../model/types';
+import type { AgentDef, LightKind, PrimitiveKind, Project, SceneObject, Vec3, ZoneRole, SensorDef, ActionDef, RewardRule, MeshData } from '../model/types';
 import { aimRotation, LIGHT_KINDS, newAction, newAgent, newEmitter, newJoint, newObject, newPrimitive, newReward, newSensor, newZone, uid, zoneColors } from '../model/defaults';
-import { agentFromObject, deleteJoint, duplicateBranch, jointById, linkObject, reparent, rootOf } from '../skeleton/Skeleton';
+import { agentFromObject, deleteJoint, descendants, duplicateBranch, forwardKinematics, jointById, linkObject, reparent, rootOf } from '../skeleton/Skeleton';
 import { dofLabel, undrivenDofs } from '../agents/AgentIO';
 import { toast } from '../ui/dom';
 import { bounds, wallFromPolyline } from '../geometry/MeshData';
 import { hazardBox } from '../scene/SceneUtil';
+import { quat, v3 } from '../util/math';
 import { copyBranch, freePlace, moveUnder, releaseChildren, tops } from '../scene/Tree';
 import type { ImportedPart } from '../persistence/ModelImport';
 import { emitterDefaults } from '../model/defaults';
@@ -120,35 +121,32 @@ export function connectObject(objId: string, agentId: string, parentJointId: str
   return jid;
 }
 
-/** Add a child joint at a world position under the selected joint (or the agent's root). */
+/** Add a joint at a world position: under the selected joint, else under the agent's root. An agent without joints gets its root there, and without an agent a new one begins. */
 export function addJointAt(world: Vec3) {
-  const s = store.active, a = currentAgent();
-  if (!a) throw new Error('Select a joint first, or start an agent: open Add and choose New agent.');
-  const parent = s?.kind === 'joint' ? jointById(a, s.id) : rootOf(a);
-  if (!parent) throw new Error('This agent has no root joint. Open Add and choose New agent.');
-  const R = invSpawn(a, world);
-  const j = newJoint('Joint ' + a.joints.length, parent.id, R);
-  store.commit('Add joint', () => { a.joints.push(j); });
+  const s = store.active, a = currentAgent() ?? newAgent('Agent ' + (p().agents.length + 1)), parent = (s?.kind === 'joint' && jointById(a, s.id)) || rootOf(a);
+  const j = newJoint(parent ? 'Joint ' + a.joints.length : 'Root', parent?.id ?? null, [0, 0, 0]);
+  if (parent) { const f = forwardKinematics(a).get(parent.id); if (!f) throw new Error(`“${parent.name}” is not connected to the root joint.`); j.position = v3.add(parent.position, quat.rotate(quat.inv(f.q), v3.sub(world, f.p))); }
+  store.commit(parent ? 'Add joint' : 'Add agent', pr => {
+    if (!parent) a.spawn.p = [...world];
+    a.joints.push(j); if (!pr.agents.includes(a)) pr.agents.push(a);
+    pr.training.agentId ??= a.id;
+  });
   store.select({ kind: 'joint', id: j.id, agentId: a.id });
   return j;
-}
-/** World → agent rest space (root at spawn, spawn rotation undone). */
-export function invSpawn(a: AgentDef, w: Vec3): Vec3 {
-  const r = rootOf(a)?.position ?? [0, 0, 0], e = a.spawn.r.map(d => (-d * Math.PI) / 180);
-  let v: Vec3 = [w[0] - a.spawn.p[0], w[1] - a.spawn.p[1], w[2] - a.spawn.p[2]];
-  // undo XYZ euler (apply inverse in reverse order Z, Y, X)
-  const rz = (q: Vec3, t: number): Vec3 => [q[0] * Math.cos(t) - q[1] * Math.sin(t), q[0] * Math.sin(t) + q[1] * Math.cos(t), q[2]];
-  const ry = (q: Vec3, t: number): Vec3 => [q[0] * Math.cos(t) + q[2] * Math.sin(t), q[1], -q[0] * Math.sin(t) + q[2] * Math.cos(t)];
-  const rx = (q: Vec3, t: number): Vec3 => [q[0], q[1] * Math.cos(t) - q[2] * Math.sin(t), q[1] * Math.sin(t) + q[2] * Math.cos(t)];
-  v = rx(ry(rz(v, e[2]), e[1]), e[0]);
-  return [v[0] + r[0], v[1] + r[1], v[2] + r[2]];
 }
 
 /** Whether what is selected may not be changed: a locked object, or a locked agent and anything of it. */
 const isLocked = (s: Sel) => !!(s.kind === 'object' ? objectOf(s.id) : agentOf(s.kind === 'agent' ? s.id : s.agentId))?.locked;
 
+/** Take an agent out of the project, with its keys. The training goes to the next one. */
+export function removeAgent(pr: Project, id: string) {
+  pr.agents = pr.agents.filter(a => a.id !== id); pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(id));
+  if (pr.training.agentId === id) pr.training.agentId = pr.agents[0]?.id ?? null;
+}
+
 export function deleteSelection() {
-  const sel = store.selection;
+  // joints from the tips inwards: a root can go only after everything it holds
+  const size = (s: Sel) => { const a = s.kind === 'joint' ? agentOf(s.agentId) : null; return a ? descendants(a, s.id).length : 0; }, sel = [...store.selection].sort((a, b) => size(a) - size(b));
   if (!sel.length) { toast('Nothing is selected.', 'info'); return; }
   const locked = sel.filter(isLocked);
   if (locked.length === sel.length) { toast('The selection is locked. Unlock it in the Scene panel to delete.', 'warn'); return; }
@@ -160,8 +158,8 @@ export function deleteSelection() {
         releaseChildren(pr, o);
         pr.objects = pr.objects.filter(x => x.id !== s.id);
         pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(s.id));
-      } else if (s.kind === 'agent') { pr.agents = pr.agents.filter(a => a.id !== s.id); if (pr.training.agentId === s.id) pr.training.agentId = pr.agents[0]?.id ?? null; pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(s.id)); }
-      else if (s.kind === 'joint') { const a = agentOf(s.agentId), was = new Set(a?.joints.map(j => j.id)); if (a) { deleteJoint(a, s.id); a.savedBrain = null; const left = new Set(a.joints.map(j => j.id)); for (const o of pr.objects) if (o.zone?.body && o.zone.body !== 'any' && was.has(o.zone.body) && !left.has(o.zone.body)) o.zone.body = null; } pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(s.id)); }
+      } else if (s.kind === 'agent') removeAgent(pr, s.id);
+      else if (s.kind === 'joint') { const a = agentOf(s.agentId); if (a) { deleteJoint(a, s.id); a.savedBrain = null; if (!a.joints.length) removeAgent(pr, a.id); } pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(s.id)); }
       else if (s.kind === 'part') { const a = agentOf(s.agentId); if (a) a.parts = a.parts.filter(x => x.id !== s.id); }
       else if (s.kind === 'sensor') { const a = agentOf(s.agentId); if (a) { a.sensors = a.sensors.filter(x => x.id !== s.id); a.savedBrain = null; } }
       else if (s.kind === 'action') { const a = agentOf(s.agentId); if (a) { a.actions = a.actions.filter(x => x.id !== s.id); a.savedBrain = null; } }
@@ -169,6 +167,10 @@ export function deleteSelection() {
       else if (s.kind === 'range') { pr.animation.ranges = pr.animation.ranges.filter(r => r.id !== s.id); for (const o of pr.objects) if (o.rangeId === s.id) o.rangeId = null; for (const r of pr.rewards) if (r.rangeId === s.id) r.rangeId = null; for (const a of pr.agents) for (const j of a.joints) if (j.rangeId === s.id) j.rangeId = null; }
       else if (s.kind === 'marker') pr.animation.markers = pr.animation.markers.filter(m => m.id !== s.id);
     }
+    // what counted a body that is gone counts the root again
+    const gone = (id: string | null | undefined) => !!id && id !== 'any' && !pr.agents.some(a => jointById(a, id));
+    for (const o of pr.objects) if (gone(o.zone?.body)) o.zone!.body = null;
+    for (const r of pr.rewards) if (gone(r.jointId)) r.jointId = null;
   });
   store.select(null);
 }
@@ -184,7 +186,7 @@ export function duplicateSelection() {
     }
     for (const s of sel) {
       if (s.kind === 'agent') { const a = agentOf(s.id); if (!a) continue; const c = cloneAgent(a); c.locked = false; c.spawn.p = [a.spawn.p[0], a.spawn.p[1], a.spawn.p[2] + 1.5]; pr.agents.push(c); out.push({ kind: 'agent', id: c.id }); }
-      else if (s.kind === 'joint') { const a = agentOf(s.agentId)!; const id = duplicateBranch(a, s.id, false); a.savedBrain = null; out.push({ kind: 'joint', id, agentId: a.id }); }
+      else if (s.kind === 'joint') { const a = agentOf(s.agentId)!; if (sel.some(x => x.id === a.id || (x.kind === 'joint' && descendants(a, x.id).includes(s.id)))) continue; const id = duplicateBranch(a, s.id, false); a.savedBrain = null; out.push({ kind: 'joint', id, agentId: a.id }); }
     }
   });
   if (out.length) { store.selection = out; store.emit('selection'); }
@@ -198,6 +200,7 @@ export function cloneAgent(a: AgentDef): AgentDef {
   for (const pt of c.parts) { pt.id = uid(); pt.jointId = map.get(pt.jointId)!; }
   for (const s of c.sensors) { s.id = uid(); s.jointId = s.jointId ? map.get(s.jointId) ?? null : null; }
   for (const x of c.actions) { x.id = uid(); x.jointIds = x.jointIds.map(k => map.get(k) ?? k); }
+  c.failure.tiltJointId = map.get(c.failure.tiltJointId ?? '') ?? null;
   return c;
 }
 

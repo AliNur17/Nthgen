@@ -703,7 +703,7 @@ export class Sim {
           break;
         }
         case 'velocity': { const s = rr.axis === 'forward' ? v3.dot(bv, fwd) : bv['xyz'.indexOf(rr.axis)]; this.add(rr, rr.value * s * dt); break; }
-        case 'stability': { const w = this.bodies.get(rr.jointId ?? this.rootId())!.angvel(); this.add(rr, rr.value * (1 - clamp(Math.hypot(w.x, w.y, w.z) / 5, 0, 1)) * dt); break; }
+        case 'stability': { const w = (this.bodies.get(rr.jointId ?? this.rootId()) ?? this.rootBody()).angvel(); this.add(rr, rr.value * (1 - clamp(Math.hypot(w.x, w.y, w.z) / 5, 0, 1)) * dt); break; }
         case 'upright': this.add(rr, rr.value * Math.max(0, quat.rotate(bq, [0, 1, 0])[1]) * dt); break;
         case 'groundContact': this.add(rr, rr.value * (rr.jointId ? (this.touchingEnv(rr.jointId) ? 1 : 0) : contacts() / Math.max(1, this.bodies.size)) * dt); break;
         case 'energy': this.add(rr, rr.value * this.energy); break;

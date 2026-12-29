@@ -231,8 +231,8 @@ export class Viewport {
   /** Orbit by a pointer movement in pixels (the axis ball). */
   orbitBy(dx: number, dy: number) { this.fly = null; this.leaveAxisView(); this.controls.rotateLeft(dx * 0.015); this.controls.rotateUp(dy * 0.015); }
 
-  private pose(): Pose { return { p: this.camera.position.toArray() as Vec3, target: this.controls.target.toArray() as Vec3 }; }
-  private place({ p, target }: Pose) { this.request(); this.camera.position.set(...p); this.controls.target.set(...target); this.camera.lookAt(this.controls.target); }
+  pose(): Pose { return { p: this.camera.position.toArray() as Vec3, target: this.controls.target.toArray() as Vec3 }; }
+  private place({ p, target }: Pose) { this.request(); this.camera.position.set(...p); this.controls.target.set(...target); this.camera.lookAt(this.controls.target); this.camera.updateMatrixWorld(); } // clicks are looked up with this matrix, also when no frame follows
   /** Drop what is left of the orbit damping. */
   private stopDamping() {
     const at = this.pose(), damping = this.controls.enableDamping;

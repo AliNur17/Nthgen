@@ -187,7 +187,10 @@ export class Tools {
   /** New joints go on the camera-facing plane through the parent joint. */
   private jointPlanePoint(e: PointerEvent): Vec3 | null {
     const a = Ops.currentAgent();
-    if (!a) { toast('Click an object to make it the first body, or add one with Add → New agent.', 'warn'); return null; }
+    if (!a?.joints.length) { // the first joint of all: half a meter above the ground, or level with the middle of the view when the click is not on the ground nearby
+      const mid = this.vp.pose().target, low = this.vp.planePoint(e, 'top', [0, 0.5, 0]);
+      return low && v3.dist(low, mid) < 15 ? low : this.vp.planePoint(e, 'camera', mid);
+    }
     const s = store.active, fk = forwardKinematics(a);
     const par = s?.kind === 'joint' && fk.get(s.id) ? fk.get(s.id)! : fk.values().next().value;
     return this.vp.planePoint(e, 'camera', par?.p ?? a.spawn.p);
