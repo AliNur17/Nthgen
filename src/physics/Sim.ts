@@ -395,13 +395,14 @@ export class Sim {
     if (s.on && !on) s.end = this.t;
     s.on = on; return starts;
   }
-  targetPoint(targetId: string | null): Vec3 | null {
+  targetPoint(targetId: string | null): Vec3 | null { return this.target(targetId)?.p ?? null; }
+  target(targetId: string | null): { name: string; p: Vec3 } | null {
     const o = findObject(this.project, targetId);
-    if (o) return this.placeOf(o);
+    if (o) return { name: o.name, p: this.placeOf(o) };
     const goals = this.zones.filter(z => z.o.zone!.role === 'goal' || z.o.zone!.role === 'finish');
     if (!goals.length) return null;
     const p = this.rootPos();
-    return goals.map(z => zoneCenter(z.o.zone!, z.tf)).sort((a, b) => v3.dist(a, p) - v3.dist(b, p))[0];
+    return goals.map(z => ({ name: z.o.name, p: zoneCenter(z.o.zone!, z.tf) })).sort((a, b) => v3.dist(a.p, p) - v3.dist(b.p, p))[0];
   }
 
   // ---------------- sensors ----------------

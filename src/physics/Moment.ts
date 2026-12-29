@@ -128,7 +128,8 @@ export function sensorMarks(sim: Sim, s: SensorDef): Mark[] {
 /** What a rule looks at, with what it has paid so far and what it pays per second. */
 export function ruleMarks(sim: Sim, r: RewardRule, perSecond?: number): Mark[] {
   const of = r.id, p = sim.bodyPos(r.jointId), q = sim.bodyQuat(r.jointId), root = sim.rootPos(), name = sim.names.get(r.id) ?? r.name, total = sim.breakdown[name] ?? 0;
-  const says = `${name}: ${signed(total)}${perSecond === undefined ? '' : ` (${signed(perSecond)} per s)`}`;
+  const aim = r.type === 'targetDistance' || (r.type === 'pathProgress' && r.targetId) ? sim.target(r.targetId)?.name : undefined, way = aim ? `, to ${aim}` : r.type === 'velocity' && r.axis !== 'forward' ? `, along ${r.axis.toUpperCase()}` : '';
+  const says = `${name}: ${signed(total)}${perSecond === undefined ? '' : ` (${signed(perSecond)} per s)`}${way}`;
   const zone = (role: string) => { const z = sim.zones.filter(x => x.o.zone!.role === role).map(x => x.tf.p).sort((a, b) => v3.dist(a, p) - v3.dist(b, p))[0]; return z ?? null; };
   const marks = ((): Mark[] => {
     switch (r.type) {

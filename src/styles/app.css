@@ -267,6 +267,9 @@ body:has(.caption:not([hidden])) .toasts { top: calc(var(--top, 40px) + 84px); }
 .legend-row:hover { background: var(--bg-3); } .legend-row[aria-pressed=true] { background: var(--accent-soft); color: var(--text-0); } .legend-row i { height: 3px; border-radius: 2px; } .legend-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .legend-row b { font: var(--fs-s) var(--mono); }
 .breakdown { font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
 .breakdown div { display: flex; justify-content: space-between; padding: 1px 0; }
+.breakdown .rule:hover { background: var(--bg-3); }
+.breakdown small { margin-left: 3px; font-size: inherit; color: var(--text-2); }
+.breakdown .zero { color: var(--text-2); }
 .breakdown .neg { color: var(--err-text); }
 .breakdown .total { border-top: 1px solid var(--line-strong); margin-top: 3px; padding-top: 3px; font-weight: 700; color: var(--text-0); }
 

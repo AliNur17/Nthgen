@@ -254,7 +254,8 @@ export class Viewport {
   restoreCamera() { this.flyTo(this.store.project.editor.camera, undefined, true, true); }
 
   private followAgent(dt: number): boolean {
-    const s = this.sims[0], want: Vec3 = s && this.follow ? v3.sub(this.runRoot(), this.followFrom) : [0, 0, 0]; want[1] = 0;
+    const s = this.sims[0], want: Vec3 = s && this.follow ? v3.sub(this.runRoot(), this.followFrom) : [0, 0, 0];
+    want[1] = Math.max(0, want[1] - 0.15 * this.camera.position.distanceTo(this.controls.target)); // up only when it climbs: a hop must not rock the view
     const left = v3.sub(want, this.followOff), move = v3.mul(left, s && Math.hypot(...left) > 1e-3 ? 1 - Math.exp(-dt * 6) : 1); // back at once when the run stops
     if (Math.hypot(...move) < 1e-5) return false;
     this.followOff = v3.add(this.followOff, move);
@@ -706,14 +707,14 @@ export class Viewport {
       let row = 0;
       for (const k of m.marks) {
         const sensor = sensors.has(k.of); let v = seen.get(k.of);
-        if (!v) { const strong = this.strong(k.of); seen.set(k.of, v = [shows(sensor ? o.sensors : o.rewards, strong), strong]); }
+        if (!v) { const strong = this.strong(k.of); seen.set(k.of, v = [shows(sensor ? o.sensors : o.rewards, strong) || this.store.hover?.id === k.of, strong]); } // what is pointed at is always shown
         const [show, strong] = v; if (!show) continue;
         if (casts.has(k.of)) { rays.push({ mark: k, color: k.on ? 0xff5a4d : 0x40d9bf, strength: strong ? 1 : 0.5 }); continue; }
         const drawn = strong || !k.quiet;
         if (drawn && (k.to || !k.quiet || k.on)) all.push({ mark: k, color: sensor ? 0x38d1c4 : k.low ? 0xff5a4d : 0x3ecf6e, strength: (strong ? 1 : 0.6) * (k.on || k.to ? 1 : 0.4), dashed: !sensor && !!k.to && !k.arrow });
         if (!k.text) continue;
         if (sensor) { if (drawn) labels.push({ at: k.to ?? k.from, text: k.text, rank: strong ? 3 : 1 }); }
-        else if (strong || (row < 6 && Math.abs(m.breakdown[k.text.slice(0, k.text.lastIndexOf(':'))] ?? 0) > 0.005)) labels.push({ at: [m.root[0], top + 0.15, m.root[2]], text: k.text, rank: strong ? 4 : 2, shift: [0, -16 - 24 * row++] }); // a list above the agent
+        else if (strong || (row < 6 && Math.abs(m.breakdown[this.sims[0].sim.names.get(k.of) ?? ''] ?? 0) > 0.005)) labels.push({ at: [m.root[0], top + 0.15, m.root[2]], text: k.text, rank: strong ? 4 : 2, shift: [0, -16 - 24 * row++] }); // a list above the agent
       }
       if (o.collision || o.limits) for (const k of limitMarks(a, m)) {
         const strong = this.strong(k.of); if (!o.collision && !shows(o.limits, strong)) continue;

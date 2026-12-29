@@ -6,6 +6,7 @@ import { sensorCard, actionCard, rewardCard, issueNotes, SENSOR_HELP, ACTION_HEL
 import { channelName } from './chartMath';
 import { EpisodePlot } from './EpisodePlot';
 import { setupIssues } from '../agents/Setup';
+import type { Sim } from '../physics/Sim';
 import { brainShape, dofCount, dofLabel, jointDofs, undrivenDofs } from '../agents/AgentIO';
 import { LIMITS } from '../model/defaults';
 import type { SimController, BrainSource } from '../app/SimController';
@@ -125,6 +126,25 @@ export class TestPanel {
       ));
   }
 
+  private paid = '';
+  /** What each rule has paid, also those that have not paid yet, and zones once they have. The rows stay while their numbers change, so that pointing at one keeps its rule marked in the view. */
+  private showBreakdown(paid: Record<string, number>, total: number, { names, project }: Sim) {
+    const el = this.live.breakdown, rules = project.rewards.filter(r => r.enabled).map(r => ({ id: r.id, name: names.get(r.id) ?? r.name, weight: r.value })), known = new Set(rules.map(r => r.name));
+    const rows: { id?: string; name: string; weight?: number }[] = [...rules, ...Object.keys(paid).filter(n => !known.has(n)).map(name => ({ id: [...names].find(n => n[1] === name)?.[0], name }))], which = JSON.stringify(rows);
+    if (which !== this.paid) {
+      this.paid = which; if (el.matches(':hover')) store.setHover(null);
+      clear(el);
+      if (!rows.length) el.append(h('div', { style: 'color:var(--text-2)' }, 'No reward yet'));
+      for (const { id, name, weight } of rows) {
+        const zone = weight === undefined;
+        el.append(h('div', id ? { class: 'rule', title: zone ? 'Point here to find this zone in the view' : 'Point here to see in the view what this rule measures', onmouseenter: () => store.setHover({ kind: zone ? 'object' : 'reward', id }), onmouseleave: () => store.setHover(null) } : {}, h('span', {}, name, zone ? null : ' ', zone ? null : h('small', { title: 'Weight of this rule' }, `× ${+weight.toFixed(3)}`.replace('-', '−'))), h('span', {})));
+      }
+      el.append(h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {})));
+    }
+    rows.forEach(({ name }, i) => { const v = paid[name] ?? 0, n = el.children[i].children[1]; n.className = !v ? 'zero' : v > 0 ? 'pos' : 'neg'; n.textContent = (v > 0 ? '+' : '') + v.toFixed(2); });
+    el.lastElementChild!.children[1].textContent = total.toFixed(2);
+  }
+
   private manualSliders() {
     const s = this.sim, sim = s.primary!;
     return h('div', { style: 'display:grid;gap:2px' }, sim.actionLabels.map((l, i) => {
@@ -188,11 +208,7 @@ export class TestPanel {
       ? `${sim.t.toFixed(1)} s · ${done} of ${s.sims.length} finished · best so far ${Math.max(...s.sims.map(x => x.reward)).toFixed(2)}`
       : `${m.t.toFixed(1)} of ${sim.T} s · reward ${m.reward.toFixed(2)}${s.watchScore === null ? '' : ` (${s.watchScore.toFixed(2)} in training)`}${s.lookingBack ? ' · looking back' : sim.done ? ` · ${sim.outcome}` : s.paused ? ' · paused' : ''}`;
     if (s.sims.length !== 1) return;
-    const bd = Object.entries(m.breakdown);
-    clear(this.live.breakdown);
-    if (!bd.length) this.live.breakdown.append(h('div', { style: 'color:var(--text-2)' }, 'No reward yet'));
-    for (const [k, v] of bd) this.live.breakdown.append(h('div', {}, h('span', {}, k), h('span', { class: v >= 0 ? 'pos' : 'neg' }, (v >= 0 ? '+' : '') + v.toFixed(2))));
-    this.live.breakdown.append(h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {}, m.reward.toFixed(2))));
+    this.showBreakdown(m.breakdown, m.reward, sim);
     const at = s.tape.shown; if (!at) return;
     if (s.brainLabel !== 'Manual control') this.bars(this.live.actions, sim.actionLabels, at.actions);
     this.bars(this.live.sensors, sim.sensorLabels, at.sensors, true, undefined, 1, channelName);
