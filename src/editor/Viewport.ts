@@ -732,6 +732,7 @@ export class Viewport {
     this.raycaster.setFromCamera(this.ndc(ev), this.camera);
     const n = plane === 'front' ? new THREE.Vector3(0, 0, 1) : plane === 'side' ? new THREE.Vector3(1, 0, 0) : plane === 'camera' ? this.camera.getWorldDirection(new THREE.Vector3()).negate() : new THREE.Vector3(0, 1, 0);
     const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, plane === 'ground' ? new THREE.Vector3(0, through[1] * 0, 0) : v3t(through));
+    if (Math.abs(this.raycaster.ray.direction.dot(n)) < 1e-3) return null; // seen edge-on: the point would be anywhere
     const out = new THREE.Vector3();
     return this.raycaster.ray.intersectPlane(pl, out) ? (out.toArray() as Vec3) : null;
   }
@@ -775,7 +776,7 @@ export class Viewport {
       },
     }, [ev.clientX - r.left, ev.clientY - r.top], isTouch() ? 22 : 12);
     if (hit) return hit;
-    const p = this.surfacePoint(ev); return p && { p, kind: 'surface' };
+    const p = this.surfacePoint(ev) ?? this.planePoint(ev, 'camera', this.controls.target.toArray() as Vec3); return p && { p, kind: 'surface' }; // in a front or side view: on a plane that faces the viewer
   }
   /** Meters per pixel at a point. */
   perPixel(p: Vec3) { const c = this.camera, h = this.renderer.domElement.clientHeight || 1; return c instanceof THREE.OrthographicCamera ? (c.top - c.bottom) / c.zoom / h : 2 * c.position.distanceTo(v3t(p)) * Math.tan((c as THREE.PerspectiveCamera).fov * DEG / 2) / (c as THREE.PerspectiveCamera).zoom / h; }

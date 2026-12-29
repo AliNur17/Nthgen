@@ -293,7 +293,9 @@ export function modal(title: string, body: Child[], buttons: { label: string; cl
   const release = holdKeys(dlg, () => { if (!opts.mustChoose) close(); }, e => {
     if (e.key !== 'Enter' || !opts.form || !(e.target as HTMLElement).matches('input:not([type=checkbox])')) return;
     e.preventDefault(); e.stopPropagation(); // or the same press would go on to the button that gets the focus back
-    if (!e.repeat) dlg.querySelector<HTMLElement>('.modal-foot .primary')?.click();
+    if (e.repeat) return;
+    (e.target as HTMLElement).blur(); // a field hands over what was typed when it is left
+    dlg.querySelector<HTMLElement>('.modal-foot .primary')?.click();
   });
   document.body.appendChild(back);
   setTimeout(() => (dlg.contains(document.activeElement) ? null : dlg.querySelector<HTMLElement>('input, select, .primary') ?? dlg.querySelector<HTMLElement>('button'))?.focus(), 0);
