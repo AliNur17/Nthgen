@@ -4,6 +4,7 @@ import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
 import { sensorCard, actionCard, rewardCard, issueNotes, SENSOR_HELP, ACTION_HELP, REWARD_HELP } from './Cards';
 import { channelName } from './chartMath';
+import { EpisodePlot } from './EpisodePlot';
 import { setupIssues } from '../agents/Setup';
 import { brainShape, dofCount, dofLabel, jointDofs, undrivenDofs } from '../agents/AgentIO';
 import { LIMITS } from '../model/defaults';
@@ -82,7 +83,11 @@ export class TestPanel {
   private said = '';
   private live = { sensors: h('div', { class: 'bars' }), actions: h('div', { class: 'bars' }), joints: h('div', { class: 'bars' }), breakdown: h('div', { class: 'breakdown' }) };
   private last = 0;
+  readonly plot: EpisodePlot;
+  /** Where the plot is unless it is shown large. */
+  readonly slot = h('div', {});
   constructor(private sim: SimController) {
+    this.plot = new EpisodePlot(sim); this.slot.append(this.plot.el);
     store.on('sim', () => this.update());
   }
 
@@ -105,11 +110,12 @@ export class TestPanel {
       h('div', { style: 'padding:6px 10px;display:grid;gap:6px' },
         h('div', { class: 'btn-row' },
           btn('', () => s.togglePause(), { icon: s.paused ? 'play' : 'pause', iconOnly: true, title: 'Play / pause (Space)', cls: 'small' }),
+          s.single ? btn('', () => s.stepBack(), { icon: 'stepb', iconOnly: true, title: 'Step back', cls: 'small' }) : null,
           btn('', () => s.stepOnce(), { icon: 'stepf', iconOnly: true, title: 'Step one physics tick', cls: 'small' }),
           btn('', () => s.restart(), { icon: 'sync', iconOnly: true, title: 'Restart episode', cls: 'small' }),
           btn('', () => s.stop(), { icon: 'stop', iconOnly: true, title: 'Stop', cls: 'small' }),
           speed, s.kind === 'preview' ? brainSel : null),
-        s.sims.length === 1 ? h('div', {},
+        s.sims.length === 1 ? h('div', {}, this.slot,
           h('div', { class: 'field-label', style: 'margin:4px 0 2px' }, 'Reward breakdown'), this.live.breakdown,
           h('div', { class: 'field-label', style: 'margin:8px 0 2px' }, manual ? 'Actions (drag to control)' : 'Actions (brain outputs)'), manual ? this.manualSliders() : this.live.actions,
           manual ? h('div', { class: 'field-label', style: 'margin:8px 0 2px', title: 'Drives any joint axis directly, even ones no action controls. Double-click a slider to hand the joint back to its actions/timeline.' }, 'Joints (drag to pose directly)') : null,
@@ -172,24 +178,26 @@ export class TestPanel {
     // the title changes many times a second; screen readers hear the start, a pause and the first result
     const state = s.paused ? 'paused' : 'running', news = !this.said.includes(state) || (this.said.includes('paused') !== s.paused) ? state : sim.done && s.sims.length === 1 && !this.said.includes('ended') ? `ended: ${sim.outcome}, reward ${sim.reward.toFixed(2)}` : '';
     if (news) { say(`${s.brainLabel} ${news}`); this.said = (this.said.includes('ended') || news.startsWith('ended') ? 'ended ' : '') + state; }
+    this.plot.update();
     const now = performance.now();
     if (now - this.last < 80 && !s.paused) return; // ~12 Hz panel refresh keeps the viewport smooth
     this.last = now;
-    const done = s.sims.filter(x => x.done).length;
+    const done = s.sims.filter(x => x.done).length, m = s.tape.shown ?? sim;
     this.caption.children[0].textContent = s.brainLabel;
     this.caption.children[1].textContent = s.sims.length > 1
       ? `${sim.t.toFixed(1)} s · ${done} of ${s.sims.length} finished · best so far ${Math.max(...s.sims.map(x => x.reward)).toFixed(2)}`
-      : `${sim.t.toFixed(1)} of ${sim.T} s · reward ${sim.reward.toFixed(2)}${s.watchScore === null ? '' : ` (${s.watchScore.toFixed(2)} in training)`}${sim.done ? ` · ${sim.outcome}` : s.paused ? ' · paused' : ''}`;
+      : `${m.t.toFixed(1)} of ${sim.T} s · reward ${m.reward.toFixed(2)}${s.watchScore === null ? '' : ` (${s.watchScore.toFixed(2)} in training)`}${s.lookingBack ? ' · looking back' : sim.done ? ` · ${sim.outcome}` : s.paused ? ' · paused' : ''}`;
     if (s.sims.length !== 1) return;
-    const bd = Object.entries(sim.breakdown);
+    const bd = Object.entries(m.breakdown);
     clear(this.live.breakdown);
     if (!bd.length) this.live.breakdown.append(h('div', { style: 'color:var(--text-2)' }, 'No reward yet'));
     for (const [k, v] of bd) this.live.breakdown.append(h('div', {}, h('span', {}, k), h('span', { class: v >= 0 ? 'pos' : 'neg' }, (v >= 0 ? '+' : '') + v.toFixed(2))));
-    this.live.breakdown.append(h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {}, sim.reward.toFixed(2))));
-    if (s.brainLabel !== 'Manual control') this.bars(this.live.actions, sim.actionLabels, sim.actionValues);
-    this.bars(this.live.sensors, sim.sensorLabels, sim.sensorValues, true, undefined, 1, channelName);
+    this.live.breakdown.append(h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {}, m.reward.toFixed(2))));
+    const at = s.tape.shown; if (!at) return;
+    if (s.brainLabel !== 'Manual control') this.bars(this.live.actions, sim.actionLabels, at.actions);
+    this.bars(this.live.sensors, sim.sensorLabels, at.sensors, true, undefined, 1, channelName);
     const ds = jointDofs(sim.agent.joints.filter(j => j.parentId));
     // bars scale to ±180° (or ±1 m for sliders); the value text carries the unit
-    this.bars(this.live.joints, ds.map(({ j, dof }) => dofLabel(j, dof)), ds.map(({ j, dof }) => { const v = sim.jointAngle(j.id, dof); return j.kind === 'slider' ? v * 180 : v; }), true, (v, i) => (ds[i].j.kind === 'slider' ? `${(v / 180).toFixed(2)}m` : `${v.toFixed(0)}°`), 180);
+    this.bars(this.live.joints, ds.map(({ j, dof }) => dofLabel(j, dof)), ds.map(({ j }, i) => at.joints[i] * (j.kind === 'slider' ? 180 : 1)), true, (v, i) => (ds[i].j.kind === 'slider' ? `${(v / 180).toFixed(2)}m` : `${v.toFixed(0)}°`), 180);
   }
 }

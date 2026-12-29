@@ -16,9 +16,11 @@ import { Outline, type Outlined } from './Outline';
 import { catchLine, type Caught } from './catch';
 import { ParticleField } from '../particles/ParticleSystem';
 import { isShown, worldTransform } from '../scene/SceneUtil';
-import { DEG, quat, v3 } from '../util/math';
+import { DEG, quat, v3, type Quat } from '../util/math';
 import { flyPose, focusPose, framePose, wheelNotches, zoomOrtho, zoomPose, type Pose } from './nav';
 import type { Sim } from '../physics/Sim';
+import { limitMarks, physicsView, plannedView, type Moment, type PhysicsView } from '../physics/Moment';
+import { MarkLayer, PhysicsLayer, type Drawn } from './Marks';
 
 export type DrawPlane = 'ground' | 'top' | 'front' | 'side' | 'camera';
 export type Shading = Look['shading'];
@@ -27,7 +29,7 @@ export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 
 const VIEW_DIR: Record<ViewName, Vec3> = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0.0001], bottom: [0, -1, 0.0001], persp: [0.6, 0.5, 0.75] };
 const FLY_SECONDS = 0.35;
 
-interface SimView { sim: Sim; vis: AgentVisual; trail: GroundTrail; rays: THREE.LineSegments }
+interface SimView { sim: Sim; vis: AgentVisual; trail: GroundTrail }
 
 export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
@@ -131,7 +133,7 @@ export class Viewport {
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), groundMaterial());
     this.ground.rotation.x = -Math.PI / 2; this.ground.receiveShadow = true;
     const sunAt = new THREE.Group(); sunAt.position.set(5, 10, 5); sunAt.add(this.sun);
-    this.scene.add(this.grid, this.ground, new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 0.35), sunAt, this.sun.target, this.sky, this.objRoot, this.agentRoot, this.overlayRoot, this.outline.quad, this.simRoot, this.editRoot, this.drawLayer);
+    this.scene.add(this.grid, this.ground, new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 0.35), sunAt, this.sun.target, this.sky, this.objRoot, this.agentRoot, this.overlayRoot, this.outline.quad, this.simRoot, this.marks.group, this.physics.group, this.editRoot, this.drawLayer);
     this.particles = new ParticleField(this.scene);
     this.exhaust = new ParticleField(this.scene);
 
@@ -154,7 +156,7 @@ export class Viewport {
   /** What the mode shows, with the person's own choices for it. */
   private setLayers() {
     const next = layersFor(this.store.mode, this.store.prefs.layers), changed = JSON.stringify(next) !== JSON.stringify(this.overlays);
-    this.overlays = next; if (changed) this.sync();
+    this.overlays = next; if (changed) { this.sync(); this.drawMarks(); }
   }
   private get look(): Look { return { shading: this.overlays.collision ? 'wire' : this.shading, edges: this.shading !== 'wire' && !this.overlays.collision && shows(this.overlays.edges, this.shading === 'solid') }; }
 
@@ -252,7 +254,7 @@ export class Viewport {
   restoreCamera() { this.flyTo(this.store.project.editor.camera, undefined, true, true); }
 
   private followAgent(dt: number): boolean {
-    const s = this.sims[0], want: Vec3 = s && this.follow ? v3.sub(s.sim.rootPos(), this.followFrom) : [0, 0, 0]; want[1] = 0;
+    const s = this.sims[0], want: Vec3 = s && this.follow ? v3.sub(this.runRoot(), this.followFrom) : [0, 0, 0]; want[1] = 0;
     const left = v3.sub(want, this.followOff), move = v3.mul(left, s && Math.hypot(...left) > 1e-3 ? 1 - Math.exp(-dt * 6) : 1); // back at once when the run stops
     if (Math.hypot(...move) < 1e-5) return false;
     this.followOff = v3.add(this.followOff, move);
@@ -297,7 +299,7 @@ export class Viewport {
   /** Sunlight only casts shadows in a 30 m square, so during a run the square follows the agent. Light and target
    *  move together, which keeps the direction; 5 m steps keep shadow edges from shimmering. */
   private updateShadows() {
-    const r = this.sims.length ? this.sims[0].sim.rootPos() : [0, 0, 0], x = Math.round(r[0] / 5) * 5, z = Math.round(r[2] / 5) * 5;
+    const r = this.sims.length ? this.runRoot() : [0, 0, 0], x = Math.round(r[0] / 5) * 5, z = Math.round(r[2] / 5) * 5;
     for (const l of [this.sun, ...this.sceneLights]) {
       if (!(l instanceof THREE.DirectionalLight) || !l.parent || (l.target.position.x === x && l.target.position.z === z)) continue;
       l.target.position.set(x, 0, z);
@@ -387,6 +389,7 @@ export class Viewport {
     }
     for (const [id, e] of this.agentCache) if (!aseen.has(id)) { this.agentRoot.remove(e.vis.group); disposeTree(e.vis.group); this.agentCache.delete(id); }
     this.particles.sync(p.objects.filter(o => o.type === 'emitter' && o.emitter));
+    this.updatePhysics();
     this.updatePose();
     this.updateOverlays();
     this.updateSelection();
@@ -416,10 +419,6 @@ export class Viewport {
         e.userData.sel = sel; g.add(e);
         const pts = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(o.mesh.V.flat(), 3)), new THREE.PointsMaterial({ color: o.material.color, size: 6, sizeAttenuation: false }));
         pts.userData.sel = sel; g.add(pts);
-      }
-      if (this.overlays.collision && o.physics.body !== 'none') {
-        const col = o.physics.body === 'dynamic' ? 0x3ecf6e : o.physics.body === 'kinematic' ? 0xe8c547 : 0x7f8896;
-        g.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 1), new THREE.LineBasicMaterial({ color: col })));
       }
     } else if (o.type === 'zone' && o.zone) {
       const geo = zoneGeometry(o);
@@ -475,6 +474,7 @@ export class Viewport {
       const tf = worldTransform(p, o, { p: pv as Vec3 | undefined, r: rv as Vec3 | undefined, s: sv as Vec3 | undefined });
       e.obj.position.set(...tf.p); e.obj.quaternion.set(...tf.q); e.obj.scale.set(...tf.s);
     }
+    if (!this.sims.length && this.overlays.collision) this.posePhysics();
   }
 
   // ---------------- overlays ----------------
@@ -488,7 +488,7 @@ export class Viewport {
   updateMarks() {
     const h = this.store.hover, now = JSON.stringify([h && ['joint', 'sensor', 'reward'].includes(h.kind) ? h.id : '', ...this.store.openCards]);
     if (now === this.marked) return;
-    this.marked = now; this.updatePose(); this.updateOverlays();
+    this.marked = now; this.updatePose(); this.updateOverlays(); this.drawMarks();
   }
 
   updateOverlays() {
@@ -514,12 +514,12 @@ export class Viewport {
       const arrow = new THREE.ArrowHelper(v3t(quat.rotate(quat.fromEulerDeg(a.spawn.r), [1, 0, 0])), new THREE.Vector3(a.spawn.p[0], 0.02, a.spawn.p[2]), 0.6, 0xb18cff, 0.12, 0.07);
       for (const part of [arrow.line, arrow.cone]) Object.assign(part.material, { transparent: true, opacity: seen });
       this.overlayRoot.add(arrow);
-      if (this.overlays.limits) {
+      if (this.overlays.limits || this.overlays.collision) {
         const selJ = this.store.selection.filter(s => s.kind === 'joint' && s.agentId === a.id).map(s => s.id);
         for (const j of a.joints) {
           if (!j.parentId || j.controlMode === 'stiff') continue;
           const strong = this.strong(j.id), keyed = this.store.mode === 'animate' && !!findTrack(p.animation, `joint:${a.id}:${j.id}:angle`)?.keys.length;
-          if (!strong && (selJ.length > 0 || !shows(this.overlays.limits, keyed))) continue;
+          if (!strong && !this.overlays.collision && (selJ.length > 0 || !shows(this.overlays.limits, keyed))) continue;
           const f = fk.get(j.id)!, par = fk.get(j.parentId)!, pj = jointById(a, j.parentId)!;
           const col = jointFault(a, j) ? ctlColor.invalid : ctlColor[j.controlMode];
           const line = (pts: THREE.Vector3[]) => { const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: strong ? 1 : 0.45 })); ln.renderOrder = 21; this.overlayRoot.add(ln); };
@@ -661,42 +661,83 @@ export class Viewport {
 
   private simLook = '';
   private simVisual(sim: Sim, i: number) { this.simLook = JSON.stringify(this.look); return new AgentVisual(sim.agent, { ghost: i === 0 ? 1 : 0.2, look: this.look }); }
-  setSims(sims: Sim[]) {
-    for (const s of this.sims) { this.simRoot.remove(s.vis.group, s.trail, s.rays); for (const o of [s.vis.group, s.trail, s.rays]) disposeTree(o); }
+  setSims(sims: Sim[], now: Moment | null = null) {
+    this.now = now;
+    for (const s of this.sims) { this.simRoot.remove(s.vis.group, s.trail); for (const o of [s.vis.group, s.trail]) disposeTree(o); }
     this.sims = sims.map((sim, i) => {
       const vis = this.simVisual(sim, i);
       const trail = new GroundTrail(i === 0 ? 0xe9edf2 : 0x4c9aff, i === 0 ? 0.9 : 0.3);
-      const rays = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true }));
-      rays.frustumCulled = false; // they move with the agent, away from their first cached bounds
-      this.simRoot.add(vis.group, trail, rays);
-      return { sim, vis, trail, rays };
+      this.simRoot.add(vis.group, trail);
+      return { sim, vis, trail };
     });
+    this.updatePhysics();
     if (sims.length) this.followFrom = sims[0].rootPos(); else this.followAgent(0); // undo the shift now: a project opened next sets its own camera
     this.envOverride.clear();
     for (const a of this.agentCache.values()) a.vis.group.visible = !sims.length && a.vis.agent.visible;
     this.updateOverlays();
-    this.updateSims();
+    this.updateSims(now);
     this.updateOutline();
   }
-  updateSims() {
-    this.envOverride.clear();
+  /** Draw the simulations as they are, or the first one at another moment of its run. */
+  updateSims(now: Moment | null = this.now, extend = true) {
+    this.envOverride.clear(); this.now = now;
     this.sims.forEach((s, i) => {
-      s.vis.setPose(s.sim.transforms());
+      s.vis.setPose((!i && now?.bodies) || s.sim.transforms());
       s.vis.showSkeleton(i === 0 && shows(this.overlays.skeleton, this.about(s.sim.agent.id)));
-      if (this.overlays.paths) { const r = s.sim.rootPos(); s.trail.extend(r[0], r[2]); }
+      if (this.overlays.paths && extend) { const r = s.sim.rootPos(); s.trail.extend(r[0], r[2]); }
       s.trail.visible = !!this.overlays.paths;
-      if (this.overlays.sensors && i === 0) {
-        const rays = s.sim.rays.filter(r => shows(this.overlays.sensors, this.strong(r.sensor))), g = s.rays.geometry; // the same two buffers for the whole run
-        if ((g.getAttribute('position')?.count ?? 0) < rays.length * 2) { g.dispose(); for (const [n, k] of [['position', 3], ['color', 4]] as const) g.setAttribute(n, new THREE.BufferAttribute(new Float32Array(rays.length * 2 * k), k)); }
-        const pos = g.getAttribute('position'), col = g.getAttribute('color');
-        rays.forEach((r, k) => { const [a, b, c] = r.hit ? [1, 0.35, 0.3] : [0.25, 0.85, 0.75]; pos.setXYZ(2 * k, ...r.from); pos.setXYZ(2 * k + 1, ...r.to); const o = this.strong(r.sensor) ? 1 : 0.5; col.setXYZW(2 * k, a, b, c, o); col.setXYZW(2 * k + 1, a, b, c, o); });
-        if (rays.length) pos.needsUpdate = col.needsUpdate = true;
-        g.setDrawRange(0, rays.length * 2);
-        s.rays.visible = rays.length > 0;
-      } else s.rays.visible = false;
-      if (i === 0) for (const [id, t] of s.sim.envTransforms()) this.envOverride.set(id, t);
+      if (i === 0) for (const [id, t] of now?.env ?? s.sim.envTransforms()) this.envOverride.set(id, t);
     });
     if (this.sims.length) this.updatePose();
+    this.drawMarks();
+  }
+  /** What the first agent did at the moment on show. */
+  private now: Moment | null = null;
+  private runRoot() { return this.now?.root ?? this.sims[0].sim.rootPos(); }
+  /** Whether anything needs the marks of a moment, which cost some time to work out. */
+  get marking() { return !!(this.overlays.sensors || this.overlays.rewards || this.overlays.limits || this.overlays.collision); }
+
+  private marks = new MarkLayer();
+  /** What sensors and rules measure, and how far joints may still go. What stands out is drawn in full. */
+  private drawMarks() {
+    const m = this.sims.length ? this.now : null, a = this.sims[0]?.sim.agent, o = this.overlays, all: Drawn[] = [], rays: Drawn[] = [], labels: Label[] = [];
+    if (m && a) {
+      const sensors = new Set(a.sensors.map(s => s.id)), seen = new Map<string, [show: boolean, strong: boolean]>(), top = Math.max(m.root[1], ...[...m.bodies.values()].map(b => b.p[1])), casts = new Set(a.sensors.filter(s => s.type === 'raycast').map(s => s.id));
+      let row = 0;
+      for (const k of m.marks) {
+        const sensor = sensors.has(k.of); let v = seen.get(k.of);
+        if (!v) { const strong = this.strong(k.of); seen.set(k.of, v = [shows(sensor ? o.sensors : o.rewards, strong), strong]); }
+        const [show, strong] = v; if (!show) continue;
+        if (casts.has(k.of)) { rays.push({ mark: k, color: k.on ? 0xff5a4d : 0x40d9bf, strength: strong ? 1 : 0.5 }); continue; }
+        const drawn = strong || !k.quiet;
+        if (drawn && (k.to || !k.quiet || k.on)) all.push({ mark: k, color: sensor ? 0x38d1c4 : k.low ? 0xff5a4d : 0x3ecf6e, strength: (strong ? 1 : 0.6) * (k.on || k.to ? 1 : 0.4), dashed: !sensor && !!k.to && !k.arrow });
+        if (!k.text) continue;
+        if (sensor) { if (drawn) labels.push({ at: k.to ?? k.from, text: k.text, rank: strong ? 3 : 1 }); }
+        else if (strong || (row < 6 && Math.abs(m.breakdown[k.text.slice(0, k.text.lastIndexOf(':'))] ?? 0) > 0.005)) labels.push({ at: [m.root[0], top + 0.15, m.root[2]], text: k.text, rank: strong ? 4 : 2, shift: [0, -16 - 24 * row++] }); // a list above the agent
+      }
+      if (o.collision || o.limits) for (const k of limitMarks(a, m)) {
+        const strong = this.strong(k.of); if (!o.collision && !shows(o.limits, strong)) continue;
+        all.push({ mark: k, color: k.on ? 0xff5a4d : ctlColor[a.joints.find(j => j.id === k.of)!.controlMode], strength: strong ? 1 : 0.6 });
+      }
+    }
+    this.marks.draw(all, rays); this.labels.set('marks', labels);
+    this.posePhysics();
+  }
+
+  private physics = new PhysicsLayer();
+  /** The physics view: read from the engine for a run, worked out the same way for a project at rest. */
+  private updatePhysics() {
+    let view: PhysicsView | null = null;
+    if (this.overlays.collision) try { view = this.sims.length ? physicsView(this.sims[0].sim) : plannedView(this.store.project); } catch { /* the engine is not there (yet) */ }
+    this.physics.set(view); this.posePhysics();
+  }
+  private posePhysics() {
+    if (this.overlays.collision) {
+      const m = this.now, run = this.sims.length > 0, frames = new Map(run ? [] : [...this.agentCache.values()].flatMap(a => [...a.vis.frames])), pose = (o?: THREE.Object3D) => (o ? { p: o.position.toArray() as Vec3, q: o.quaternion.toArray() as Quat } : undefined);
+      const live = run && !m ? this.sims[0].sim.transforms() : m?.bodies;
+      this.physics.pose(id => (run ? live?.get(id) ?? this.envOverride.get(id) ?? pose(this.objCache.get(id)?.obj) : pose(frames.get(id) ?? this.objCache.get(id)?.obj)));
+    }
+    this.labels.set('mass', this.overlays.collision ? this.physics.labels : []);
   }
   get simCount() { return this.sims.length; }
 

@@ -26,7 +26,10 @@ export class Labels {
   set(group: string, labels: Label[]) {
     const old = this.groups.get(group) ?? [], next = labels.map((l, i): Shown => {
       const was = old[i];
-      if (was && was.text === l.text && was.icon === l.icon) return Object.assign(was, { at: l.at, rank: l.rank, shift: l.shift });
+      if (was && was.icon === l.icon) { // values that change keep their label; in this font its width depends only on how many characters it has
+        if (was.text !== l.text) { was.el.lastChild!.textContent = l.text; if (was.text.length !== l.text.length) was.w = 0; }
+        return Object.assign(was, { at: l.at, text: l.text, rank: l.rank, shift: l.shift });
+      }
       return { ...l, w: 0, h: 0, el: h('div', { class: 'view-label', 'data-group': group }, l.icon ? icon(l.icon, 13) : null, l.text) };
     });
     for (const o of old) if (!next.includes(o)) o.el.remove();

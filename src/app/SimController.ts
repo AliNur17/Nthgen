@@ -1,6 +1,8 @@
 // Runs simulations on the main thread for preview/testing and for watching trained genomes.
 import { store } from './Store';
 import { Sim, initPhysics, SIMULATION, type SimEvent } from '../physics/Sim';
+import { momentOf } from '../physics/Moment';
+import { Tape } from './Tape';
 import type { Viewport } from '../editor/Viewport';
 import type { Genome } from '../training/NeuralNetwork';
 import { createMLP, compatible, misfit } from '../training/NeuralNetwork';
@@ -37,6 +39,8 @@ export class SimController {
   championProvider: () => Genome | null = () => null;
   nextWatchProvider: (() => WatchItem[] | null) | null = null;
   private acc = 0;
+  /** Everything the agent on show has done in this run. With several agents only the newest moment is kept. */
+  readonly tape = new Tape();
   private firedThresholds = new Set<string>();
   manual: number[] = [];
   /** Motion-test joint targets, kept across restarts of a manual preview. */
@@ -49,6 +53,17 @@ export class SimController {
 
   get active() { return this.kind !== 'none'; }
   get primary() { return this.sims[0] ?? null; }
+  /** One agent is running, so its run can be looked back at. */
+  get single() { return this.sims.length === 1; }
+  get lookingBack() { return this.tape.at !== null; }
+  /** Stop and look at another moment of this run. At its end, that is where the run goes on. */
+  seek(t: number) { if (!this.single) return; this.paused = true; this.tape.seek(t); this.show(); store.emit('sim'); }
+  private show() { this.vp.updateSims(this.tape.shown, !this.lookingBack); }
+  /** Keep what the last step did. */
+  private record() {
+    if (this.single) this.tape.add(momentOf(this.sims[0], this.tape.ago(0.25)));
+    else this.tape.now = this.sims.length && this.vp.marking ? momentOf(this.sims[0]) : null;
+  }
 
   /** Start a single-agent preview of the current agent. */
   async preview(source: BrainSource = 'auto') {
@@ -107,15 +122,15 @@ export class SimController {
     for (const s of this.sims) s.dispose();
     store.playing = 0; // a run has a clock of its own
     this.sims = sims; this.kind = kind; this.paused = false; this.acc = 0; this.lastOutcome = ''; this.firedThresholds.clear();
-    this.vp.particles.clear(); this.clearExhaust();
-    this.vp.setSims(sims);
+    this.vp.particles.clear(); this.clearExhaust(); this.tape.clear(); this.record();
+    this.vp.setSims(sims, this.tape.shown);
     for (const s of sims.slice(0, 1)) this.handleEvents(s.events);
     store.emit('sim');
   }
 
   stop() {
     for (const s of this.sims) s.dispose();
-    this.sims = []; this.kind = 'none'; this.paused = false;
+    this.sims = []; this.kind = 'none'; this.paused = false; this.tape.clear();
     this.vp.setSims([]); this.vp.particles.clear(); this.clearExhaust(); this.vp.sync();
     store.emit('sim');
   }
@@ -124,13 +139,21 @@ export class SimController {
     else if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : this.brainLabel === 'Default outputs' ? 'default' : 'random');
   }
   togglePause() {
-    if (this.paused && this.sims.every(s => s.done)) this.restart(); // at the end there is nothing left to go on with
+    if (this.paused && !this.lookingBack && this.sims.every(s => s.done)) this.restart(); // at the end there is nothing left to go on with
     else if (this.active) { this.paused = !this.paused; store.emit('sim'); } }
-  stepOnce() { if (!this.active) return; this.paused = true; this.advance(); this.vp.updateSims(); store.emit('sim'); }
+  /** Look at the moment before this one. */
+  stepBack() { const m = this.tape.shown; if (m && this.single) this.seek(m.t - this.sims[0].dt / 2); }
+  /** One step on: through what has been, then through what comes next. */
+  stepOnce() {
+    if (!this.active) return;
+    this.paused = true;
+    const { tape } = this; if (tape.at !== null) tape.at = tape.at + 1 < tape.list.length ? tape.at + 1 : null; else { this.advance(); if (!this.single) this.record(); }
+    this.show(); store.emit('sim');
+  }
 
   private advance() {
     let alive = false;
-    this.sims.forEach((s, i) => { if (!s.done) { s.step(); alive = true; if (i === 0) { this.handleEvents(s.events); this.emitExhaust(s); } } });
+    this.sims.forEach((s, i) => { if (!s.done) { s.step(); alive = true; if (i === 0) { this.handleEvents(s.events); this.emitExhaust(s); if (this.single) this.record(); } } });
     return alive;
   }
 
@@ -139,6 +162,13 @@ export class SimController {
     const flying = this.updateParticles(dt);
     if (!this.active) { this.playTimeline(dt); return flying || !!store.playing; }
     if (this.paused) return false;
+    const { tape } = this;
+    if (tape.at !== null) { // play what has been, up to where the run stands
+      this.acc += dt * this.speed; const from = tape.list[tape.at].t, t = from + this.acc; tape.seek(t);
+      if (tape.at === null || tape.list[tape.at].t > from) this.acc = tape.at === null ? 0 : t - tape.list[tape.at].t;
+      if (tape.at === null && this.sims[0].done) this.paused = true;
+      this.show(); store.emit('sim'); return !this.paused;
+    }
     const step = this.sims[0].dt;
     this.acc += dt * this.speed;
     // capped: at most ~1/4 s of wall-clock work per frame worth of steps, so slow machines degrade gracefully
@@ -146,7 +176,8 @@ export class SimController {
     let n = 0, alive = true;
     while (this.acc >= step && n < maxSteps) { alive = this.advance(); this.acc -= step; n++; if (!alive) break; }
     if (n >= maxSteps) this.acc = 0;
-    this.vp.updateSims();
+    if (!this.single) this.record();
+    this.show();
     const s0 = this.sims[0];
     if (s0 && store.mode === 'animate') store.setFrame(Math.round(s0.frame()));
     if (!alive) {
@@ -184,13 +215,13 @@ export class SimController {
   private emitterPos(o: SceneObject): Vec3 {
     const p = store.project, at = o.emitter!.attach, sim = this.primary;
     if (at.kind === 'joint' && at.agentId) {
-      if (sim && sim.agent.id === at.agentId) return sim.bodyPos(at.id);
+      if (sim && sim.agent.id === at.agentId) return this.tape.shown?.bodies.get(at.id)?.p ?? sim.bodyPos(at.id);
       const a = p.agents.find(x => x.id === at.agentId); const f = a && forwardKinematics(a).get(at.id); if (f) return f.p;
     }
     if (at.kind === 'object' || at.kind === 'zone' || at.kind === 'vertex' || at.kind === 'face') {
       const t = p.objects.find(x => x.id === at.id);
       if (t) {
-        const tf = worldTransform(p, t), live = sim?.envTransforms().get(t.id);
+        const tf = worldTransform(p, t), live = sim && (this.tape.shown?.env ?? sim.envTransforms()).get(t.id);
         const base = live ? { ...tf, p: live.p, q: live.q as Quat } : tf;
         if ((at.kind === 'vertex' || at.kind === 'face') && t.mesh) {
           const idx = at.index ?? 0;

@@ -29,7 +29,7 @@ export interface SimEvent { kind: 'spawn' | 'collision' | 'goal' | 'failure' | '
 export interface SimOptions { seed?: number; episodeSeconds?: number; jitter?: number; record?: boolean }
 /** Seconds something has to be left alone before touching or entering it counts again, so that a contact that flickers counts once. */
 const AGAIN = 0.25;
-interface ZoneRt { o: SceneObject; tf: WorldTf; inside: boolean; touched: boolean; done: boolean }
+export interface ZoneRt { o: SceneObject; tf: WorldTf; inside: boolean; touched: boolean; done: boolean }
 
 export class Sim {
   readonly world: RAPIER.World;
@@ -40,7 +40,7 @@ export class Sim {
   reward = 0;
   /** What each rule and zone paid so far, by its name in `payNames`. */
   breakdown: Record<string, number> = {};
-  private names: Map<string, string>;
+  readonly names: Map<string, string>;
   sensorLabels: string[] = []; sensorValues: number[] = [];
   actionLabels: string[] = []; actionValues: number[] = [];
   energy = 0; collisions = 0;
@@ -53,15 +53,15 @@ export class Sim {
   readonly brain: Network | null;
   private joints = new Map<string, RAPIER.ImpulseJoint>();
   private restRel = new Map<string, Quat>();
-  private agentColliders = new Set<number>();
-  private colliderOwner = new Map<number, { kind: 'agent' | 'env' | 'ground'; id: string }>();
-  private envColliders: { o: SceneObject; c: RAPIER.Collider }[] = [];
+  readonly agentColliders = new Set<number>();
+  readonly colliderOwner = new Map<number, { kind: 'agent' | 'env' | 'ground'; id: string }>();
+  readonly envColliders: { o: SceneObject; c: RAPIER.Collider }[] = [];
   private kinematic: { o: SceneObject; b: RAPIER.RigidBody }[] = [];
-  private zones: ZoneRt[] = [];
+  readonly zones: ZoneRt[] = [];
   private boxFloor: RAPIER.Collider | null = null; // the finite floor, until extendFloor replaces its shape
   private eq = new RAPIER.EventQueue(true);
   private r: Rng;
-  private spawnP: Vec3;
+  readonly spawnP: Vec3;
   private totalMass = 0;
   private smoothed: number[] = [];
   private held: { last: number; vals: number[] }[] = [];
@@ -72,7 +72,7 @@ export class Sim {
   private wasActive = new Map<string, boolean>();
   private prevAction = new Map<string, number>();
   /** Pairs of colliders in contact: per body and object, and per object. */
-  private bodyPairs = new Map<string, number>(); private objectPairs = new Map<string, number>();
+  private bodyPairs = new Map<string, number>(); readonly objectPairs = new Map<string, number>();
   private spans = new Map<string, { on: boolean; end: number }>();
   /** Scene objects that something points at: where they stand, and the middle of their shape. */
   private places = new Map<string, { tf: WorldTf; mid: Vec3 }>();
@@ -135,7 +135,7 @@ export class Sim {
       let cd: RAPIER.ColliderDesc | null, c: RAPIER.Collider;
       const unusable = () => new Error(`“${o.name}” has no shape that physics can use. Give it a size and scale above 0, or set its collider to none.`);
       if (!tf.s.every(k => k && Number.isFinite(k)) || !o.mesh.V.every(v => v.every(Number.isFinite))) throw unusable();
-      try { cd = this.envCollider(o, tf.s); } catch { throw unusable(); }
+      try { cd = Sim.envCollider(o, tf.s); } catch { throw unusable(); }
       if (!cd) continue;
       cd.setFriction(ph.friction).setRestitution(ph.restitution).setCollisionGroups(groups(ph.layer, ph.mask));
       if (ph.body === 'dynamic') cd.setMass(Math.max(0.01, ph.mass));
@@ -147,7 +147,7 @@ export class Sim {
     }
   }
 
-  private envCollider(o: SceneObject, s: Vec3): RAPIER.ColliderDesc | null {
+  static envCollider(o: SceneObject, s: Vec3): RAPIER.ColliderDesc | null {
     const m = o.mesh!, pr = o.primitive, col = o.physics.collider;
     const uniform = Math.abs(s[0] - s[1]) < 1e-6 && Math.abs(s[1] - s[2]) < 1e-6;
     const pts = new Float32Array(m.V.flatMap(v => [v[0] * s[0], v[1] * s[1], v[2] * s[2]]));
@@ -186,7 +186,7 @@ export class Sim {
       const b = this.world.createRigidBody(desc);
       this.bodies.set(j.id, b);
       const parts = a.parts.filter(pt => pt.jointId === j.id);
-      const descs = parts.length ? parts.map(pt => this.partCollider(pt, j)) : [this.defaultCollider(a, j)];
+      const descs = parts.length ? parts.map(Sim.partCollider) : [Sim.defaultCollider(a, j)];
       for (const cd of descs) {
         cd.setCollisionGroups(groups(AGENT_LAYER, 0xffff & ~(1 << AGENT_LAYER))).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
         const c = this.world.createCollider(cd, b);
@@ -268,7 +268,7 @@ export class Sim {
     else (ij as RAPIER.UnitImpulseJoint).configureMotorVelocity(vel, factor);
   }
 
-  private partCollider(pt: BodyPart, j: JointDef): RAPIER.ColliderDesc {
+  static partCollider(pt: BodyPart): RAPIER.ColliderDesc {
     const [x, y, z] = pt.size;
     let cd: RAPIER.ColliderDesc;
     if (pt.shape === 'box') cd = RAPIER.ColliderDesc.cuboid(x / 2, y / 2, z / 2);
@@ -277,11 +277,10 @@ export class Sim {
     else if (pt.shape === 'cylinder') cd = RAPIER.ColliderDesc.cylinder(y / 2, x / 2);
     else cd = (pt.mesh && RAPIER.ColliderDesc.convexHull(new Float32Array(pt.mesh.V.flat()))) || RAPIER.ColliderDesc.ball(0.05);
     const q = quat.fromEulerDeg(pt.rotation);
-    void j;
     return cd.setTranslation(...pt.offset).setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] }).setDensity(Math.max(0.01, pt.density) * 1000).setFriction(pt.friction);
   }
 
-  private defaultCollider(a: AgentDef, j: JointDef): RAPIER.ColliderDesc {
+  static defaultCollider(a: AgentDef, j: JointDef): RAPIER.ColliderDesc {
     const kids = childrenOf(a, j.id);
     if (kids.length === 1) {
       const d = v3.sub(kids[0].position, j.position), L = v3.len(d);
@@ -304,8 +303,8 @@ export class Sim {
   bodyPos(id: string | null): Vec3 { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const t = b.translation(); return [t.x, t.y, t.z]; }
   bodyQuat(id: string | null): Quat { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const r = b.rotation(); return [r.x, r.y, r.z, r.w]; }
   bodyVel(id: string | null): Vec3 { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const v = b.linvel(); return [v.x, v.y, v.z]; }
-  frame() {
-    const an = this.project.animation, f = this.t * an.fps, len = an.end - an.start + 1;
+  frame(t = this.t) {
+    const an = this.project.animation, f = t * an.fps, len = an.end - an.start + 1;
     return an.loop ? an.start + (f % len) : Math.min(an.end, an.start + f);
   }
   /** Current coordinate of one axis of a joint (degrees, metres for sliders), from body transforms. */
@@ -341,7 +340,19 @@ export class Sim {
     for (const [id, b] of this.envBodies) { const t = b.translation(), r = b.rotation(); out.set(id, { p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w] }); }
     return out;
   }
-  private touchingEnv(id: string): boolean {
+  /** The points where a body touches the scene, and what is there. */
+  contacts(id: string): { p: Vec3; on: string }[] {
+    const b = this.bodies.get(id), out: { p: Vec3; on: string }[] = []; if (!b) return out;
+    for (let i = 0; i < b.numColliders(); i++) {
+      const c = b.collider(i);
+      this.world.contactPairsWith(c, c2 => {
+        const o = this.colliderOwner.get(c2.handle); if (!o || o.kind === 'agent') return;
+        this.world.contactPair(c, c2, man => { for (let k = 0; k < man.numSolverContacts(); k++) { const q = man.solverContactPoint(k); if (q) out.push({ p: [q.x, q.y, q.z], on: o.id }); } });
+      });
+    }
+    return out;
+  }
+  touchingEnv(id: string): boolean {
     const b = this.bodies.get(id); if (!b) return false;
     let hit = false;
     for (let i = 0; i < b.numColliders() && !hit; i++) {
@@ -368,7 +379,7 @@ export class Sim {
     return toWorld({ p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w], s: at.tf.s }, at.mid);
   }
   /** The point on the surface of the chosen object, or else of the nearest one, that is closest to p. */
-  private nearestPoint(targetId: string | null, p: Vec3): Vec3 | null {
+  nearestPoint(targetId: string | null, p: Vec3): Vec3 | null {
     const o = findObject(this.project, targetId); let best: Vec3 | null = null, dist = Infinity;
     for (const e of this.envColliders) {
       if ((o && e.o !== o) || !e.c.isEnabled()) continue;
@@ -384,7 +395,7 @@ export class Sim {
     if (s.on && !on) s.end = this.t;
     s.on = on; return starts;
   }
-  private targetPoint(targetId: string | null): Vec3 | null {
+  targetPoint(targetId: string | null): Vec3 | null {
     const o = findObject(this.project, targetId);
     if (o) return this.placeOf(o);
     const goals = this.zones.filter(z => z.o.zone!.role === 'goal' || z.o.zone!.role === 'finish');

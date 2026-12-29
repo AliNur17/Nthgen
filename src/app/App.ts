@@ -119,7 +119,7 @@ export class App {
     store.on('meshsel', () => { this.vp.updateMeshEdit(); this.tools.attachGizmo(); this.refreshChrome(); });
     store.on('mode', () => { this.layout(); this.vp.updatePose(); this.vp.updateOverlays(); });
     store.on('sim', () => {
-      const on = this.sim.active; if (on === this.ran) { this.refreshChrome(); return; }
+      const on = this.sim.active; this.placePlot(); if (on === this.ran) { this.refreshChrome(); return; }
       this.ran = on; if (!isPhone()) { this.refreshChrome(); return; }
       // a preview is there to be watched; driven by hand, it needs its sliders
       if (on && this.sim.kind === 'preview') this.sheet.show('run', this.sim.brainLabel === 'Manual control' ? STOPS[1] : STOPS[0]); else this.layoutSide(true);
@@ -128,7 +128,7 @@ export class App {
     let phase = '';
     store.on('training', () => { this.refreshStatus(); const now = `${this.tc.state}|${this.tc.session.lastGeneration.length > 0}`; if (now !== phase) { phase = now; this.renderGuide(); } });
     store.on('saved', () => { this.refreshTop(); });
-    store.on('prefs', () => this.applyPrefs());
+    store.on('prefs', () => { this.applyPrefs(); this.placePlot(); });
     store.on('tool', () => this.refreshChrome());
     this.tools.onChange = () => this.refreshChrome();
     this.tools.onContext = e => this.contextMenu(e);
@@ -153,6 +153,12 @@ export class App {
     else { if (store.meshSel) exitEditMode(); if (PRECISE.includes(this.tools.tool)) this.tools.setTool('select'); }
     this.layout();
   }
+  /** The plot of a run: in the run's panel, or large below the view where the timeline is in Animate. */
+  private placePlot() {
+    const { plot, slot } = this.test, wide = plot.wide && !isPhone() && this.sim.single && ['build', 'rig', 'experiment', 'train'].includes(store.mode);
+    if ((plot.el.parentElement === this.bottom) !== wide) { (wide ? this.bottom : slot).append(plot.el); plot.update(true); }
+    this.bottom.hidden = store.mode !== 'animate' && !wide;
+  }
   private reveal(what: SheetTab) { if (isPhone()) this.sheet.show(what); else (what === 'scene' ? this.left : this.right).open(); }
   private showOrHide(what: SheetTab, edge: EdgePanel) { if (!isPhone()) edge.open(!edge.isOpen); else if (this.sheet.tab === what && this.sheet.isOpen) this.sheet.open(STOPS[0]); else this.sheet.show(what); }
   private get modePanel() { return store.mode === 'experiment' ? this.exp : store.mode === 'train' ? this.train : null; }
@@ -167,7 +173,7 @@ export class App {
     this.vpWrap.querySelectorAll('.home, .analyze').forEach(e => e.remove());
     if (m === 'project') { this.vpWrap.append(this.home.el); this.home.render(); }
     if (m === 'analyze') { this.vpWrap.append(this.analyze.el); this.analyze.render(); }
-    this.bottom.hidden = m !== 'animate';
+    this.timeline.el.hidden = m !== 'animate'; this.placePlot();
     if (m !== 'build' && store.meshSel) exitEditMode();
     this.sideTab = this.modePanel ? 'mode' : 'inspector';
     if (this.modePanel) this.sheet.tab = 'run'; else if (this.sheet.tab === 'run' && !this.sim.active) this.sheet.tab = store.active ? 'props' : 'scene';
@@ -279,7 +285,7 @@ export class App {
     const check = (label: string, on: boolean, set: (v: boolean) => void) => { const cb = h('input', { type: 'checkbox', checked: on }); cb.addEventListener('change', () => set(cb.checked)); return h('label', { class: 'menu-item' }, cb, h('span', {}, label)); };
     const size = numInput('Grid size', pr.gridSize, v => { pr.gridSize = v; store.savePrefs(); }, { step: 0.05, min: 0.01, title: 'Grid snap size (m)' });
     const shade = ([['material', 'Material'], ['solid', 'Solid'], ['wire', 'Wire']] as [Shading, string][]).map(([v, l]) => { const b: HTMLButtonElement = h('button', { class: vp.shading === v ? 'active' : '', onclick: () => { vp.shading = v; vp.sync(); shade.forEach(x => x.classList.toggle('active', x === b)); } }, l); return b; });
-    const own = pr.layers[store.mode], layers: [LayerId, string][] = [['grid', 'Grid'], ['axes', 'Axes'], ['edges', 'Edges'], ['skeleton', 'Skeleton'], ['limits', 'Joint limits'], ['collision', 'Collision'], ['sensors', 'Sensor rays'], ['rewards', 'Targets'], ['particles', 'Particles'], ['paths', 'Trails'], ['names', 'Zone names']];
+    const own = pr.layers[store.mode], layers: [LayerId, string][] = [['grid', 'Grid'], ['axes', 'Axes'], ['edges', 'Edges'], ['skeleton', 'Skeleton'], ['limits', 'Joint limits'], ['collision', 'Physics shapes'], ['sensors', 'Sensors'], ['rewards', 'Rewards'], ['particles', 'Particles'], ['paths', 'Trails'], ['names', 'Zone names']];
     return [
       h('div', { class: 'menu-split' }, check('Snap', pr.snap, v => { pr.snap = v; store.savePrefs(); }), h('span', { class: 'with-unit' }, size, h('span', { class: 'unit' }, 'm'))),
       Object.assign(check('Snap to objects too', pr.snapObjects, v => { pr.snapObjects = v; store.savePrefs(); }), { title: 'With Snap on, a moved object catches on the corners, edges and faces of others, and on the ground' }),
@@ -528,6 +534,8 @@ export class App {
         else this.sim.play(store.playing ? 0 : 1);
       } },
       { id: 'sim.stop', label: 'Stop simulation', group: 'Simulation', run: () => { this.sim.stop(); store.playing = 0; store.emit('sim'); }, enabled: () => this.sim.active || !!store.playing },
+      { id: 'sim.back', label: 'Step back in the run', group: 'Simulation', enabled: () => this.sim.single, run: () => this.sim.stepBack() },
+      { id: 'sim.step', label: 'Step the run forward', group: 'Simulation', enabled: () => this.sim.active, run: () => this.sim.stepOnce() },
       { id: 'sim.preview', label: 'Run preview', group: 'Simulation', run: () => this.sim.preview('auto') },
       { id: 'sim.manual', label: 'Manual test (drive actions yourself)', group: 'Simulation', run: () => this.sim.preview('manual') },
       { id: 'train.start', label: 'Start training', group: 'Training', run: () => { store.setMode('train'); const st = this.tc.state; if (st === 'running' || st === 'paused') toast(`Training is already ${st}. Stop it first to start again.`, 'info'); else this.tc.start(false); } },
