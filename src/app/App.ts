@@ -17,6 +17,7 @@ import { Hierarchy, groupSelection } from '../ui/Hierarchy';
 import { Inspector } from '../ui/Inspector';
 import { TimelinePanel, keySelection } from '../ui/TimelinePanel';
 import { ExperimentPanel, TestPanel } from '../ui/ExperimentPanel';
+import { importBrain } from './Brains';
 import { TrainController, TrainPanel } from '../ui/TrainPanel';
 import { AnalyzePanel } from '../ui/AnalyzePanel';
 import { Home, newProjectWizard } from '../ui/Home';
@@ -133,7 +134,7 @@ export class App {
     this.tools.onChange = () => this.refreshChrome();
     this.tools.onContext = e => this.contextMenu(e);
     this.pm.onBeforeLoad = () => { this.sim.stop(); if (this.tc.session.running || this.tc.state === 'paused') this.tc.session.stop(); this.tc.forget(); this.analyze.reset(); this.tools.setTool('select'); };
-    this.pm.onLoaded = fresh => { this.stepsHidden = false; this.vp.restoreCamera(); this.vp.sync(); if (fresh) this.vp.frameAgents(true); };
+    this.pm.onLoaded = fresh => { this.stepsHidden = false; this.vp.restoreCamera(); this.vp.sync(); if (fresh) this.vp.frameAgents(true); this.tc.recover(); };
     this.pm.unsavedTraining = () => [this.tc.unsaved, this.analyze.unsaved].filter(Boolean).join(' ');
     this.analyze.openCopy = async p => { if (await this.pm.confirmDiscard()) { this.pm.load(p, 'new'); toast(`Opened “${p.meta.name}”. It is a new project: save it to keep it.`, 'success', 6000); } };
     this.pm.onBeforeSave = () => this.vp.saveCamera();
@@ -493,6 +494,7 @@ export class App {
       { id: 'file.rename', label: 'Rename project…', group: 'File', run: () => { this.pm.rename(); } },
       { id: 'file.settings', label: 'Project settings…', group: 'File', run: () => this.settingsDialog() },
       { id: 'file.export', label: 'Export project file', group: 'File', run: () => this.pm.exportFile() },
+      { id: 'brain.import', label: 'Import a brain into the agent…', group: 'File', enabled: () => !!Ops.currentAgent(), run: () => { importBrain(Ops.currentAgent()!.id); } },
       { id: 'file.import', label: 'Import project file…', group: 'File', run: () => { this.pm.importFile(); } },
       { id: 'edit.undo', label: 'Undo', group: 'Edit', keys: 'Ctrl+Z', run: () => { const l = store.undo(); if (l) toast(`Undid: ${l}`, 'info', 1500); }, enabled: () => store.canUndo() },
       { id: 'edit.redo', label: 'Redo', group: 'Edit', keys: 'Ctrl+Y / Ctrl+Shift+Z', run: () => { const l = store.redo(); if (l) toast(`Redid: ${l}`, 'info', 1500); }, enabled: () => store.canRedo() },

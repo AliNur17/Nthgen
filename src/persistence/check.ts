@@ -136,8 +136,13 @@ function genome(c: Checker, x: unknown, what: string): SerializedGenome | null {
   const g = x as SerializedGenome, ids = new Set<unknown>(isObj(x) && Array.isArray(g.nodes) ? g.nodes.map(n => n?.id) : []);
   const ok = ids.size > 0 && ids.size === g.nodes.length && g.nodes.every(n => isObj(n) && isNum(n.id) && isNum(n.layer) && ['in', 'hidden', 'out', 'bias'].includes(n.kind))
     && Array.isArray(g.conns) && g.conns.every(k => isObj(k) && ids.has(k.from) && ids.has(k.to) && isNum(k.w)) && ACTIVATIONS.includes(g.activation);
-  return ok ? g : c.bad(what, null);
+  if (!ok) return c.bad(what, null);
+  if (g.simulation !== undefined && !isNum(g.simulation)) delete g.simulation;
+  if (g.name !== undefined && typeof g.name !== 'string') delete g.name;
+  return g;
 }
+/** A brain from a file, or null when it cannot be used. Its nodes need names, because they say what it was made for. */
+export function readGenome(x: unknown): SerializedGenome | null { const g = genome(new Checker([]), x, 'brain'); return g?.nodes.every(n => typeof n.label === 'string') ? g : null; }
 
 function agent(c: Checker, x: Raw): AgentDef {
   const me = `Agent “${typeof x.name === 'string' ? x.name : '?'}”`, d = newAgent(), label = (v: Raw, kind: string) => { c.at = `${me}, ${kind} “${typeof v.name === 'string' ? v.name : '?'}”`; };

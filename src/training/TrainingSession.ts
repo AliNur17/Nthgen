@@ -5,6 +5,7 @@ import { createEvolver, type Evolver } from './Evolution';
 import { cloneGenome, compatible, type Genome } from './NeuralNetwork';
 import { brainShape } from '../agents/AgentIO';
 import { evaluate, spawnJitter, type EpisodeResult } from './Episode';
+import type { Snapshot } from './Checkpoint';
 import { initPhysics, SIMULATION } from '../physics/Sim';
 
 export type TrainState = 'idle' | 'running' | 'paused' | 'stopped' | 'finished' | 'error';
@@ -36,7 +37,8 @@ export class TrainingSession {
   /** The generation to name, counted from 1: the one in progress, else the last that finished. */
   get shownGen() { return this.gen + (this.state === 'running' || this.state === 'paused' ? 1 : 0); }
 
-  start(project: Project, seed?: Genome | null, limit = project.training.generations) {
+  /** Begin, or go on from a snapshot of the same training. */
+  start(project: Project, seed?: Genome | null, limit = project.training.generations, from?: Snapshot) {
     this.stopWorkers();
     this.project = structuredClone({ ...project, runs: [] });
     this.cfg = { ...project.training };
@@ -50,8 +52,8 @@ export class TrainingSession {
     if (!shape.outputs.length) throw new Error('This agent has no enabled actions, so there is nothing to learn.');
     const s = seed && compatible(seed, shape.inputs.length, shape.outputs.length) ? seed : null;
     if (s && s !== agent.savedBrain) this.project.agents.find(a => a.id === agent.id)!.savedBrain = { ...cloneGenome(s), simulation: SIMULATION }; // the copy says what training started from
-    this.evolver = createEvolver(this.cfg, shape, s ?? undefined);
-    this.gen = 0; this.stats = []; this.champion = null; this.lastGeneration = []; this.error = '';
+    this.evolver = createEvolver(this.cfg, shape, s ?? undefined, from?.evolver);
+    this.gen = from?.gen ?? 0; this.stats = [...(from?.stats ?? [])]; this.champion = from?.champion ?? null; this.skipped = !!from?.skipped; this.lastGeneration = []; this.error = '';
     const n = this.cfg.workers || Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
     this.useWorkers = typeof Worker !== 'undefined';
     if (this.useWorkers) {
@@ -69,6 +71,9 @@ export class TrainingSession {
     this.runGeneration();
     this.onUpdate();
   }
+
+  /** Where the training stands: after its last whole generation, also while the next one runs. */
+  snapshot(): Snapshot { return { v: 1, simulation: SIMULATION, cfg: { ...this.cfg }, limit: this.limit, gen: this.gen, skipped: this.skipped, stats: [...this.stats], champion: this.champion, evolver: this.evolver.save() }; }
 
   pause() { if (this.state === 'running') { this.state = 'paused'; this.onUpdate(); } }
   resume() { if (this.state === 'paused') { this.state = 'running'; if (!this.pending) this.runGeneration(); this.onUpdate(); } }

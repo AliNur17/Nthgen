@@ -1,4 +1,5 @@
 // Context inspector: sections change with the selection. Advanced fields carry help text.
+import { exportBrain, importBrain } from '../app/Brains';
 import { menuItem, popover } from './menu';
 import { h, section, numField, vecField, textField, selectField, checkField, colorField, rangeField, btn, note, guard, icon, toast, modal, patch, field, type FieldOpts, type NumOpts } from './dom';
 import { store } from '../app/Store';
@@ -338,8 +339,11 @@ export class Inspector {
       section('Brain', [
         textField('Hidden layers', a.brain.hidden.join(', '), v => upd('Hidden layers', () => { const n = v.split(/[,\s]+/).filter(Boolean).map(x => parseInt(x, 10)); if (n.some(x => !(x > 0 && x <= 256))) throw new Error('Hidden layers must be positive numbers up to 256, e.g. "16, 8". Use "" for none.'); a.brain.hidden = n; a.savedBrain = null; }), { help: 'Neurons per hidden layer for the genetic algorithm and evolution strategy. NEAT grows its own.' }),
         selectField('Activation', a.brain.activation, ['tanh', 'relu', 'sigmoid'], v => upd('Activation', () => { a.brain.activation = v; a.savedBrain = null; })),
-        h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Saved brain'), h('span', {}, a.savedBrain ? `${a.savedBrain.nodes.length} nodes, ${a.savedBrain.conns.length} connections` : 'none')),
-        a.savedBrain ? btn('Discard saved brain', () => upd('Discard brain', () => { a.savedBrain = null; }), { cls: 'small danger' }) : null,
+        h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Saved brain'), h('span', {}, a.savedBrain ? `${a.savedBrain.name ? a.savedBrain.name + ': ' : ''}${a.savedBrain.nodes.length} nodes, ${a.savedBrain.conns.length} connections` : 'none')),
+        h('div', { class: 'btn-row' },
+          btn('Import brain…', () => importBrain(a.id), { cls: 'small', icon: 'upload', title: 'Load a trained brain from a file into this agent' }),
+          a.savedBrain ? btn('Export brain', () => exportBrain(a.savedBrain!, { name: a.savedBrain!.name ?? `${a.name} brain`, agent: a.name, simulation: a.savedBrain!.simulation }), { cls: 'small', icon: 'download', title: 'Save this brain as a file, for the same body in another project' }) : null,
+          a.savedBrain ? btn('Discard saved brain', () => upd('Discard brain', () => { a.savedBrain = null; }), { cls: 'small danger' }) : null),
       ], { open: false }),
       section('Failure conditions', [
         numField('Fall height', a.failure.fallHeight, v => upd('Fall height', () => { a.failure.fallHeight = v; }), { min: 0, step: 0.05, unit: 'm', help: 'The episode fails (“Fell over”) if the root body drops below this height. 0 = off.' }),

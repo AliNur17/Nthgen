@@ -21,6 +21,8 @@ export class Innovations {
     for (const c of g.conns) { this.conn.set(c.from + '>' + c.to, c.innov); this.nextInnov = Math.max(this.nextInnov, c.innov + 1); }
     for (const n of g.nodes) this.nextNode = Math.max(this.nextNode, n.id + 1);
   }
+  save() { return { conn: [...this.conn], split: [...this.split], nextInnov: this.nextInnov, nextNode: this.nextNode }; }
+  load(s: ReturnType<Innovations['save']>) { this.conn = new Map(s.conn); this.split = new Map(s.split); this.nextInnov = s.nextInnov; this.nextNode = s.nextNode; }
   connInnov(from: number, to: number) { const k = from + '>' + to; if (!this.conn.has(k)) this.conn.set(k, this.nextInnov++); return this.conn.get(k)!; }
   splitNode(innov: number) { if (!this.split.has(innov)) this.split.set(innov, this.nextNode++); return this.split.get(innov)!; }
 }

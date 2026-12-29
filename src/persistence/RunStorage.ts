@@ -3,6 +3,7 @@
 import type { Project, SavedRun } from '../model/types';
 import { Database } from './database';
 import { migrate, readRun } from './Serializer';
+import { copyCheckpoints, dropCheckpoints, sizeOfCheckpoints } from './Checkpoints';
 
 const RUNS = 'runs', COPIES = 'copies', DELETED = 'deleted'; // keys: project id/run id
 const db = new Database('nthgen-runs', [RUNS, COPIES, DELETED]);
@@ -50,8 +51,8 @@ export async function gatherRuns(pid: string, withProject: SavedRun[]): Promise<
 }
 /** The project is opened anew: what was deleted before can go for good, except where an older copy with the project would bring it back. */
 export async function forgetDeleted(pid: string, withProject: SavedRun[]) {
-  const there = new Set(withProject.map(r => key(pid, r.id)));
-  try { await db.tx('readwrite', s => { const q = s(DELETED).getAllKeys(all(pid)); q.onsuccess = () => { for (const k of q.result) { s(COPIES).delete(k); if (!there.has(String(k))) s(DELETED).delete(k); } }; }); } catch { /* next time */ }
+  const there = new Set(withProject.map(r => key(pid, r.id))), gone: string[] = [];
+  try { await db.tx('readwrite', s => { const q = s(DELETED).getAllKeys(all(pid)); q.onsuccess = () => { for (const k of q.result) { gone.push(String(k).slice(pid.length + 1)); s(COPIES).delete(k); if (!there.has(String(k))) s(DELETED).delete(k); } }; }); if (gone.length) await dropCheckpoints(pid, gone); } catch { /* next time */ }
 }
 
 /** The project a run was trained in, as it was then; null for runs of older versions. */
@@ -71,15 +72,17 @@ export async function copyRuns(from: string, to: string) {
     await db.tx('readwrite', s => { for (const name of [RUNS, COPIES]) { const v = s(name).getAll(all(from)), k = s(name).getAllKeys(all(from)); k.onsuccess = () => k.result.forEach((x, i) => { s(name).put(v.result[i], to + String(x).slice(from.length)); }); } });
     for (const [k, at] of [...kept]) if (k.startsWith(from + '/')) kept.set(to + k.slice(from.length), at);
   } catch { /* they are then stored with the project */ }
+  await copyCheckpoints(from, to);
 }
 export async function deleteRuns(pid: string) {
   for (const k of [...kept.keys()]) if (k.startsWith(pid + '/')) kept.delete(k);
+  await dropCheckpoints(pid);
   try { await db.tx('readwrite', s => { for (const name of [RUNS, COPIES, DELETED]) s(name).delete(all(pid)); }); } catch (e) { if (db.open) throw e; }
 }
 /** How many characters the runs of a project take up in the database; one is about a byte. */
 export async function sizeOfRuns(pid: string): Promise<number> {
   try {
-    return await db.tx<number>('readonly', (s, result) => {
+    return await sizeOfCheckpoints(pid) + await db.tx<number>('readonly', (s, result) => {
       let n = 0;
       for (const name of [RUNS, COPIES]) { const q = s(name).openCursor(all(pid)); q.onsuccess = () => { const c = q.result; if (!c) return result(n); n += (typeof c.value === 'string' ? c.value : JSON.stringify(c.value)).length; c.continue(); }; }
     });

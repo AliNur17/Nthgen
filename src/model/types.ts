@@ -263,6 +263,8 @@ export interface SerializedGenome {
   activation: 'tanh' | 'relu' | 'sigmoid';
   /** For a brain saved into an agent: the version of the simulation it learned in; missing: 1. */
   simulation?: number;
+  /** For a brain saved into an agent: where it comes from. */
+  name?: string;
 }
 
 export interface GenerationStats {

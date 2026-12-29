@@ -34,9 +34,12 @@ export const UNNAMED = 20;
 /** Keep a run that nobody asked to keep. False, and nothing is added, when the browser has no room or no database for it. */
 export async function recordRun(run: SavedRun) {
   const p = store.project;
-  run.auto = true; run.name = `Run ${1 + Math.max(0, ...p.runs.map(r => +(/^Run (\d+)$/.exec(r.name)?.[1] ?? 0)))}`; run.changed = Date.now();
+  const old = p.runs.find(r => r.id === run.id); // a run that went on: its name and place in the list stay
+  if (old) { Object.assign(run, { name: old.name, created: old.created, ...(old.of ? { of: old.of } : {}) }); if (old.auto) run.auto = true; }
+  else { run.auto = true; run.name = `Run ${1 + Math.max(0, ...p.runs.map(r => +(/^Run (\d+)$/.exec(r.name)?.[1] ?? 0)))}`; }
+  run.changed = Date.now();
   if (!(await keepRun(p.id, run))) return false;
-  for (const q of new Set([p, store.project])) if (q.id === p.id && !q.runs.some(r => r.id === run.id)) q.runs = [...q.runs, run]; // the project may have been opened anew meanwhile
+  for (const q of new Set([p, store.project])) if (q.id === p.id) q.runs = [...q.runs.filter(r => r.id !== run.id), run].sort((a, b) => a.created - b.created); // the project may have been opened anew meanwhile
   const unnamed = p.runs.filter(r => r.auto);
   for (const old of unnamed.slice(0, Math.max(0, unnamed.length - UNNAMED))) { p.runs = p.runs.filter(r => r !== old); await dropRun(p.id, old.id); }
   await done(p, true);

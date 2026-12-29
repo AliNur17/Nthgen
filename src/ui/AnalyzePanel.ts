@@ -1,4 +1,5 @@
 // Analyze mode: dashboard over the live session or saved runs, run comparison, and the brain viewer/editor.
+import { exportBrain, importBrain } from '../app/Brains';
 import { h, btn, guard, toast, promptDialog, note, numField, listen, patch } from './dom';
 import { store } from '../app/Store';
 import { isPhone, largerScreen } from './phone';
@@ -15,7 +16,7 @@ import { addRun, agentOfRun, championSeed, deletedRuns, deleteRun, projectOfRun,
 import { differences, partAt } from '../app/runDiff';
 import { sizeOfRuns, withCopies } from '../persistence/RunStorage';
 import { uid } from '../model/defaults';
-import { findings, type TrainController } from './TrainPanel';
+import { canGoOn, findings, GO_ON, goOnText, type TrainController } from './TrainPanel';
 import { diagnose } from '../training/diagnosis';
 import type { SimController } from '../app/SimController';
 
@@ -168,6 +169,7 @@ export class AnalyzePanel {
             h('span', {}, `${r.auto ? 'no name yet · ' : ''}${of ? `repeats “${of.name}” · ` : ''}${r.algorithm.toUpperCase()} · ${r.stats.length} generation${r.stats.length === 1 ? '' : 's'} · best ${best.toFixed(2)}${sim === SIMULATION ? '' : ` in simulation ${sim}`}${again ? `, scored again: ${again.fitness.toFixed(2)}` : ''} · pop ${r.config.populationSize} · ${new Date(r.created).toLocaleString()}`)),
           sim !== SIMULATION && r.champion && !again ? btn('Score again', () => tell(scoreAgain(r).then(f => toast(`The champion of “${r.name}” scores ${f.toFixed(2)} in the current simulation.`, 'success'))), { cls: 'small', title: 'Run this champion once in the current version of the simulation' }) : null,
           r.simulation === undefined ? null : tool('rotate', 'Train this run again, with its project and settings as they were', () => { this.compare.add(r.id); tell(this.tc.again(r)); }),
+          canGoOn(r) ? tool('play', `${goOnText(r)}: ${GO_ON[0].toLowerCase()}${GO_ON.slice(1)}`, () => tell(this.tc.goOn(r))) : null,
           tool('edit', 'Rename', async () => { const n = await promptDialog('Rename run', 'Name', r.name); if (n) await renameRun(r, n); }),
           tool('brain', 'Load this run’s champion into the agent', () => guard(() => this.loadChampion(r))),
           r.simulation === undefined ? null : tool('open', 'Open the project as it was when this run was trained', () => tell(this.openProject(r))),
@@ -192,7 +194,7 @@ export class AnalyzePanel {
     if (!a) throw new Error('There is no agent to load the brain into.');
     const sh = brainShape(a), bad = misfit(r.champion, sh.inputs, sh.outputs);
     if (bad?.fatal) throw new Error(`This brain does not fit the agent any more: ${bad.text}`);
-    store.commit('Load champion brain', () => { a.savedBrain = { ...cloneGenome(r.champion!), simulation: simulationOf(r) }; });
+    store.commit('Load champion brain', () => { a.savedBrain = { ...cloneGenome(r.champion!), simulation: simulationOf(r), name: `${r.name} champion` }; });
     if (bad) toast(`Loaded “${r.name}” champion into ${a.name}, but it may act differently: ${bad.text}`, 'warn', 8000);
     else toast(`Loaded “${r.name}” champion into ${a.name}.`, 'success');
   }
@@ -219,7 +221,7 @@ class NNView {
     const my = st;
     const wrap = h('div', {}, h('div', { class: 'chart-title' }, h('h2', {}, 'Brain'), h('span', { class: 'legend' }, h('span', {}, h('i', { style: 'background:var(--chart-1)' }), 'positive weight'), h('span', {}, h('i', { style: 'background:var(--neg)' }), 'negative weight'), h('span', {}, 'dashed = disabled'))));
     const g = my.brain;
-    if (!g) { wrap.append(h('p', { class: 'sec-help', style: 'padding:0' }, 'No brain to show yet: train a generation or save a brain into the agent.')); return wrap; }
+    if (!g) { wrap.append(h('p', { class: 'sec-help', style: 'padding:0' }, 'No brain to show yet: train a generation or save a brain into the agent.')); if (agent) wrap.append(btn('Import brain…', () => importBrain(agent.id), { icon: 'upload', cls: 'small' })); return wrap; }
     wrap.append(h('p', { class: 'sec-help', style: 'padding:0 0 6px' }, `${my.dirty ? 'Edited copy of ' : ''}${name}: ${g.nodes.length} neurons, ${g.conns.filter(c => c.on).length}/${g.conns.length} active connections. ${isPhone() ? `Tap a connection to read its weight. ${largerScreen('Editing weights')}` : 'Click a connection to inspect, disable or re-weight it. Edits change the real brain once saved.'}`));
     const svgWrap = h('div', { class: 'nn-wrap' });
     const layers = [...new Set(g.nodes.map(n => n.layer))].sort((a, b) => a - b);
@@ -257,7 +259,8 @@ class NNView {
       if (!br || br.genome.nodes.length !== g.nodes.length) { circles.forEach(c => c.setAttribute('fill-opacity', '1')); return; }
       br.genome.nodes.forEach((n, i) => { const c = circles.get(n.id); if (!c) return; const v = Math.max(-1, Math.min(1, br.values[i])); c.setAttribute('fill', v >= 0 ? 'var(--chart-1)' : 'var(--neg)'); c.setAttribute('fill-opacity', String(0.15 + 0.85 * Math.abs(v))); });
     }, 150);
-    const info = h('div', { class: 'nn-info' });
+    const info = h('div', { class: 'nn-info' }), simulation = own ? agent?.savedBrain?.simulation : cur.run ? simulationOf(cur.run) : SIMULATION;
+    const called = () => { const n = own ? agent?.savedBrain?.name ?? `${agent?.name ?? 'Agent'} brain` : name; return my.dirty && !n.endsWith(', edited') ? `${n}, edited` : n; };
     const sc = g.conns[my.sel];
     if (sc) {
       const from = nodeName(g, sc.from), to = nodeName(g, sc.to);
@@ -267,12 +270,13 @@ class NNView {
     }
     info.append(h('span', { class: 'spacer', style: 'flex:1' }),
       btn('Watch this brain', () => guard(() => { if (!agent) throw new Error('No agent.'); store.setMode('train'); this.sim.nextWatchProvider = null; tell(this.watch(g, agent, my.dirty ? null : cur, name)); }), { icon: 'play', cls: 'small' }),
+      btn('Export brain', () => exportBrain(g, { name: called(), agent: agent?.name ?? '', simulation, score: own || my.dirty ? undefined : cur.score }), { icon: 'download', cls: 'small', title: 'Save this brain as a file, for the same body in another project' }),
       btn('Save into agent', () => guard(() => {
         if (!agent) throw new Error('No agent.');
         const sh = brainShape(agent), bad = misfit(g, sh.inputs, sh.outputs);
         if (bad?.fatal) throw new Error(`This brain does not fit the agent any more: ${bad.text}`);
-        my.dirty = false;
-        store.commit('Save edited brain', () => { agent.savedBrain = { ...cloneGenome(g), simulation: own ? agent.savedBrain?.simulation : cur.run ? simulationOf(cur.run) : SIMULATION }; });
+        const name = called(); my.dirty = false;
+        store.commit('Save edited brain', () => { agent.savedBrain = { ...cloneGenome(g), simulation, name }; });
         toast(`Saved into ${agent.name}. Previews and new training runs start from it.${bad ? ` It may act differently: ${bad.text}` : ''}`, bad ? 'warn' : 'success', bad ? 8000 : undefined);
       }), { icon: 'save', cls: 'small primary' }),
       ...(my.dirty ? [btn('Discard edits', () => { this.states.delete(id); store.emit('project'); }, { cls: 'small' })] : []));

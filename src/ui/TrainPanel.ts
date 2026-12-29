@@ -10,10 +10,13 @@ import { setupIssues } from '../agents/Setup';
 import { misfit } from '../training/NeuralNetwork';
 import { SIMULATION } from '../physics/Sim';
 import { addRun, agentOfRun, projectOfRun, recordRun, renameRun, simulationOf } from '../app/Runs';
+import { closeTraining, dropCheckpoints, findCheckpoints, hasCheckpoint, holdTraining, keepCheckpoint, openTraining, readCheckpoint } from '../persistence/Checkpoints';
+import { migrate } from '../persistence/Serializer';
+import type { Snapshot } from '../training/Checkpoint';
 import { partAt } from '../app/runDiff';
 import { LIMITS, uid } from '../model/defaults';
 import type { SimController, WatchItem } from '../app/SimController';
-import type { Algorithm, SavedRun } from '../model/types';
+import type { Algorithm, Project, SavedRun } from '../model/types';
 import { rng } from '../util/math';
 
 export const ALGO_HELP: Record<Algorithm, string> = {
@@ -25,49 +28,113 @@ export const ALGO_HELP: Record<Algorithm, string> = {
 
 const noLongerFits = (why: string) => `The agent’s sensors or actions changed since training started, so this brain no longer fits: ${why} Start a new training.`;
 
+/** How many generations a run has when it has gone on: those it still lacks, or as many again. 0: until it is stopped. */
+export const goalOf = (r: SavedRun) => { const n = r.config.generations; return !n ? 0 : r.stats.length < n ? n : r.stats.length + n; };
+export const canGoOn = (r: SavedRun | null) => !!r && hasCheckpoint(r.id) && simulationOf(r) === SIMULATION;
+export const goOnText = (r: SavedRun) => (goalOf(r) ? `Go on to generation ${goalOf(r)}` : 'Go on training');
+const WRITE_MS = 5000; // between two checkpoints
+
+function runOf(id: string, name: string, s: Snapshot, project: Project | undefined): SavedRun {
+  return { id, name, created: Date.now(), algorithm: s.cfg.algorithm, config: { ...s.cfg }, stats: structuredClone(s.stats), champion: s.champion ? structuredClone(s.champion.genome) : null, championFitness: s.champion?.result.fitness ?? 0, championSeed: s.champion?.seed, simulation: s.simulation, project, ...(s.skipped ? { skipped: true } : {}) };
+}
+
 export class TrainController {
   readonly session = new TrainingSession();
   private lastGen = -1;
   private kept = true; // the results so far were saved as a run or into the agent
   private ended = true; // the end of this training has been dealt with
   private record = ''; // id of this training in the list of runs, once it has ended
+  private id = ''; private pid = ''; // of this training, and of the project it belongs to
+  private from = 0; // generations it had when it went on
+  private free = () => {}; private of?: string;
+  private written = { gen: -1, at: 0, cost: 0 };
+  /** Trainings that were cut off with their tab, by the id of their run. */
+  readonly interrupted = new Set<string>();
   private repeats: SavedRun | null = null;
   /** A training was kept as a run. */
   onRecord: (run: SavedRun) => void = () => {};
   constructor(private sim: SimController) {
     this.session.onUpdate = () => {
-      if (this.session.gen !== this.lastGen) { this.lastGen = this.session.gen; if (this.session.gen > 0) { this.kept = false; this.sim.generationBurst(); if (this.session.gen === 1) { store.check('training'); this.autoWatch(); } } }
+      if (this.session.gen !== this.lastGen) { this.lastGen = this.session.gen; if (this.session.gen > this.from) { this.kept = false; this.sim.generationBurst(); if (this.session.gen === this.from + 1) { store.check('training'); this.autoWatch(); } this.checkpoint(); } }
       if (this.session.state === 'error') toast('Training stopped: ' + this.session.error, 'error', 8000);
-      if (this.session.running) this.ended = false; else if (this.session.state !== 'paused' && !this.ended) { this.ended = true; if (this.session.stats.length) this.keep(); }
+      if (this.session.state === 'paused') this.checkpoint(true);
+      if (this.session.running) this.ended = false; else if (this.session.state !== 'paused' && !this.ended) { this.ended = true; if (this.session.stats.length) this.keep(); else if (this.id) { closeTraining(this.pid, this.id); this.free(); } }
       store.emit('training');
     };
     sim.championProvider = () => this.session.champion?.genome ?? null;
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.checkpoint(true); }); // the tab may be closed next
+  }
+  /** Mark a training as under way. */
+  private open(id: string, from = 0, of?: string) {
+    this.id = id; this.pid = store.project.id; this.from = from; this.written = { gen: from || -1, at: 0, cost: 0 }; this.interrupted.delete(id);
+    this.of = of; this.free(); this.free = holdTraining(id); this.mark();
+  }
+  private mark() { return openTraining(this.pid, { id: this.id, at: Date.now(), project: JSON.stringify(this.session.project), of: this.of }); }
+  /** With “Save as”, the project got another identity: its training goes with it. */
+  private async move() {
+    if (!this.id || this.pid === store.project.id) return;
+    const from = this.pid; this.pid = store.project.id; await this.mark(); await dropCheckpoints(from, [this.id]);
+  }
+  /** Write down where the training stands. Not after every generation: that would slow down fast ones. */
+  private async checkpoint(now = false) {
+    const s = this.session, w = this.written; if (!this.id || (s.state !== 'running' && s.state !== 'paused') || s.gen <= 0 || w.gen === s.gen || (!now && performance.now() - w.at < Math.max(WRITE_MS, w.cost * 20))) return;
+    const t0 = performance.now(); w.gen = s.gen; w.at = t0;
+    const state = s.snapshot(), { id } = this; await this.move(); if (this.id !== id) return;
+    await keepCheckpoint(this.pid, id, state); w.cost = performance.now() - t0;
+  }
+  /** A project was opened: trainings of it that were cut off go into its list of runs, as far as they had come. */
+  async recover() {
+    const p = store.project, left = await findCheckpoints(p.id), here = () => store.project.id === p.id; this.interrupted.clear();
+    for (const t of left) {
+      const s = await readCheckpoint(p.id, t.id), old = p.runs.find(r => r.id === t.id);
+      try {
+        if (!here()) return;
+        if (s && s.gen > (old?.stats.length ?? 0)) {
+          const run = runOf(t.id, '', s, migrate(JSON.parse(t.project))); if (t.of) run.of = t.of;
+          if (!(await recordRun(run))) continue; // next time
+          if (here() && canGoOn(run)) this.interrupted.add(run.id);
+          toast(`Training was interrupted in generation ${run.stats.length + 1}. What it had learned until then is kept as “${run.name}”, and it can go on from there in Train.`, 'info', 9000);
+        }
+      } catch { /* its project cannot be read */ }
+      await closeTraining(p.id, t.id);
+    }
+    store.emit('training'); store.emit('project');
+  }
+  /** Go on with a run exactly where it stopped, in the project it was trained in. */
+  async goOn(r: SavedRun) {
+    if (this.state === 'running' || this.state === 'paused') throw new Error(`A training is ${this.state}. Stop it first.`);
+    const s = await readCheckpoint(store.project.id, r.id), p = await projectOfRun(r);
+    if (!s || !p) throw new Error('What this run needs to go on could not be read.');
+    p.runs = []; p.training = { ...s.cfg };
+    this.sim.stop(); this.repeats = null; this.lastGen = s.gen; this.from = s.gen;
+    this.session.start(p, null, goalOf(r), s); this.record = ''; this.open(r.id, s.gen, r.of);
+    store.setMode('train'); toast(`“${r.name}” goes on from generation ${s.gen + 1}, in its project as it was then.`, 'info');
   }
   get state() { return this.session.state; }
   /** What leaving the project would lose, in words; empty when nothing. */
   get unsaved() {
     const n = this.session.stats.length;
     const how = ' To keep the results, choose Cancel, then “Save run…” in Train.';
-    if (this.state === 'running' || this.state === 'paused') return `Training is ${this.state} and would end.${store.savedAt === undefined ? how : n ? ' The generations so far stay in the list of runs.' : ''}`;
+    if (this.state === 'running' || this.state === 'paused') return `Training is ${this.state} and would end.${store.savedAt === undefined ? how : n ? ' The generations so far stay in the list of runs, and it can go on from there.' : ''}`;
     return n && !this.kept ? `The results of the last training (${n} generation${n === 1 ? '' : 's'}) are not saved.${how}` : '';
   }
   /** Another project opens: nothing learned here may show up there. */
   forget() {
     if (store.savedAt === undefined) this.ended = true; // it goes with a project that is not kept
-    this.session.reset(); this.lastGen = -1; this.kept = true; this.ended = true; this.record = ''; this.repeats = null; this.sim.nextWatchProvider = null;
+    this.session.reset(); this.free(); this.lastGen = -1; this.kept = true; this.ended = true; this.record = this.id = ''; this.from = 0; this.repeats = null; this.interrupted.clear(); this.sim.nextWatchProvider = null;
   }
 
   /** The training as a run, as it was trained: the settings and the project may have changed since the start. */
-  private asRun(name: string): SavedRun {
-    const s = this.session;
-    return { id: uid(), name, created: Date.now(), algorithm: s.cfg.algorithm, config: { ...s.cfg }, stats: structuredClone(s.stats), champion: s.champion ? structuredClone(s.champion.genome) : null, championFitness: s.champion?.result.fitness ?? 0, championSeed: s.champion?.seed, simulation: SIMULATION, project: s.project, ...(s.skipped ? { skipped: true } : {}) };
-  }
+  private asRun(name: string): SavedRun { return runOf(this.record ? uid() : this.id, name, this.session.snapshot(), this.session.project); }
   /** Training has ended: it goes into the list of runs without being asked. */
   private async keep() {
-    const run = this.asRun(''), first = this.repeats, project = this.session.project; this.repeats = null;
+    const run = this.asRun(''), first = this.repeats, { project } = this.session, { id, free, pid: from } = this, pid = store.project.id, state = this.session.snapshot(); this.repeats = null;
     if (first) run.of = first.id;
     if (first) { const at = partAt(first.stats, run.stats), n = Math.min(first.stats.length, run.stats.length); toast(at ? `This training went as “${first.name}” only until generation ${at - 1}.${first.skipped || run.skipped ? ' A generation was skipped in one of them.' : ''}` : `The same scores as “${first.name}” in ${n === 1 ? 'the one generation' : `all ${n} generations`}.`, at ? 'warn' : 'success', 8000); }
-    if (!(await recordRun(run))) return; // then the old way: “Save run…”, and a warning before the results are lost
+    const safe = await recordRun(run); // at once: another project may be about to open
+    if (safe) { if (from !== pid) await dropCheckpoints(from, [id]); await keepCheckpoint(pid, id, state); }
+    await closeTraining(from, id); free();
+    if (!safe) return; // then the old way: “Save run…”, and a warning before the results are lost
     if (this.session.project !== project || !this.session.stats.length) return; // another training has started, or the project was closed
     this.record = run.id; this.kept = true; this.onRecord(run); store.emit('training');
   }
@@ -80,9 +147,9 @@ export class TrainController {
     const p = await projectOfRun(r);
     if (!p) throw new Error('This run has no copy of its project, so it cannot be repeated.');
     p.runs = []; p.training = { ...r.config };
-    this.sim.stop(); this.lastGen = -1;
+    this.sim.stop(); this.lastGen = -1; this.from = 0; this.record = '';
     this.session.start(p, agentOfRun(p, r)?.savedBrain, r.stats.length);
-    this.repeats = r;
+    this.repeats = r; this.open(uid(), 0, r.id);
     store.setMode('train');
     const old = simulationOf(r) !== SIMULATION ? `It was trained in simulation ${simulationOf(r)}, so the new scores will differ.` : r.skipped ? 'A generation was skipped in it, so the new scores can differ from there on.' : '';
     toast(`Training “${r.name}” again, with its project as it was then. ${old}`, old ? 'warn' : 'info', old ? 8000 : 5000);
@@ -94,10 +161,10 @@ export class TrainController {
     const a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
     const errs = setupIssues(p, a ?? null, 'train').filter(i => i.level === 'error');
     if (errs.length) throw new Error(errs[0].text);
-    this.sim.stop(); this.repeats = null;
+    this.sim.stop(); this.repeats = null; this.from = 0;
     const champion = fromChampion ? this.session.champion?.genome : undefined, seed = champion ?? a?.savedBrain ?? null, sh = brainShape(a), bad = seed && misfit(seed, sh.inputs, sh.outputs);
     if (champion && bad?.fatal) throw new Error(noLongerFits(bad.text));
-    this.session.start(p, seed);
+    this.session.start(p, seed); this.record = ''; this.open(uid());
     if (seed && bad?.fatal) toast(`The agent’s saved brain no longer fits, so training starts from random brains: ${bad.text}`, 'warn', 8000);
     else if (champion && bad) toast(`The champion may act differently than before: ${bad.text}`, 'warn', 8000);
     else if (seed && !champion) this.sim.warnAbout(seed, a);
@@ -142,7 +209,7 @@ export class TrainController {
     if (!a) throw new Error('No agent.');
     const sh = brainShape(a), bad = misfit(c.genome, sh.inputs, sh.outputs);
     if (bad?.fatal) throw new Error(noLongerFits(bad.text));
-    store.commit('Save champion brain', () => { a.savedBrain = { ...structuredClone(c.genome), simulation: SIMULATION }; });
+    store.commit('Save champion brain', () => { a.savedBrain = { ...structuredClone(c.genome), simulation: SIMULATION, name: `Champion of ${this.session.stats.length} generation${this.session.stats.length === 1 ? '' : 's'}` }; });
     this.kept = true;
     if (bad) toast(`Saved the champion brain into “${a.name}”, but it may act differently: ${bad.text}`, 'warn', 8000);
     else toast(`Saved the champion brain into “${a.name}”. Preview it in Experiment mode.`, 'success');
@@ -151,6 +218,9 @@ export class TrainController {
 
 /** What the results show, as short notes. */
 export const findings = (xs: Finding[]) => (xs.length ? h('div', { class: 'findings', role: 'group', 'aria-label': 'What the results show' }, h('div', { class: 'field-label' }, 'What the results show'), xs.map(f => note(f.text, f.level === 'good' ? 'info' : f.level))) : null);
+
+export const GO_ON = 'Train this run further exactly where it stopped, as if it had never ended';
+const tell = (work: Promise<unknown>) => { work.catch(e => toast((e as Error).message, 'error')); };
 
 type Watched = 'best' | 'random' | 'all' | 'champion';
 const WATCH: [Watched, string, string][] = [['best', 'Best', 'Replay the best of the last generation, with the random seed it was scored with'], ['random', 'Random', 'Replay any one of the last generation'], ['all', 'All', 'Up to 24 of the last generation at once'], ['champion', 'Champion', 'Replay the best of all generations']];
@@ -185,6 +255,7 @@ export class TrainPanel {
         h('div', { class: 'train-controls' },
           !running ? btn(s.gen ? 'Restart' : 'Start', () => guard(() => this.tc.start(false)), { key: 'run', icon: 'play', cls: 'primary', title: 'Start training from scratch (or from the agent’s saved brain).' }) : st === 'running' ? btn('Pause', () => s.pause(), { key: 'run', icon: 'pause', cls: 'primary' }) : btn('Resume', () => s.resume(), { key: 'run', icon: 'play', cls: 'primary' }),
           running && btn('Stop', () => s.stop(), { icon: 'stop' })),
+        ...(running ? [] : [...this.tc.interrupted].map(id => store.project.runs.find(r => r.id === id)).filter(r => r && canGoOn(r)).slice(-1).map(r => h('div', { class: 'note info' }, h('div', {}, `“${r!.name}” was interrupted in generation ${r!.stats.length + 1}.`, h('div', { class: 'btn-row', style: 'margin-top:6px' }, btn(goOnText(r!), () => tell(this.tc.goOn(r!)), { cls: 'small', icon: 'play', title: GO_ON })))))),
         // what will go wrong, before it does
         running ? null : issueNotes(setupIssues(store.project, store.project.agents.find(x => x.id === cfg.agentId) ?? store.project.agents[0] ?? null, 'train')),
         last ? null : h('p', { class: 'sec-help', style: 'padding:0' }, (running ? 'The first results appear after one generation. ' : 'Press Start. ') + 'Each generation, every brain in the population runs one episode and gets a fitness score; the best are kept and varied to form the next generation.'),
@@ -197,7 +268,8 @@ export class TrainPanel {
         !running && !s.stats.length && !s.champion ? null : h('div', { class: 'watch-row' },
           s.stats.length ? btn('Save run…', async () => { const n = await promptDialog('Save training run', 'Run name', `${store.project.meta.name} · gen ${s.gen}`); if (n) guard(() => this.tc.saveRun(n)); }, { cls: 'small', icon: 'save', title: 'Give this training a name. A run with a name is never removed by itself.' }) : null,
           s.champion ? btn('Use champion brain', () => guard(() => this.tc.saveChampionToAgent()), { cls: 'small', icon: 'brain', title: 'Store the champion brain in the agent so previews and future runs use it.' }) : null,
-          !running && s.champion ? btn('Continue from champion', () => guard(() => this.tc.start(true)), { cls: 'small', title: 'Start a new run seeded with the current champion brain.' }) : null,
+          !running && s.stats.length && canGoOn(this.tc.recorded) ? btn(goOnText(this.tc.recorded!), () => tell(this.tc.goOn(this.tc.recorded!)), { cls: 'small', icon: 'play', title: GO_ON }) : null,
+          !running && s.champion ? btn('Start from champion', () => guard(() => this.tc.start(true)), { cls: 'small', title: 'Start a new training from variations of the champion brain, with the settings as they are now.' }) : null,
           st === 'running' ? btn('Skip generation', () => s.skip(), { cls: 'small', title: 'Finish the current generation now. Brains that have not run yet rank below all that have.' }) : null),
         !running && this.tc.recorded ? h('p', { class: 'sec-help', style: 'padding:0' }, `Kept as “${this.tc.recorded.name}”. Compare it with other runs in Analyze.`) : null,
         last ? this.failures(last) : null,
