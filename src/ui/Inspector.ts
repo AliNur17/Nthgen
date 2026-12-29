@@ -1,6 +1,6 @@
 // Context inspector: sections change with the selection. Advanced fields carry help text.
 import { menuItem, popover } from './menu';
-import { h, section, numField, vecField, textField, selectField, checkField, colorField, rangeField, btn, note, guard, icon, toast, modal, patch, field } from './dom';
+import { h, section, numField, vecField, textField, selectField, checkField, colorField, rangeField, btn, note, guard, icon, toast, modal, patch, field, type FieldOpts, type NumOpts } from './dom';
 import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
 import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
@@ -21,6 +21,10 @@ import type { SimController } from '../app/SimController';
 import type { Viewport } from '../editor/Viewport';
 
 const upd = (label: string, fn: () => void) => guard(() => store.commit(label, fn));
+/** The value several objects have in common, and whether some of them differ. */
+const shared = <T>(os: SceneObject[], get: (o: SceneObject) => T): [T, boolean] => { const v = get(os[0]), as = JSON.stringify(v); return [v, os.some(o => JSON.stringify(get(o)) !== as)]; };
+const axes = (os: SceneObject[], get: (o: SceneObject) => Vec3) => [0, 1, 2].map(i => shared(os, o => +get(o)[i].toFixed(3))[1]);
+const each = (os: SceneObject[], label: string, fn: (o: SceneObject) => void) => upd(os.length > 1 ? `${label} (${os.length} objects)` : label, () => os.forEach(fn));
 const rangeOptions = (): [string, string][] => [['', 'Always'], ...store.project.animation.ranges.map(r => [r.id, `${r.name} (${r.start}–${r.end})`] as [string, string])];
 
 export const CONTROL_HELP: Record<ControlMode, string> = {
@@ -48,7 +52,7 @@ export class Inspector {
   render() {
     const sel = store.selection, out: Node[] = [];
     if (store.meshSel) out.push(this.meshEdit());
-    if (sel.length > 1) { out.push(h('div', { class: 'insp-head' }, `${sel.length} items selected`), h('div', { class: 'pad btn-row' }, btn('Duplicate', () => guard(Ops.duplicateSelection), { icon: 'copy', shortcut: 'Shift+D' }), btn('Delete', () => guard(Ops.deleteSelection), { icon: 'trash', cls: 'danger', shortcut: 'X' }))); }
+    if (sel.length > 1) { out.push(h('div', { class: 'insp-head' }, `${sel.length} items selected`), h('div', { class: 'pad btn-row' }, btn('Duplicate', () => guard(Ops.duplicateSelection), { icon: 'copy', shortcut: 'Shift+D' }), btn('Delete', () => guard(Ops.deleteSelection), { icon: 'trash', cls: 'danger', shortcut: 'X' }))); const os = sel.map(s => s.kind === 'object' ? Ops.objectOf(s.id) : undefined); if (os.every(o => !!o)) out.push(...this.objects(os)); }
     else {
       const s = sel[0];
       if (!s) { /* the panel is hidden */ }
@@ -96,53 +100,72 @@ export class Inspector {
 
   // ---------------- objects ----------------
 
-  private identity(o: SceneObject) {
+  // Each section below serves one object, or several at once: then a field that differs says "mixed", and a change goes to all in one undo step.
+
+  private identity(os: SceneObject[]) {
+    const [collection, m1] = shared(os, o => o.collection), [visible, m2] = shared(os, o => o.visible), [locked, m3] = shared(os, o => o.locked), one = os.length === 1 ? os[0] : null;
     return section('Object', [
-      selectField('Parent', o.parentId ?? '', [['', '— none —'], ...store.project.objects.filter(x => x.id !== o.id).map(x => [x.id, x.name] as [string, string])], v => guard(() => Ops.setParent({ kind: 'object', id: o.id }, v ? { kind: 'object', id: v } : null))),
-      textField('Collection', o.collection, v => upd('Collection', () => { o.collection = v || 'Scene'; }), { help: 'Objects are grouped by collection in the scene panel.' }),
-      checkField('Visible', o.visible, v => upd(v ? 'Show' : 'Hide', () => { o.visible = v; }), { help: 'Hidden objects are excluded from simulation.' }),
-      checkField('Locked', o.locked, v => upd(v ? 'Lock' : 'Unlock', () => { o.locked = v; }), { help: 'Locked objects cannot be picked in the viewport or edited.' }),
+      one && selectField('Parent', one.parentId ?? '', [['', '— none —'], ...store.project.objects.filter(x => x.id !== one.id).map(x => [x.id, x.name] as [string, string])], v => guard(() => Ops.setParent({ kind: 'object', id: one.id }, v ? { kind: 'object', id: v } : null))),
+      textField('Collection', collection, v => each(os, 'Collection', o => { o.collection = v || 'Scene'; }), { mixed: m1, help: 'Objects are grouped by collection in the scene panel.' }),
+      checkField('Visible', visible, v => each(os, v ? 'Show' : 'Hide', o => { o.visible = v; }), { mixed: m2, help: 'Hidden objects are excluded from simulation.' }),
+      checkField('Locked', locked, v => each(os, v ? 'Lock' : 'Unlock', o => { o.locked = v; }), { mixed: m3, help: 'Locked objects cannot be picked in the viewport or edited.' }),
     ], { open: false });
   }
-  private transform(o: SceneObject) {
-    const now = placeAt(store.project.animation, o, store.frame), disabled = o.locked;
-    const set = (label: string, to: Partial<SceneObject['transform']>) => { upd(label, () => Ops.placeObject(o, to)); store.check('changeObject'); };
-    return section('Transform', [
-      vecField('Position', now.p, p => set('Move', { p }), { disabled }),
-      vecField('Rotation', now.r, r => set('Rotate', { r }), { step: 5, disabled, help: 'Euler angles in degrees (X, Y, Z order).' }),
-      vecField('Scale', now.s, s => set('Scale', { s }), { disabled }),
-    ]);
+  private transform(os: SceneObject[]) {
+    const now = (o: SceneObject) => placeAt(store.project.animation, o, store.frame), disabled = os.every(o => o.locked);
+    const vec = (name: string, label: string, k: 'p' | 'r' | 's', opts: { step?: number; help?: string } = {}) => vecField(name, now(os[0])[k], (v, i) => { each(os, label, o => Ops.placeObject(o, { [k]: now(o)[k].map((x, j) => (j === i ? v[i] : x)) as Vec3 })); store.check('changeObject'); }, { ...opts, disabled, mixed: axes(os, o => now(o)[k]) });
+    return section('Transform', [vec('Position', 'Move', 'p'), vec('Rotation', 'Rotate', 'r', { step: 5, help: 'Euler angles in degrees (X, Y, Z order).' }), vec('Scale', 'Scale', 's')]);
   }
-  private appearance(o: SceneObject) {
-    const m = o.material;
+  private appearance(os: SceneObject[]) {
+    const [color, m1] = shared(os, o => o.material.color), [wire, m2] = shared(os, o => o.material.wireframe);
+    const num = (label: string, k: 'opacity' | 'emissive', o: NumOpts) => { const [v, mixed] = shared(os, x => x.material[k]); return numField(label, v, n => each(os, label, x => { x.material[k] = n; }), { ...o, mixed }); };
     return section('Appearance', [
-      colorField('Color', m.color, v => upd('Color', () => { m.color = v; })),
-      numField('Opacity', m.opacity, v => upd('Opacity', () => { m.opacity = v; }), { min: 0, max: 1, step: 0.05 }),
-      numField('Glow', m.emissive, v => upd('Glow', () => { m.emissive = v; }), { min: 0, max: 2, step: 0.1 }),
-      checkField('Wireframe', m.wireframe, v => upd('Wireframe', () => { m.wireframe = v; })),
+      colorField('Color', color, v => each(os, 'Color', o => { o.material.color = v; }), { mixed: m1 }),
+      num('Opacity', 'opacity', { min: 0, max: 1, step: 0.05 }),
+      num('Glow', 'emissive', { min: 0, max: 2, step: 0.1 }),
+      checkField('Wireframe', wire, v => each(os, 'Wireframe', o => { o.material.wireframe = v; }), { mixed: m2 }),
     ], { open: false });
   }
-  private physics(o: SceneObject) {
-    const ph = o.physics;
+  private physics(os: SceneObject[]) {
+    const [body, m1] = shared(os, o => o.physics.body), [collider, m2] = shared(os, o => o.physics.collider), [mask, m3] = shared(os, o => maskToText(o.physics.mask));
+    const num = (label: string, k: 'mass' | 'friction' | 'restitution' | 'damping' | 'layer', o: NumOpts & FieldOpts, undo = label) => { const [v, mixed] = shared(os, x => x.physics[k]); return numField(label, v, n => each(os, undo, x => { x.physics[k] = n; }), { ...o, mixed }); };
     return section('Physics', [
-      selectField('Body', ph.body, [['static', 'Static (never moves)'], ['dynamic', 'Dynamic (falls, can be pushed)'], ['kinematic', 'Kinematic (follows keyframes)'], ['none', 'None (visual only)']], v => upd('Body type', () => { ph.body = v; })),
-      selectField('Collider', ph.collider, [['auto', 'Automatic'], ['box', 'Bounding box'], ['sphere', 'Bounding sphere'], ['convex', 'Convex hull'], ['mesh', 'Exact mesh'], ['none', 'None']], v => upd('Collider', () => { ph.collider = v; }), { help: 'Automatic uses the exact primitive shape, or the mesh for static objects and a convex hull for moving ones.' }),
-      numField('Mass', ph.mass, v => upd('Mass', () => { ph.mass = v; }), { min: 0.01, step: 0.1, unit: 'kg', disabled: ph.body !== 'dynamic' }),
-      numField('Friction', ph.friction, v => upd('Friction', () => { ph.friction = v; }), { min: 0, step: 0.05 }),
-      numField('Bounciness', ph.restitution, v => upd('Bounciness', () => { ph.restitution = v; }), { min: 0, max: 1, step: 0.05 }),
-      numField('Damping', ph.damping, v => upd('Damping', () => { ph.damping = v; }), { min: 0, step: 0.05, help: 'Slows moving bodies over time (air resistance).' }),
-      numField('Layer', ph.layer, v => upd('Collision layer', () => { ph.layer = v; }), { min: 0, max: 14, int: true, help: 'Collision layer 0–14 (layer 15 is reserved for agents).' }),
-      textField('Collides with', maskToText(ph.mask), v => upd('Collision mask', () => { ph.mask = textToMask(v); }), { required: true, help: 'Comma-separated layers this object collides with, e.g. "0,1,15". 15 = agents. "all" = everything.' }),
+      selectField('Body', body, [['static', 'Static (never moves)'], ['dynamic', 'Dynamic (falls, can be pushed)'], ['kinematic', 'Kinematic (follows keyframes)'], ['none', 'None (visual only)']], v => each(os, 'Body type', o => { o.physics.body = v; }), { mixed: m1 }),
+      selectField('Collider', collider, [['auto', 'Automatic'], ['box', 'Bounding box'], ['sphere', 'Bounding sphere'], ['convex', 'Convex hull'], ['mesh', 'Exact mesh'], ['none', 'None']], v => each(os, 'Collider', o => { o.physics.collider = v; }), { mixed: m2, help: 'Automatic uses the exact primitive shape, or the mesh for static objects and a convex hull for moving ones.' }),
+      num('Mass', 'mass', { min: 0.01, step: 0.1, unit: 'kg', disabled: os.every(o => o.physics.body !== 'dynamic') }),
+      num('Friction', 'friction', { min: 0, step: 0.05 }),
+      num('Bounciness', 'restitution', { min: 0, max: 1, step: 0.05 }),
+      num('Damping', 'damping', { min: 0, step: 0.05, help: 'Slows moving bodies over time (air resistance).' }),
+      num('Layer', 'layer', { min: 0, max: 14, int: true, help: 'Collision layer 0–14 (layer 15 is reserved for agents).' }, 'Collision layer'),
+      textField('Collides with', mask, v => each(os, 'Collision mask', o => { o.physics.mask = textToMask(v); }), { mixed: m3, required: true, help: 'Comma-separated layers this object collides with, e.g. "0,1,15". 15 = agents. "all" = everything.' }),
     ], { open: false });
   }
-  private animation(o: SceneObject) {
-    const keyed = (k: string) => store.project.animation.tracks.some(t => t.target === `obj:${o.id}:${k}`);
-    const key = (k: 'position' | 'rotation' | 'scale') => upd(`Key ${k}`, () => { const now = placeAt(store.project.animation, o, store.frame); setKey(store.project.animation, `obj:${o.id}:${k}`, store.frame, k === 'position' ? now.p : k === 'rotation' ? now.r : now.s); });
+  private animation(os: SceneObject[]) {
+    const keyed = (o: SceneObject, k: string) => store.project.animation.tracks.some(t => t.target === `obj:${o.id}:${k}`), [range, mixed] = shared(os, o => o.rangeId ?? '');
+    const key = (k: 'position' | 'rotation' | 'scale') => each(os, `Key ${k}`, o => { const now = placeAt(store.project.animation, o, store.frame); setKey(store.project.animation, `obj:${o.id}:${k}`, store.frame, k === 'position' ? now.p : k === 'rotation' ? now.r : now.s); });
     return section('Animation', [
-      isPhone() ? h('p', { class: 'help-text' }, largerScreen('Setting keys')) : h('div', { class: 'btn-row' }, (['position', 'rotation', 'scale'] as const).map(k => btn(`Key ${k}`, () => key(k), { icon: 'key', cls: keyed(k) ? 'on small' : 'small', title: `Insert a ${k} keyframe at frame ${store.frame}` }))),
-      o.physics.body !== 'kinematic' && (keyed('position') || keyed('rotation')) && o.type === 'mesh' ? note('Set Body to Kinematic so the physics follows these keyframes during simulation.', 'warn') : null,
-      selectField('Active during', o.rangeId ?? '', rangeOptions(), v => upd('Activation range', () => { o.rangeId = v || null; }), { help: 'Outside this time range the object is disabled (no collision, zone or emitter).' }),
+      isPhone() ? h('p', { class: 'help-text' }, largerScreen('Setting keys')) : h('div', { class: 'btn-row' }, (['position', 'rotation', 'scale'] as const).map(k => btn(`Key ${k}`, () => key(k), { icon: 'key', cls: os.every(o => keyed(o, k)) ? 'on small' : 'small', title: `Insert a ${k} keyframe at frame ${store.frame}` }))),
+      os.some(o => o.physics.body !== 'kinematic' && (keyed(o, 'position') || keyed(o, 'rotation')) && o.type === 'mesh') ? note('Set Body to Kinematic so the physics follows these keyframes during simulation.', 'warn') : null,
+      selectField('Active during', range, rangeOptions(), v => each(os, 'Activation range', o => { o.rangeId = v || null; }), { mixed, help: 'Outside this time range the object is disabled (no collision, zone or emitter).' }),
     ], { open: false });
+  }
+  private dimensions(os: SceneObject[], help?: string) {
+    return vecField('Dimensions', os[0].primitive!.size, (v, i) => each(os, 'Edit primitive', o => {
+      const pr = o.primitive!; if (!(v[i] > 0) && !(pr.kind === 'plane' && i === 1)) throw new Error('Every dimension must be greater than 0.');
+      pr.size = pr.size.map((x, j) => (j === i ? v[i] : x)) as Vec3; o.mesh = primitiveMesh(pr);
+    }), { help, mixed: axes(os, o => o.primitive!.size) });
+  }
+  /** Several objects: what they all have. */
+  private objects(os: SceneObject[]): Node[] {
+    const all = (...types: SceneObject['type'][]) => os.every(o => types.includes(o.type)), out = [this.transform(os)];
+    if (os.every(o => o.type === 'mesh' && o.primitive)) out.push(section('Geometry', [this.dimensions(os)]));
+    if (all('light')) {
+      const [color, m1] = shared(os, o => o.light!.color), [power, m2] = shared(os, o => o.light!.intensity);
+      out.push(section('Light fixture', [colorField('Color', color, v => each(os, 'Light color', o => { o.light!.color = v; }), { mixed: m1 }), numField('Brightness', power, v => each(os, 'Light brightness', o => { o.light!.intensity = v; }), { min: 0, step: 0.1, mixed: m2 })]));
+    }
+    if (all('mesh', 'zone')) out.push(this.appearance(os));
+    if (all('mesh')) out.push(this.physics(os));
+    return [...out, this.animation(os), this.identity(os)];
   }
 
   private light(o: SceneObject) {
@@ -165,13 +188,13 @@ export class Inspector {
   private object(o: SceneObject): Node[] {
     const out: Node[] = [this.head(o.zone ? zoneIcon[o.zone.role] : o.type === 'emitter' ? 'particles' : o.type === 'light' ? 'light' : o.type === 'camera' ? 'camera' : 'cube', o.type === 'zone' ? `${o.zone!.role} zone` : o.type, o.name, v => upd('Rename', () => { o.name = v; }))];
     if (o.type === 'zone') out.push(this.zone(o));
-    out.push(this.transform(o));
-    if (o.type === 'mesh') out.push(this.geometry(o), this.appearance(o), this.physics(o));
-    if (o.type === 'zone') out.push(this.appearance(o));
+    out.push(this.transform([o]));
+    if (o.type === 'mesh') out.push(this.geometry(o), this.appearance([o]), this.physics([o]));
+    if (o.type === 'zone') out.push(this.appearance([o]));
     if (o.type === 'emitter') out.push(this.emitter(o));
     if (o.type === 'light' && o.light) out.push(this.light(o));
     if (o.type === 'camera') out.push(section('Camera', [btn('Look through this camera', () => { const n = this.vp.objectNode(o.id); if (n) { this.vp.setOrtho(false); this.vp.camera.position.copy(n.position); const d = new (n.quaternion.constructor as any)(); void d; const fwd = n.getWorldDirection(n.position.clone()).negate(); this.vp.controls.target.copy(n.position.clone().add(fwd.multiplyScalar(5))); this.vp.controls.update(); } }, { icon: 'camera' })]));
-    out.push(this.animation(o), this.identity(o));
+    out.push(this.animation([o]), this.identity([o]));
     return out;
   }
 
@@ -188,7 +211,7 @@ export class Inspector {
     ], { label: 'Use this object as' }), { title: 'Make a body, a hazard or part of an agent from this object' });
     return section('Geometry', [
       pr ? selectField('Shape', pr.kind, ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox'] as PrimitiveKind[], v => regen(() => { if (pr.segments < 4 || pr.kind === 'roundedBox' || v === 'roundedBox') pr.segments = segmentsOf(v); pr.kind = v; pr.size = pr.size.map(x => x || 1) as Vec3; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
-      pr ? vecField('Dimensions', pr.size, v => regen(() => { if (v.some((x, i) => !(x > 0) && !(pr.kind === 'plane' && i === 1))) throw new Error('Every dimension must be greater than 0.'); pr.size = v; }), { help: 'Width, height, depth (radius = width / 2 for round shapes).' }) : null,
+      pr ? this.dimensions([o], 'Width, height, depth (radius = width / 2 for round shapes).') : null,
       pr && !['cube', 'plane', 'roundedBox'].includes(pr.kind) ? numField('Segments', pr.segments, v => regen(() => { pr.segments = v; }), { min: LIMITS.segments[0], max: LIMITS.segments[1], int: true }) : null,
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Topology'), h('span', { style: 'color:var(--text-2)' }, `${m.V.length} points · ${m.F.length} faces · ${m.E.length} loose edges`)),
       ...issues.map(i => note(i, 'warn')),

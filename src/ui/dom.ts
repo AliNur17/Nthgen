@@ -46,7 +46,7 @@ function adopt(el: Element, twin: Element) {
   const old = handlers.get(el) ?? {}, now = handlers.get(twin) ?? {};
   for (const type of Object.keys(old)) if (!now[type]) old[type] = () => {};
   for (const type of Object.keys(now)) listen(el, type, now[type]);
-  if (el instanceof HTMLInputElement) { const t = twin as HTMLInputElement; el.checked = t.checked; if (!isTyping(el) && el.value !== t.value) el.value = t.value; }
+  if (el instanceof HTMLInputElement) { const t = twin as HTMLInputElement; el.checked = t.checked; el.indeterminate = t.indeterminate; if (!isTyping(el) && el.value !== t.value) el.value = t.value; }
   else if (el instanceof HTMLSelectElement) { const v = (twin as HTMLSelectElement).value; if (el.innerHTML !== twin.innerHTML) el.replaceChildren(...twin.childNodes); el.value = v; }
 }
 /** The same for all that is in it, so that a press that has begun on its icon or text still counts. */
@@ -136,7 +136,8 @@ export function btn(label: string, onClick: () => void, opts: { icon?: string; t
 }
 
 // ---------- fields ----------
-export interface FieldOpts { help?: string; disabled?: boolean }
+export interface FieldOpts { help?: string; disabled?: boolean; /** The selected things differ here: the field says so instead of showing a value. */ mixed?: boolean }
+const MIXED = 'mixed';
 const helpOpen = new Set<string>(); // panels are redrawn on every change, so an opened explanation is remembered here
 let ids = 0;
 /** The “?” beside a label and the text it opens. Hover shows the same text as a tooltip. */
@@ -169,8 +170,8 @@ export interface NumOpts { step?: number; min?: number; max?: number; /** Whole 
 const readNum = (o: NumOpts) => (inp: HTMLInputElement) => { const v = parseFloat(inp.value); return Number.isFinite(v) ? Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, o.int ? Math.round(v) : v)) : null; };
 const showNum = (v: number) => String(round(v));
 /** A bare number box, for toolbars; everywhere else use numField. */
-export function numInput(label: string, value: number, onChange: (v: number) => void, o: NumOpts & { disabled?: boolean; cls?: string; title?: string } = {}) {
-  const inp = h('input', { type: 'number', value: showNum(value), step: String(o.step ?? (o.int ? 1 : 0.1)), min: o.min, max: o.max, disabled: o.disabled, class: o.cls ?? '', title: o.title ?? '', 'aria-label': label });
+export function numInput(label: string, value: number, onChange: (v: number) => void, o: NumOpts & { disabled?: boolean; mixed?: boolean; cls?: string; title?: string } = {}) {
+  const inp = h('input', { type: 'number', value: o.mixed ? '' : showNum(value), placeholder: o.mixed ? MIXED : undefined, step: String(o.step ?? (o.int ? 1 : 0.1)), min: o.min, max: o.max, disabled: o.disabled, class: o.cls ?? '', title: o.title ?? '', 'aria-label': label });
   field(inp, readNum(o), showNum, onChange);
   return inp;
 }
@@ -178,30 +179,31 @@ export function numField(label: string, value: number, onChange: (v: number) => 
   const inp = numInput(label, value, onChange, { ...o, title: '' });
   return row(label, o.unit ? h('span', { class: 'with-unit' }, inp, h('span', { class: 'unit' }, o.unit)) : inp, o);
 }
-export function vecField(label: string, value: Vec3, onChange: (v: Vec3) => void, o: FieldOpts & { step?: number } = {}) {
+/** `onChange` also gets the axis that was changed, for when the others are mixed. */
+export function vecField(label: string, value: Vec3, onChange: (v: Vec3, axis: number) => void, { mixed, ...o }: Omit<FieldOpts, 'mixed'> & { step?: number; mixed?: boolean[] } = {}) {
   let used = value;
-  const ins = value.map((v, i) => numInput(`${label} ${'XYZ'[i]}`, v, n => { const next = used.map((x, k) => (k === i ? n : x)) as Vec3; const before = refusals; onChange(next); if (refusals === before) used = next; }, { step: o.step, disabled: o.disabled, cls: 'axis-' + 'xyz'[i] }));
+  const ins = value.map((v, i) => numInput(`${label} ${'XYZ'[i]}`, v, n => { const next = used.map((x, k) => (k === i ? n : x)) as Vec3; const before = refusals; onChange(next, i); if (refusals === before) used = next; }, { step: o.step, disabled: o.disabled, mixed: mixed?.[i], cls: 'axis-' + 'xyz'[i] }));
   return row(label, h('span', { class: 'vec3' }, ins), o);
 }
 export function textField(label: string, value: string, onChange: (v: string) => void, o: FieldOpts & { placeholder?: string; /** May not be left empty. */ required?: boolean } = {}) {
-  const inp = h('input', { type: 'text', value, placeholder: o.placeholder ?? '', disabled: o.disabled, 'aria-label': label });
+  const inp = h('input', { type: 'text', value: o.mixed ? '' : value, placeholder: o.mixed ? MIXED : o.placeholder ?? '', disabled: o.disabled, 'aria-label': label });
   field(inp, f => (o.required ? f.value.trim() || null : f.value), v => v, onChange);
   return row(label, inp, o);
 }
 export function selectField<T extends string>(label: string, value: T, options: (T | [T, string])[], onChange: (v: T) => void, o: FieldOpts = {}) {
-  const sel = h('select', { disabled: o.disabled, 'aria-label': label }, options.map(op => { const [v, t] = Array.isArray(op) ? op : [op, op]; return h('option', { value: v, selected: v === value }, t); }));
+  const sel = h('select', { disabled: o.disabled, 'aria-label': label }, o.mixed ? h('option', { value: '—', selected: true, disabled: true }, MIXED) : null, options.map(op => { const [v, t] = Array.isArray(op) ? op : [op, op]; return h('option', { value: v, selected: !o.mixed && v === value }, t); }));
   field(sel, f => f.value as T, v => v, onChange);
   return row(label, sel, o);
 }
 export function checkField(label: string, value: boolean, onChange: (v: boolean) => void, o: FieldOpts = {}) {
-  const inp = h('input', { type: 'checkbox', checked: value, disabled: o.disabled, 'aria-label': label });
+  const inp = h('input', { type: 'checkbox', checked: value && !o.mixed, indeterminate: !!o.mixed, disabled: o.disabled, 'aria-label': label });
   listen(inp, 'change', e => { const f = e.currentTarget as HTMLInputElement, before = refusals; guard(() => onChange(f.checked)); if (refusals !== before) f.checked = !f.checked; });
   return row(label, inp, o);
 }
 export function colorField(label: string, value: string, onChange: (v: string) => void, o: FieldOpts = {}) {
   const inp = h('input', { type: 'color', value, disabled: o.disabled, 'aria-label': label });
   listen(inp, 'change', e => onChange((e.currentTarget as HTMLInputElement).value));
-  return row(label, inp, o);
+  return row(label, o.mixed ? h('span', { class: 'with-unit' }, inp, h('span', { class: 'unit' }, MIXED)) : inp, o);
 }
 export function rangeField(label: string, value: number, min: number, max: number, onInput: (v: number) => void, onCommit: (v: number) => void, o: FieldOpts & { step?: number } = {}) {
   const out = h('span', { class: 'range-val' }, String(round(value)));

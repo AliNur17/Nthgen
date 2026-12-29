@@ -2,6 +2,7 @@
 // objectives, joints, and mesh edit-mode picking.
 import * as THREE from 'three';
 import type { Viewport, DrawPlane } from './Viewport';
+import { readTyped, typeKey, type TypedKind } from './typed';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
 import type { MeshData, SceneObject, Vec3, ZoneRole } from '../model/types';
@@ -78,7 +79,10 @@ export class Tools {
     el.addEventListener('pointerdown', () => { this.over = null; store.setHover(null); });
     el.addEventListener('pointerleave', () => { this.over = null; store.setHover(null); });
     vp.onFrame.push(() => this.findHover());
+    store.on('prefs', () => { if (!this.gizmoStart) this.attachGizmo(); });
     vp.gizmo.addEventListener('mouseDown', () => this.gizmoBegin());
+    // while a handle is held, keys write its value and reach nothing else
+    window.addEventListener('keydown', e => { if (this.gizmoStart && this.typeValue(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     vp.gizmo.addEventListener('objectChange', () => this.gizmoLive());
     vp.gizmo.addEventListener('mouseUp', () => this.gizmoEnd());
   }
@@ -100,6 +104,8 @@ export class Tools {
   }
   /** Tools whose click selects, so a double-click is free to focus. */
   private get isPicking() { return ['select', 'boxselect', 'move', 'rotate', 'scale'].includes(this.tool); }
+  /** Whether the Move, Rotate or Scale handles are on the selection. */
+  get hasHandle() { return ['move', 'rotate', 'scale'].includes(this.tool) && !!this.vp.gizmo.object; }
   private get onGizmo() { return !!(this.vp.gizmo as unknown as { axis: string | null }).axis; }
   /** Dragging draws a selection box: with the Box tool, and while editing a mesh. */
   private get dragSelects() { return this.tool === 'boxselect' || (!!store.meshSel && this.isPicking); }
@@ -328,6 +334,7 @@ export class Tools {
 
   attachGizmo() {
     this.vp.request();
+    this.handle.setSpace(store.prefs.ownAxes ? 'local' : 'world');
     const g = this.vp.gizmo, proxy = this.vp.gizmoProxy;
     const mode = this.tool === 'rotate' ? 'rotate' : this.tool === 'scale' ? 'scale' : 'translate';
     const want = this.tool === 'move' || this.tool === 'rotate' || this.tool === 'scale';
@@ -352,7 +359,7 @@ export class Tools {
     const s = store.active; if (!s) return;
     if (s.kind === 'object') {
       const o = Ops.objectOf(s.id), n = this.vp.objectNode(s.id); if (!o || !n || o.locked) return;
-      proxy.position.copy(n.position); proxy.quaternion.copy(n.quaternion); proxy.scale.copy(n.scale); g.attach(proxy);
+      proxy.position.copy(n.position); proxy.quaternion.copy(n.quaternion); proxy.scale.copy(n.scale);
     } else if (s.kind === 'joint' || s.kind === 'part' || s.kind === 'agent') {
       const a = Ops.agentOf(s.kind === 'agent' ? s.id : s.agentId); if (!a || a.locked) return;
       if (s.kind === 'joint' && mode !== 'translate') { g.setMode('translate'); }
@@ -363,8 +370,9 @@ export class Tools {
       if (s.kind === 'part') { const pt = a.parts.find(x => x.id === s.id)!; proxy.position.set(...f.p).add(new THREE.Vector3(...quat.rotate(f.q, pt.offset))); }
       else proxy.position.set(...f.p);
       proxy.quaternion.set(...f.q); proxy.scale.set(1, 1, 1);
-      g.attach(proxy);
-    }
+    } else return;
+    if (store.prefs.pivotMiddle && store.selection.length > 1) { const at = this.draggedItems().filter(d => d.write).map(d => d.from.p); if (at.length) proxy.position.set(...at.reduce(v3.add, [0, 0, 0] as Vec3)).divideScalar(at.length); }
+    g.attach(proxy);
   }
 
   /** The parent body's frame as drawn (timeline pose included): a pivot is fixed to the parent body. */
@@ -379,12 +387,38 @@ export class Tools {
   private setSnap(e: PointerEvent) {
     const g = store.prefs.snap !== (e.ctrlKey || e.metaKey) ? store.prefs.gridSize || 0.25 : null, z = this.vp.gizmo as typeof this.vp.gizmo & { axis: string | null };
     this.snapStep = g;
-    z.setTranslationSnap(g); z.setRotationSnap(g && Math.PI / 12);
+    z.setTranslationSnap(store.prefs.ownAxes ? null : g); z.setRotationSnap(g && Math.PI / 12);
     z.setScaleSnap(z.axis === 'XYZ' ? null : g); // the centre handle keeps the proportions: see gizmoLive
   }
   private snapStep: number | null = null;
 
+  /** What was typed while a handle is held. It counts instead of the pointer. */
+  private typed = '';
+  /** Where a typed length goes when the handle has no single axis: on along the drag. */
+  private along = new THREE.Vector3();
+  private get handle() { return this.vp.gizmo as unknown as { axis: string | null; mode: TypedKind; space: 'world' | 'local'; rotationAxis: THREE.Vector3; rotationAngle: number; pointerUp(p: null): void; setSpace(s: 'world' | 'local'): void }; }
+  private typeValue(e: KeyboardEvent): boolean {
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const z = this.handle, from = this.gizmoStart!.from, proxy = this.vp.gizmoProxy;
+    if (e.key === 'Escape') { this.typed = ''; proxy.position.set(...from.p); proxy.quaternion.set(...from.q); proxy.scale.set(...from.s); this.gizmoLive(); z.pointerUp(null); return true; }
+    if (e.key === 'Enter') { if (!this.typed || readTyped(this.typed, z.mode) !== null) z.pointerUp(null); else toast(`“${this.typed}” is no complete value.`, 'warn'); return true; }
+    const next = typeKey(this.typed, e.key, z.mode); if (next === null) return !!this.typed;
+    if (!this.typed) this.along.copy(proxy.position).sub(new THREE.Vector3(...from.p)).normalize();
+    this.typed = next; this.placeTyped(from); this.gizmoLive(); return true;
+  }
+  /** Puts the handle where the typed value says; without a complete value, where the drag began. */
+  private placeTyped(from: WorldTf) {
+    const z = this.handle, proxy = this.vp.gizmoProxy, v = readTyped(this.typed, z.mode), one = z.axis?.length === 1 ? z.axis : '', q = new THREE.Quaternion(...from.q);
+    proxy.position.set(...from.p); proxy.quaternion.copy(q); proxy.scale.set(...from.s); if (v === null) return;
+    if (z.mode === 'translate') {
+      const d = one ? new THREE.Vector3(+(one === 'X'), +(one === 'Y'), +(one === 'Z')) : this.along.clone(); if (one && z.space === 'local') d.applyQuaternion(q);
+      proxy.position.addScaledVector(d, v);
+    } else if (z.mode === 'rotate') { const by = new THREE.Quaternion().setFromAxisAngle(z.rotationAxis, v * DEG); if (one && z.space === 'local') proxy.quaternion.multiply(by); else proxy.quaternion.premultiply(by); }
+    else proxy.scale.set(...from.s.map((s, i) => (z.axis?.includes('XYZ'[i]) ? s * v : s)) as Vec3);
+  }
+
   private gizmoBegin() {
+    this.typed = '';
     const from = tfOf(this.vp.gizmoProxy), ms = store.meshSel, s = store.active;
     if (ms) { this.gizmoStart = { kind: 'mesh', from, V: Ops.objectOf(ms.objectId)!.mesh!.V.map(v => [...v] as Vec3) }; return; }
     const t = s?.pivot ? this.pivotFrame(s) : null;
@@ -427,11 +461,16 @@ export class Tools {
   private gizmoLive() {
     const gs = this.gizmoStart; if (!gs) return;
     const proxy = this.vp.gizmoProxy, s = store.active, z = this.vp.gizmo as unknown as { axis: string | null; mode: string };
-    if (z.mode === 'scale' && z.axis === 'XYZ' && this.snapStep) {
+    if (this.typed) this.placeTyped(gs.from);
+    else if (z.mode === 'translate' && store.prefs.ownAxes && this.snapStep) { // along its own axes the way moved lands on whole steps; the grid of the world lies askew
+      const q = new THREE.Quaternion(...gs.from.q), from = new THREE.Vector3(...gs.from.p), d = proxy.position.clone().sub(from).applyQuaternion(q.clone().invert()), g = this.snapStep;
+      proxy.position.copy(from.add(d.set(...d.toArray().map(v => Math.round(v / g) * g) as Vec3).applyQuaternion(q)));
+    }
+    else if (z.mode === 'scale' && z.axis === 'XYZ' && this.snapStep) {
       const from = gs.from.s, f = evenScale(Math.max(...from.map(Math.abs)), proxy.scale.x / from[0], this.snapStep);
       proxy.scale.set(...from).multiplyScalar(f);
     }
-    this.vp.labels.set('drag', [{ at: () => proxy.position.toArray() as Vec3, text: this.dragged(gs.from), rank: 4, shift: [0, 34] }]);
+    this.vp.labels.set('drag', [{ at: () => (this.typed ? gs.from.p : proxy.position.toArray() as Vec3), text: this.typed ? `${z.axis?.length === 1 ? z.axis + ' ' : ''}${this.typed}▏` : this.dragged(gs.from), rank: 4, shift: [0, 34] }]);
     if (gs.kind === 'mesh') { this.applyMeshDelta(gs, false); return; }
     if (gs.kind === 'pivot') { const t = s && this.pivotFrame(s); if (t) { t.j.pivot = toBodySpace(t.pj, t.par, proxy.position.toArray() as Vec3); this.vp.sync(); } return; }
     const to = tfOf(proxy);
@@ -463,9 +502,9 @@ export class Tools {
   }
 
   private gizmoEnd() {
-    const gs = this.gizmoStart; this.gizmoStart = null; this.vp.labels.set('drag', []); if (!gs) return;
+    const gs = this.gizmoStart; this.gizmoStart = null; this.typed = ''; this.vp.labels.set('drag', []); if (!gs) return;
     const s = store.active, to = tfOf(this.vp.gizmoProxy), moved = differ(gs.from.p, to.p), turned = differ(gs.from.q, to.q), sized = differ(gs.from.s, to.s), any = moved || turned || sized;
-    if (gs.kind === 'mesh') { if (any) this.applyMeshDelta(gs, true); }
+    if (gs.kind === 'mesh') { if (any) this.applyMeshDelta(gs, true); else { Ops.objectOf(store.meshSel!.objectId)!.mesh!.V = gs.V; this.vp.sync(); } }
     else if (gs.kind === 'pivot') {
       const t = s && this.pivotFrame(s);
       if (t) {

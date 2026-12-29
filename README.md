@@ -58,6 +58,7 @@ Everything about the view can be done with the mouse alone:
 |---|---|
 | Click | Select (Shift adds) |
 | Drag | Orbit, in every tool where dragging has no other use, even when the drag starts on an object |
+| Dragging an arrow, ring or box of the selection | Move, rotate, scale. Type a value meanwhile, such as `1.5`, `25 cm`, `90` or `50%`: Enter takes it, Esc cancels the drag |
 | Right-drag | Pan |
 | Wheel | Zoom toward the cursor |
 | Double-click | Fly to an object, or to a spot on the ground |
@@ -67,6 +68,12 @@ Everything about the view can be done with the mouse alone:
 While an agent runs, the camera follows it; you can still orbit, pan and zoom, and the view returns when the run stops. Turn it off with **Follow the running agent** in the View menu (it starts off when **Reduce motion** is on).
 
 Dragging draws a selection box with the Box select tool and in mesh edit mode, and draws with Freehand and Objective. Middle-drag and Alt+left-drag orbit there too. In the timeline, Ctrl+wheel zooms time and Shift+wheel scrolls it.
+
+### Exact building
+
+- **Typing during a drag** gives an exact move, turn or scale (see above). It wins over the grid.
+- **Several objects at once**: with more than one selected, the panel shows what they have in common. A field that differs reads “mixed”; a new value goes to all of them in one undo step.
+- **Axes** (above the tools, with Move and Rotate): *World* follows the grid, *Own* the object itself, so a turned wall slides along its length. **Around** says whether several things turn and grow around the last selected one or around their middle.
 
 ### Touch
 
