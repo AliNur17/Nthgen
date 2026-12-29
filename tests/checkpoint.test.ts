@@ -12,11 +12,14 @@ const plain = (s: { stats: { ms: number }[]; champion: unknown }) => JSON.string
 
 for (const algorithm of ['ga', 'es', 'neat'] as const) it(`${algorithm}: a training that went on from a checkpoint equals one that never stopped`, async () => {
   const whole = new TrainingSession(), end = run(whole, s => s.state === 'finished'); whole.start(project(algorithm)); await end;
-  const first = new TrainingSession(), third = run(first, s => s.gen === 3); first.start(project(algorithm)); await third;
-  await new Promise(r => setTimeout(r, 5)); // into the fourth generation
-  const kept: Snapshot = structuredClone(first.snapshot()); first.stop(); expect(kept.gen).toBe(3); expect(first.snapshot().gen).toBe(first.stats.length);
-  const second = new TrainingSession(), rest = run(second, s => s.state === 'finished'); second.start(project(algorithm), null, kept.limit, kept); expect(second.shownGen).toBe(4); await rest;
-  expect(second.stats.length).toBe(7); expect(plain(second)).toBe(plain(whole));
+  // one taken right after the third generation, and one a moment later, while whichever generation is running
+  const first = new TrainingSession(), kept: Snapshot[] = [], third = run(first, s => { if (s.gen === 3 && !kept.length) kept.push(structuredClone(s.snapshot())); return s.gen === 3; }); first.start(project(algorithm)); await third;
+  await new Promise(r => setTimeout(r, 5)); kept.push(structuredClone(first.snapshot())); first.stop(); expect(kept[0].gen).toBe(3);
+  for (const from of kept) {
+    expect(from.gen).toBe(from.stats.length);
+    const second = new TrainingSession(), rest = run(second, s => s.state === 'finished'); second.start(project(algorithm), null, from.limit, structuredClone(from)); expect(second.shownGen).toBe(from.gen + 1); await rest;
+    expect(second.stats.length).toBe(7); expect(plain(second)).toBe(plain(whole));
+  }
   const more = new TrainingSession(), nine = run(more, s => s.state === 'finished'); more.start(project(algorithm), null, 9, structuredClone(whole.snapshot())); await nine; expect(more.stats.length).toBe(9); expect(plain({ stats: more.stats.slice(0, 7), champion: 0 })).toBe(plain({ stats: whole.stats, champion: 0 })); // a finished one can go on too
 }, 60000);
 
