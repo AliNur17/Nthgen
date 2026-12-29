@@ -296,7 +296,7 @@ body:has(.caption:not([hidden])) .toasts { top: 124px; }
 .palette li { display: flex; align-items: center; padding: 6px 8px; border-radius: var(--radius); cursor: pointer; gap: 8px; }
 .palette li.on, .palette li:hover { background: var(--bg-3); }
 .palette li span { flex: 1; } .palette li small { color: var(--text-2); }
-.palette li.dis { opacity: .4; }
+.palette .empty:empty { display: none; }
 
 /* ---------- onboarding ---------- */
 .tour-ring { position: fixed; border: 2px solid var(--select); border-radius: 6px; box-shadow: 0 0 0 9999px rgba(0,0,0,.5); z-index: 300; pointer-events: none; transition: all .2s; }

@@ -58,7 +58,7 @@ export const REWARD_HELP: Record<RewardRule['type'], string> = {
 
 function head(name: string, meta: string, enabled: boolean, onToggle: (v: boolean) => void, onDelete: () => void, open: boolean, onOpen: () => void) {
   const cb = h('input', { type: 'checkbox', checked: enabled, title: 'Enabled', 'aria-label': 'Enabled', onclick: (e: Event) => e.stopPropagation(), onchange: (e: Event) => onToggle((e.target as HTMLInputElement).checked) });
-  return h('div', { class: 'card-head', onclick: onOpen, role: 'button', tabIndex: 0, 'aria-expanded': String(open), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') onOpen(); } },
+  return h('div', { class: 'card-head', onclick: onOpen, role: 'button', tabIndex: 0, 'aria-expanded': String(open), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(); } },
     cb, icon(open ? 'down' : 'chevron', 12), h('span', { class: 'name', title: name }, name), h('span', { class: 'meta', title: meta }, meta),
     h('button', { class: 'node-btn', title: 'Delete', 'aria-label': 'Delete ' + name, onclick: (e: Event) => { e.stopPropagation(); onDelete(); } }, icon('trash', 13)));
 }

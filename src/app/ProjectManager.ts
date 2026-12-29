@@ -1,11 +1,11 @@
 // Save / Save As / Open / Rename / Duplicate / Delete / Export / Import / recovery / unsaved-change guard.
 import { store } from './Store';
-import { h, modal, toast, confirmDialog, promptDialog, btn, icon, guard } from '../ui/dom';
+import { h, modal, toast, confirmDialog, promptDialog, btn, icon, guard, redraw } from '../ui/dom';
 import { saveProject, loadProject, deleteProject, listProjects, writeRecovery, leftRecoveries, dropRecovery, holdTab, ChangedElsewhere, downloadText, pickFile, type RecoveryCopy } from '../persistence/ProjectStorage';
-import { local } from '../util/storage';
+import { local, session } from '../util/storage';
 import { serialize, deserialize } from '../persistence/Serializer';
 import { uid } from '../model/defaults';
-import type { Project } from '../model/types';
+import type { AppMode, Project } from '../model/types';
 
 const LAST = 'nthgen.last';
 const slug = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'project';
@@ -135,6 +135,8 @@ export class ProjectManager {
     catch (e) { toast(`This file could not be imported: ${(e as Error).message}`, 'error', 8000); return; }
     if (!(await this.confirmDiscard())) return;
     p.id = uid(); // never overwrite a stored project on import
+    const names = new Set((await listProjects()).map(x => x.name)), name = p.meta.name;
+    for (let n = 2; names.has(p.meta.name); n++) p.meta.name = `${name} (${n})`;
     this.load(p, 'new');
     toast(`Imported “${p.meta.name}”. Save to keep it in this browser.`, 'success');
     this.tellRepairs(repairs);
@@ -160,7 +162,9 @@ export class ProjectManager {
   async openLast(): Promise<boolean> {
     const id = local.get(LAST);
     if (!id || !(await listProjects()).some(x => x.id === id)) return false; // deleted since: nothing to report
-    return this.openStored(id);
+    const mode = session.get('nthgen.mode') as AppMode | null, ok = await this.openStored(id);
+    if (ok && mode) store.setMode(mode); // a reload stays where you were
+    return ok;
   }
 
   /** Offer what earlier tabs left unsaved, newest first, until one is recovered. The rest is offered next time. */
@@ -197,13 +201,13 @@ export class ProjectManager {
     const m = modal('Open project', [h('div', { class: 'btn-row', style: 'margin-bottom:10px' }, btn('Import file…', () => { m.close(); guard(() => this.importFile()); }, { icon: 'upload', cls: 'small' })), list], [{ label: 'Close' }], { wide: true });
     const refresh = async () => {
       const ps = await listProjects();
-      list.replaceChildren(...(ps.length ? ps.map(s => h('div', { class: 'proj-item' },
+      redraw(list, () => list.replaceChildren(...(ps.length ? ps.map(s => h('div', { class: 'proj-item' },
         icon('folder', 16),
         h('div', { class: 'nm', tabIndex: 0, role: 'button', onclick: () => open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') open(s.id); } }, h('strong', {}, s.name, s.id === store.project.id ? ' (open)' : ''), h('span', {}, `${s.template || 'custom'} · ${s.runs} saved run(s) · modified ${new Date(s.modified).toLocaleString()}`)),
         btn('', () => duplicate(s.id), { icon: 'copy', iconOnly: true, cls: 'small', title: 'Duplicate' }),
         btn('', () => exportOne(s.id), { icon: 'download', iconOnly: true, cls: 'small', title: 'Export' }),
         btn('', () => del(s.id, s.name), { icon: 'trash', iconOnly: true, cls: 'small danger', title: 'Delete' }),
-      )) : [h('div', { class: 'empty' }, 'No saved projects in this browser yet.')]));
+      )) : [h('div', { class: 'empty' }, 'No saved projects in this browser yet.')])));
     };
     const open = async (id: string) => {
       if (!(await this.confirmDiscard())) return;

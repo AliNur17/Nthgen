@@ -1,5 +1,5 @@
 // Analyze mode: dashboard over the live session or saved runs, run comparison, and the brain viewer/editor.
-import { h, btn, guard, toast, confirmDialog, promptDialog, note, numField } from './dom';
+import { h, btn, guard, toast, confirmDialog, promptDialog, note, numField, redraw } from './dom';
 import { store } from '../app/Store';
 import { lineChart, barChart, DASH } from './Charts';
 import { barScale, binRanges, channelName } from './chartMath';
@@ -42,7 +42,7 @@ export class AnalyzePanel {
     // built off-page and swapped in one step: emptying the panel first collapses it and resets its scroll position
     const scroll = this.el.scrollTop, out = document.createDocumentFragment();
     this.build(out);
-    this.el.replaceChildren(out);
+    redraw(this.el, () => this.el.replaceChildren(out));
     if (this.el.scrollTop !== scroll) this.el.scrollTop = scroll; // only when clamped: setting it cancels a scroll in progress
   }
 

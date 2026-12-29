@@ -115,7 +115,7 @@ export function newProjectWizard(pm: ProjectManager, initial = 'quadruped') {
     return false;
   });
   renderGrid(); renderDetail();
-  const m = modal('New experiment', [h('div', { class: 'wizard' }, grid, detail)], [{ label: 'Cancel' }, { label: 'Create project', cls: 'primary', onClick: () => { create(); return false; } }], { wide: true });
+  const m = modal('New experiment', [h('div', { class: 'wizard' }, grid, detail)], [{ label: 'Cancel' }, { label: 'Create project', cls: 'primary', onClick: () => { create(); return false; } }], { wide: true, form: true });
 }
 
 export class Home {

@@ -92,7 +92,7 @@ export class Hierarchy {
       style: `padding-left:${6 + depth * 14}px`, draggable: opts.drag ? 'true' : undefined,
       onclick: (e: MouseEvent) => { store.select(sel, e.shiftKey || e.ctrlKey || e.metaKey); if (sel.kind === 'joint' || sel.kind === 'agent') store.check('agent'); if (sel.kind === 'object' && Ops.objectOf(sel.id)?.type === 'zone') store.check('objective'); },
       ondblclick: () => { this.renaming = sel.id; this.render(); },
-      onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') store.select(sel); if (e.key === 'F2') { this.renaming = sel.id; this.render(); } },
+      onkeydown: (e: KeyboardEvent) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter') store.select(sel); if (e.key === 'F2') { this.renaming = sel.id; this.render(); } },
       ondragstart: () => { this.drag = sel; },
       ondragover: (e: DragEvent) => { if (this.drag && this.drag.id !== sel.id) { e.preventDefault(); r.classList.add('drop-target'); } },
       ondragleave: () => r.classList.remove('drop-target'),

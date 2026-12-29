@@ -1,5 +1,5 @@
 // Command registry, keyboard shortcuts and the command palette (Ctrl+K / F3).
-import { h, icon, guard } from '../ui/dom';
+import { h, icon, guard, holdKeys, keysHeld } from '../ui/dom';
 import { closeMenu } from '../ui/menu';
 import { store } from './Store';
 
@@ -18,7 +18,7 @@ export class Commands {
    *  - a text field: Ctrl and function keys, but undo belongs to typing that is not applied yet
    *  - the timeline: its own keys, then those of the scene
    *  - any other control reached with the keyboard: Ctrl, Alt and function keys and Escape; the rest belongs to the control
-   *  - the 3D view, nothing at all, or a control clicked with the mouse: all of them (Tab only in the first two) */
+   *  - the 3D view, nothing at all, or a control clicked with the mouse: all of them (but Tab moves on from such a control, unless it is a tool) */
   bindKeyboard() {
     let byKeys = false, typed: EventTarget | null = null; // the focus was moved with the keyboard; a field with typing that is not applied
     window.addEventListener('pointerdown', () => { byKeys = false; }, true);
@@ -34,8 +34,8 @@ export class Commands {
   /** True when the key was used. */
   private press(combo: string, t: HTMLElement, byKeys: boolean, typing: boolean): boolean {
     const hits = [...this.list.values()].filter(c => c.keys?.split(' / ').includes(combo)), able = (c: Command) => !c.enabled || c.enabled();
-    const scene = t.matches('body, #viewport-wrap canvas'), place = t.matches(TEXT) ? 'text' : t.matches('.tl-canvas-wrap canvas') ? 'timeline' : byKeys && !scene ? 'control' : 'view';
-    const mod = /Ctrl\+|Alt\+/.test(combo), editing = /^Ctrl\+(Shift\+)?[ZYACVX]$/.test(combo), dialog = document.querySelector('.modal-back, .palette, .tour-card');
+    const scene = t.matches('body, #viewport-wrap canvas') || (!byKeys && !!t.closest('#toolbar')), place = t.matches(TEXT) ? 'text' : t.matches('.tl-canvas-wrap canvas') ? 'timeline' : byKeys && !scene ? 'control' : 'view';
+    const mod = /Ctrl\+|Alt\+/.test(combo), editing = /^Ctrl\+(Shift\+)?[ZYACVX]$/.test(combo), dialog = keysHeld();
     if (combo === 'Space' && (byKeys || dialog) && t.matches('div[role=button], div[role=treeitem]')) { t.click(); return true; }
     if (dialog) return /Ctrl\+/.test(combo) && !editing && hits.length > 0; // nothing acts behind a dialog, nor does the browser's own Save or Open
     if (!mod && document.querySelector('.popover')) return false;
@@ -51,25 +51,28 @@ export class Commands {
 
   palette() {
     if (document.querySelector('.palette')) return;
-    const inp = h('input', { type: 'text', placeholder: 'Type a command…', 'aria-label': 'Command search' });
-    const ul = h('ul', { role: 'listbox' });
+    const inp = h('input', { type: 'text', placeholder: 'Type a command…', role: 'combobox', 'aria-label': 'Command search', 'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list' });
+    const ul = h('ul', { role: 'listbox', id: 'palette-list', 'aria-label': 'Commands' }), none = h('p', { class: 'empty', role: 'status' });
     let idx = 0, shown: Command[] = [];
-    const close = () => { el.remove(); back.remove(); };
+    const close = () => { el.remove(); back.remove(); release(); };
+    const choose = (c?: Command) => { if (!c) return; close(); this.run(c.id); };
     const render = () => {
       const q = inp.value.toLowerCase().trim();
-      shown = this.all().filter(c => !q || (c.group + ' ' + c.label).toLowerCase().includes(q)).slice(0, 60);
+      shown = this.all().filter(c => c.id !== 'app.palette' && (!c.enabled || c.enabled()) && (c.group + ' ' + c.label).toLowerCase().includes(q));
       idx = Math.min(idx, Math.max(0, shown.length - 1));
-      ul.replaceChildren(...shown.map((c, i) => h('li', { class: (i === idx ? 'on ' : '') + (c.enabled && !c.enabled() ? 'dis' : ''), role: 'option', onmousedown: (e: Event) => { e.preventDefault(); close(); this.run(c.id); } }, h('span', {}, h('small', {}, c.group + ' › '), c.label), c.keys ? h('kbd', {}, c.keys) : null)));
+      ul.replaceChildren(...shown.map((c, i) => h('li', { id: 'cmd-' + i, class: i === idx ? 'on' : '', role: 'option', 'aria-selected': String(i === idx), onmousedown: (e: Event) => { e.preventDefault(); choose(c); } }, h('span', {}, h('small', {}, c.group + ' › '), c.label), c.keys ? h('kbd', {}, c.keys) : null)));
+      none.textContent = shown.length ? '' : 'No command found. Some appear only while something is selected or running.';
+      inp.setAttribute('aria-activedescendant', shown.length ? 'cmd-' + idx : '');
+      ul.children[idx]?.scrollIntoView({ block: 'nearest' });
     };
     inp.addEventListener('input', () => { idx = 0; render(); });
-    inp.addEventListener('keydown', e => {
+    const back = h('div', { class: 'modal-back', style: 'background:rgba(0,0,0,.3)', onmousedown: close });
+    const el = h('div', { class: 'palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Command palette' }, h('div', { style: 'display:flex;align-items:center;padding-left:10px' }, icon('cmd', 16), inp), ul, none);
+    const release = holdKeys(el, close, e => {
       if (e.key === 'ArrowDown') { idx = Math.min(shown.length - 1, idx + 1); render(); e.preventDefault(); }
       else if (e.key === 'ArrowUp') { idx = Math.max(0, idx - 1); render(); e.preventDefault(); }
-      else if (e.key === 'Enter') { const c = shown[idx]; close(); if (c) this.run(c.id); }
-      else if (e.key === 'Escape') close();
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); choose(shown[idx]); }
     });
-    const back = h('div', { class: 'modal-back', style: 'background:rgba(0,0,0,.3)', onmousedown: close });
-    const el = h('div', { class: 'palette', role: 'dialog', 'aria-label': 'Command palette' }, h('div', { style: 'display:flex;align-items:center;padding-left:10px' }, icon('cmd', 16), inp), ul);
     document.body.append(back, el);
     render(); inp.focus();
   }

@@ -2,7 +2,7 @@
 // Undo is snapshot-based (projects are small JSON). Runs are large and never edited in place, so a snapshot only lists them.
 import type { AppMode, Project, SavedRun } from '../model/types';
 import { newProject } from '../model/defaults';
-import { local } from '../util/storage';
+import { local, session } from '../util/storage';
 
 export type SelKind = 'object' | 'agent' | 'joint' | 'part' | 'sensor' | 'action' | 'reward' | 'range' | 'marker';
 export interface Sel { kind: SelKind; id: string; agentId?: string; pivot?: boolean } // pivot: a joint's pivot handle rather than its node
@@ -96,7 +96,7 @@ export class Store {
   markSaved(rev = this.rev) { this.dirty = rev !== this.rev; this.emit('saved'); }
   markUnsaved() { this.touch(); this.emit('saved'); }
 
-  setMode(m: AppMode) { if (this.mode === m) return; this.mode = m; this.project.editor.mode = m; if (m !== 'build') this.meshSel = null; this.emit('mode'); this.emit('meshsel'); }
+  setMode(m: AppMode) { if (this.mode === m) return; this.mode = m; this.project.editor.mode = m; session.set('nthgen.mode', m); if (m !== 'build') this.meshSel = null; this.emit('mode'); this.emit('meshsel'); }
   setFrame(f: number) { const a = this.project.animation; this.frame = Math.max(a.start, Math.min(a.end, f)); this.emit('frame'); }
 
   select(s: Sel | null, additive = false) {

@@ -1,5 +1,5 @@
 // Short guided tour over the real interface. Skippable; reopen from Help.
-import { h, btn } from './dom';
+import { h, btn, holdKeys } from './dom';
 import { store } from '../app/Store';
 import type { AppMode } from '../model/types';
 
@@ -18,10 +18,9 @@ const STEPS: Step[] = [
 export function startTour(onDone: () => void = () => {}) {
   let i = 0;
   const ring = h('div', { class: 'tour-ring' });
-  const card = h('div', { class: 'tour-card', role: 'dialog', 'aria-live': 'polite', 'aria-label': 'Tour' });
+  const card = h('div', { class: 'tour-card', role: 'dialog', 'aria-modal': 'true', 'aria-live': 'polite', 'aria-label': 'Tour' });
   const startMode = store.mode;
-  const end = () => { ring.remove(); card.remove(); document.removeEventListener('keydown', key, true); store.prefs.tutorialDone = true; store.savePrefs(); if (store.mode !== startMode) store.setMode(startMode === 'project' ? 'build' : startMode); onDone(); };
-  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); end(); } else if (e.key === 'ArrowRight' || (e.key === 'Enter' && !card.contains(e.target as Node))) { e.preventDefault(); e.stopPropagation(); go(i + 1); } else if (e.key === 'ArrowLeft') { e.stopPropagation(); go(i - 1); } };
+  const end = () => { ring.remove(); card.remove(); release(); store.prefs.tutorialDone = true; store.savePrefs(); if (store.mode !== startMode) store.setMode(startMode === 'project' ? 'build' : startMode); onDone(); };
   const go = (n: number) => {
     if (n >= STEPS.length) { end(); return; }
     i = Math.max(0, n);
@@ -42,6 +41,6 @@ export function startTour(onDone: () => void = () => {}) {
     });
   };
   document.body.append(ring, card);
-  document.addEventListener('keydown', key, true);
+  const release = holdKeys(card, end, e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); go(i + (e.key === 'ArrowRight' ? 1 : -1)); } });
   go(0);
 }

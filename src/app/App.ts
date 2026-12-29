@@ -331,9 +331,9 @@ export class App {
   private helpDialog() {
     const groups = new Map<string, Command[]>();
     for (const c of this.cmds.all()) if (c.keys) (groups.get(c.group) ?? groups.set(c.group, []).get(c.group)!).push(c);
-    modal('Help & shortcuts', [
+    const m = modal('Help & shortcuts', [
       h('p', {}, 'Nthgen Lab lets you build an environment and an agent, give it sensors, actions and rewards, then evolve a neural network brain. Work left to right through the modes in the top bar.'),
-      h('div', { class: 'btn-row', style: 'margin-bottom:12px' }, btn('Take the tour', () => { document.querySelector('.modal-back')?.remove(); this.tour(); }, { icon: 'help', cls: 'primary' }), btn('Command palette', () => { document.querySelector('.modal-back')?.remove(); this.cmds.palette(); }, { icon: 'cmd' })),
+      h('div', { class: 'btn-row', style: 'margin-bottom:12px' }, btn('Take the tour', () => { m.close(); this.tour(); }, { icon: 'help', cls: 'primary' }), btn('Command palette', () => { m.close(); this.cmds.palette(); }, { icon: 'cmd' })),
       h('h3', { style: 'margin:8px 0 4px' }, 'Mouse'),
       h('table', { class: 'data-table' }, h('tbody', {}, [['Left click', 'Select (Shift adds to selection)'], ['Left drag / middle drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom toward the cursor'], ['Double-click', 'Fly to an object, or to a spot on the ground'], ['Right-click', 'Menu: focus, views, duplicate, hide, delete'], ['Axis ball', 'Drag to orbit; click an axis to look along it, again for the other side'], ['Left drag (Box select tool, mesh edit mode)', 'Box select'], ['Alt + left drag', 'Orbit in any tool'], ['Ctrl while dragging a handle', 'Turns Snap off, or on if it is off'], ['Timeline: Ctrl + wheel', 'Zoom time; Shift + wheel scrolls']].map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))),
       ...[...groups].map(([g, cs]) => h('div', {}, h('h3', { style: 'margin:12px 0 4px' }, g), h('table', { class: 'data-table' }, h('tbody', {}, cs.map(c => h('tr', {}, h('td', {}, c.label), h('td', {}, h('kbd', {}, c.keys!)))))))),
@@ -413,12 +413,12 @@ export class App {
         else if (m === 'experiment' || m === 'train' || (m !== 'animate' && !store.project.animation.tracks.length)) this.sim.preview('auto');
         else { store.playing = store.playing ? 0 : 1; store.emit('sim'); }
       } },
-      { id: 'sim.stop', label: 'Stop simulation', group: 'Simulation', run: () => { this.sim.stop(); store.playing = 0; store.emit('sim'); } },
+      { id: 'sim.stop', label: 'Stop simulation', group: 'Simulation', run: () => { this.sim.stop(); store.playing = 0; store.emit('sim'); }, enabled: () => this.sim.active || !!store.playing },
       { id: 'sim.preview', label: 'Run preview', group: 'Simulation', run: () => this.sim.preview('auto') },
       { id: 'sim.manual', label: 'Manual test (drive actions yourself)', group: 'Simulation', run: () => this.sim.preview('manual') },
       { id: 'train.start', label: 'Start training', group: 'Training', run: () => { store.setMode('train'); const st = this.tc.state; if (st === 'running' || st === 'paused') toast(`Training is already ${st}. Stop it first to start again.`, 'info'); else this.tc.start(false); } },
-      { id: 'train.pause', label: 'Pause / resume training', group: 'Training', run: () => (this.tc.state === 'running' ? this.tc.session.pause() : this.tc.session.resume()) },
-      { id: 'train.stop', label: 'Stop training', group: 'Training', run: () => this.tc.session.stop() },
+      { id: 'train.pause', label: 'Pause / resume training', group: 'Training', run: () => (this.tc.state === 'running' ? this.tc.session.pause() : this.tc.session.resume()), enabled: () => ['running', 'paused'].includes(this.tc.state) },
+      { id: 'train.stop', label: 'Stop training', group: 'Training', run: () => this.tc.session.stop(), enabled: () => ['running', 'paused'].includes(this.tc.state) },
       { id: 'train.watch', label: 'Watch best agent', group: 'Training', run: () => this.tc.watch('best') },
       { id: 'view.frame', label: 'Frame selected', group: 'View', keys: 'F', run: () => { if (!this.vp.frameSelected()) this.vp.fitAll(); } },
       { id: 'view.fit', label: 'Fit all', group: 'View', keys: 'Home', run: () => this.vp.fitAll() },

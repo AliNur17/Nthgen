@@ -169,25 +169,63 @@ export function guard<T>(fn: () => T): T | undefined {
   try { return fn(); } catch (e) { refusals++; toast((e as Error).message || String(e), 'error'); return undefined; }
 }
 
+// ---------- what takes the keyboard for itself: dialogs, the command palette, the tour ----------
+interface Layer { box: HTMLElement; escape: () => void; key?: (e: KeyboardEvent) => void }
+const layers: Layer[] = [];
+export const keysHeld = () => layers.length > 0;
+/** What Tab can reach inside an element. */
+export const controls = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href], [tabindex]:not([tabindex="-1"])')].filter(e => !e.hasAttribute('disabled') && e.getClientRects().length > 0);
+function layerKey(e: KeyboardEvent) {
+  const { box, escape, key } = layers.at(-1)!;
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); escape(); }
+  else if (e.key === 'Tab') {
+    const c = controls(box), i = c.indexOf(document.activeElement as HTMLElement);
+    if (i < 0 || i === (e.shiftKey ? 0 : c.length - 1)) { e.preventDefault(); c.at(e.shiftKey ? -1 : 0)?.focus(); }
+  } else key?.(e);
+}
+/** Give the keyboard to a box until the returned function is called. Only the box on top hears keys, Tab stays inside it, and afterwards the focus goes back to where it was. */
+export function holdKeys(box: HTMLElement, escape: () => void, key?: (e: KeyboardEvent) => void) {
+  const before = document.activeElement as HTMLElement | null, me: Layer = { box, escape, key };
+  if (!layers.length) document.addEventListener('keydown', layerKey, true);
+  layers.push(me);
+  return () => {
+    const i = layers.indexOf(me); if (i < 0) return;
+    layers.splice(i, 1);
+    if (!layers.length) document.removeEventListener('keydown', layerKey, true);
+    const under = layers.at(-1)?.box;
+    if (before?.isConnected && (!under || under.contains(before))) before.focus(); else if (under) controls(under)[0]?.focus();
+  };
+}
+/** Redraw a part of the page that has the focus: the control of the same name gets it back, or the nearest one left. */
+export function redraw(root: HTMLElement, draw: () => void) {
+  const a = document.activeElement as HTMLElement | null, name = (e: HTMLElement) => e.tagName + (e.getAttribute('aria-label') ?? e.textContent);
+  const same = a && a !== root && root.contains(a) ? () => controls(root).filter(e => name(e) === name(a)) : null, nth = same ? same().indexOf(a!) : -1;
+  draw();
+  if (!same || a!.isConnected) return;
+  const top = layers.at(-1)?.box;
+  (same()[nth] ?? same().at(-1) ?? controls(root)[0] ?? (top && controls(top)[0]))?.focus({ preventScroll: true });
+}
+
 // ---------- dialogs ----------
-export function modal(title: string, body: Child[], buttons: { label: string; cls?: string; onClick?: () => boolean | void; value?: string }[], opts: { wide?: boolean; onClose?: () => void; /** Only the buttons close it: no X, Escape or press outside. */ mustChoose?: boolean } = {}): { close: () => void; el: HTMLElement } {
-  const prevFocus = document.activeElement as HTMLElement | null;
-  const close = () => { back.remove(); document.removeEventListener('keydown', onKey, true); opts.onClose?.(); prevFocus?.focus?.(); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); if (!opts.mustChoose) close(); } if (e.key === 'Tab') trap(e); };
+export function modal(title: string, body: Child[], buttons: { label: string; cls?: string; onClick?: () => boolean | void; value?: string }[], opts: { wide?: boolean; onClose?: () => void; /** Only the buttons close it: no X, Escape or press outside. */ mustChoose?: boolean; /** Something to fill in: Enter in a field presses the main button, and a press outside does not throw away what was typed. */ form?: boolean } = {}): { close: () => void; el: HTMLElement } {
+  const close = () => { if (!back.isConnected) return; back.remove(); release(); opts.onClose?.(); };
+  let typed = false;
   const dlg = h('div', { class: 'modal' + (opts.wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('div', { class: 'modal-head' }, h('h2', {}, title), opts.mustChoose ? null : h('button', { class: 'btn icon-only', 'aria-label': 'Close', onclick: close }, icon('x'))),
     h('div', { class: 'modal-body' }, body),
     buttons.length ? h('div', { class: 'modal-foot' }, buttons.map(b => h('button', { class: 'btn ' + (b.cls ?? ''), onclick: () => { if (b.onClick?.() !== false) close(); } }, b.label))) : null);
-  const back = h('div', { class: 'modal-back', onmousedown: (e: Event) => { if (e.target === back && !opts.mustChoose) close(); } }, dlg);
-  const trap = (e: KeyboardEvent) => {
-    const f = [...dlg.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(x => !x.hasAttribute('disabled'));
-    if (!f.length) return;
-    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
-    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
-  };
-  document.addEventListener('keydown', onKey, true);
+  const back = h('div', { class: 'modal-back', onmousedown: (e: Event) => { if (e.target === back && !opts.mustChoose && !(opts.form && typed)) close(); } }, dlg);
+  dlg.addEventListener('input', () => { typed = true; });
+  // the second press of the double-click that opened this dialog is not an answer to it
+  const opened = performance.now();
+  for (const t of ['mousedown', 'click'] as const) back.addEventListener(t, e => { if (e.detail > 1 && performance.now() - opened < 600) { e.preventDefault(); e.stopPropagation(); } }, true);
+  const release = holdKeys(dlg, () => { if (!opts.mustChoose) close(); }, e => {
+    if (e.key !== 'Enter' || !opts.form || !(e.target as HTMLElement).matches('input:not([type=checkbox])')) return;
+    e.preventDefault(); e.stopPropagation(); // or the same press would go on to the button that gets the focus back
+    if (!e.repeat) dlg.querySelector<HTMLElement>('.modal-foot .primary')?.click();
+  });
   document.body.appendChild(back);
-  setTimeout(() => (dlg.querySelector<HTMLElement>('input, select, .primary') ?? dlg.querySelector<HTMLElement>('button'))?.focus(), 0);
+  setTimeout(() => (dlg.contains(document.activeElement) ? null : dlg.querySelector<HTMLElement>('input, select, .primary') ?? dlg.querySelector<HTMLElement>('button'))?.focus(), 0);
   return { close, el: dlg };
 }
 
@@ -202,8 +240,7 @@ export function promptDialog(title: string, label: string, value: string): Promi
   return new Promise(res => {
     let out: string | null = null;
     const inp = h('input', { type: 'text', value, 'aria-label': label, class: 'wide-input' });
-    const m = modal(title, [h('label', { class: 'field col' }, h('span', { class: 'field-label' }, label), inp)], [{ label: 'Cancel' }, { label: 'OK', cls: 'primary', onClick: () => { out = inp.value.trim() || null; } }], { onClose: () => res(out) });
-    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { out = inp.value.trim() || null; m.close(); } });
+    modal(title, [h('label', { class: 'field col' }, h('span', { class: 'field-label' }, label), inp)], [{ label: 'Cancel' }, { label: 'OK', cls: 'primary', onClick: () => { out = inp.value.trim() || null; } }], { onClose: () => res(out), form: true });
     setTimeout(() => { inp.focus(); inp.select(); }, 0);
   });
 }
