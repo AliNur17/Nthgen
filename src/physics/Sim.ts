@@ -5,7 +5,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { ActionDef, AgentDef, BodyPart, JointDef, Project, RewardRule, SceneObject, SensorDef, Vec3 } from '../model/types';
 import { DEG, clamp, quat, rng, v3, type Quat, type Rng } from '../util/math';
 import { ordered, jointById, childrenOf, descendants, childTransform, ballAngles } from '../skeleton/Skeleton';
-import { findObject, polylineInfo, worldTransform, zoneCenter, zoneContains, type WorldTf } from '../scene/SceneUtil';
+import { edgeDistance, findObject, isShown, polylineInfo, toWorld, worldTransform, zoneCenter, zoneContains, type WorldTf } from '../scene/SceneUtil';
 import { rangeActive, trackValue } from '../animation/Timeline';
 import { compileExpr } from '../rewards/Expr';
 import { Network, type Genome } from '../training/NeuralNetwork';
@@ -14,7 +14,7 @@ import { triangulate } from '../geometry/MeshData';
 
 let ready: Promise<void> | null = null;
 /** Goes up whenever a change makes the same brain score differently, so that saved runs say which scores can be compared. */
-export const SIMULATION = 1;
+export const SIMULATION = 2;
 export const initPhysics = () => (ready ??= RAPIER.init());
 
 export const AGENT_LAYER = 15;
@@ -27,6 +27,8 @@ const restOf = (j: JointDef) => (j.kind === 'ball' ? 0 : j.restAngle);
 
 export interface SimEvent { kind: 'spawn' | 'collision' | 'goal' | 'failure' | 'jointActive' | 'particleAction' | 'reward'; p: Vec3; targetId?: string; jointId?: string; value?: number }
 export interface SimOptions { seed?: number; episodeSeconds?: number; jitter?: number; record?: boolean }
+/** Seconds something has to be left alone before touching or entering it counts again, so that a contact that flickers counts once. */
+const AGAIN = 0.25;
 interface ZoneRt { o: SceneObject; tf: WorldTf; inside: boolean; touched: boolean; done: boolean }
 
 export class Sim {
@@ -66,7 +68,11 @@ export class Sim {
   private lastJump = -1;
   private wasActive = new Map<string, boolean>();
   private prevAction = new Map<string, number>();
-  private touching = new Set<string>();
+  /** Pairs of colliders in contact: per body and object, and per object. */
+  private bodyPairs = new Map<string, number>(); private objectPairs = new Map<string, number>();
+  private spans = new Map<string, { on: boolean; end: number }>();
+  /** Scene objects that something points at: where they stand, and the middle of their shape. */
+  private places = new Map<string, { tf: WorldTf; mid: Vec3 }>();
   private thresholdsHit = new Set<number>();
   private torqueJoints = new Set<string>();
   private inertia = new Map<string, number>();
@@ -86,6 +92,10 @@ export class Sim {
     this.world = new RAPIER.World({ x: 0, y: -project.settings.gravity, z: 0 });
     this.world.timestep = this.dt;
     this.world.integrationParameters.numSolverIterations = Math.max(1, project.settings.solverIterations);
+    // Passes within each solver iteration. With 1, legs under load went 40 degrees and more past their limits; with 24 the
+    // walking and flying templates stay within about 6. Training takes about half as long again; more iterations or
+    // smaller steps cost more for the same hold.
+    this.world.integrationParameters.numInternalPgsIterations = 24;
     this.buildEnvironment();
     const j = opts.jitter ?? a.spawn.jitter;
     this.spawnP = [a.spawn.p[0] + (j ? this.r.range(-j, j) : 0), a.spawn.p[1], a.spawn.p[2] + (j ? this.r.range(-j, j) : 0)];
@@ -95,7 +105,9 @@ export class Sim {
     this.brain = genome ? new Network(genome) : null;
     if (this.brain && (this.brain.inputCount !== this.sensorLabels.length || this.brain.outputCount !== this.actionLabels.length))
       throw new Error(`The brain has ${this.brain.inputCount} inputs/${this.brain.outputCount} outputs but the agent now has ${this.sensorLabels.length} sensor values/${this.actionLabels.length} actions. Retrain or reset the brain.`);
-    for (const rr of project.rewards) if (rr.enabled && rr.type === 'formula') this.exprs.set(rr.id, compileExpr(rr.formula));
+    for (const rr of project.rewards) if (rr.enabled && rr.type === 'formula') {
+      try { this.exprs.set(rr.id, compileExpr(rr.formula)); } catch (e) { throw new Error(`The formula of the reward rule “${rr.name}” cannot be used. ${(e as Error).message}`); }
+    }
     this.world.timestep = 0; this.world.step(); this.world.timestep = this.dt; // builds the broad phase so first-frame raycasts work
     this.events.push({ kind: 'spawn', p: this.rootPos() });
     this.readSensors();
@@ -112,7 +124,7 @@ export class Sim {
     }
     for (const o of p.objects) {
       if (o.type === 'zone' && o.zone) { this.zones.push({ o, tf: worldTransform(p, o), inside: false, touched: false, done: false }); continue; }
-      if (o.type !== 'mesh' || !o.mesh || o.physics.body === 'none' || o.physics.collider === 'none' || !o.visible) continue;
+      if (o.type !== 'mesh' || !o.mesh || o.physics.body === 'none' || o.physics.collider === 'none' || !isShown(p, o)) continue;
       const tf = worldTransform(p, o), ph = o.physics;
       const desc = ph.body === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic() : ph.body === 'kinematic' ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.fixed();
       desc.setTranslation(...tf.p).setRotation({ x: tf.q[0], y: tf.q[1], z: tf.q[2], w: tf.q[3] }).setLinearDamping(ph.damping).setAngularDamping(ph.damping);
@@ -195,7 +207,11 @@ export class Sim {
       if (j.kind === 'ball' && j.controlMode !== 'stiff') Object.setPrototypeOf(ij, RAPIER.SphericalImpulseJoint.prototype);
       ij.setContactsEnabled(false);
       if (j.controlMode !== 'stiff') {
-        if (j.kind === 'ball') for (const ax of BALL_AXES) (ij as RAPIER.SphericalImpulseJoint).configureMotorModel(ax, RAPIER.MotorModel.ForceBased);
+        if (j.kind === 'ball') for (const ax of BALL_AXES) {
+          (ij as RAPIER.SphericalImpulseJoint).configureMotorModel(ax, RAPIER.MotorModel.ForceBased);
+          // the library limits each axis of a ball joint, but only offers it for joints with one axis
+          if (j.minAngle > -180 || j.maxAngle < 180) (ij as unknown as { rawSet: { jointSetLimits: (handle: number, axis: number, min: number, max: number) => void } }).rawSet.jointSetLimits(ij.handle, ax, Math.max(-180, j.minAngle) * DEG, Math.min(180, j.maxAngle) * DEG);
+        }
         else {
           const uj = ij as RAPIER.UnitImpulseJoint;
           if (j.kind === 'slider') uj.setLimits(j.minAngle, j.maxAngle);
@@ -243,8 +259,8 @@ export class Sim {
     if (j.kind === 'ball') (ij as RAPIER.SphericalImpulseJoint).configureMotorPosition(BALL_AXES[dof], x, j.motorStrength * I, j.damping * I);
     else (ij as RAPIER.UnitImpulseJoint).configureMotorPosition(x, j.motorStrength * I, j.damping * I);
   }
-  private motorVelocity(j: JointDef, dof: number, vel: number, factor: number) {
-    const ij = this.joints.get(j.id);
+  private motorVelocity(j: JointDef, dof: number, vel: number, gain: number) {
+    const ij = this.joints.get(j.id), factor = Math.max(gain, 1e-6); // the library takes a motor with no gain at all for a rigid lock
     if (j.kind === 'ball') (ij as RAPIER.SphericalImpulseJoint).configureMotorVelocity(BALL_AXES[dof], vel, factor);
     else (ij as RAPIER.UnitImpulseJoint).configureMotorVelocity(vel, factor);
   }
@@ -339,9 +355,35 @@ export class Sim {
     const tv = trackValue(this.project.animation, `obj:${o.id}:active`, this.frame());
     return !tv || tv[0] > 0.5;
   }
+  /** The middle of a scene object as it is now: a moving one where physics has it. */
+  private placeOf(o: SceneObject): Vec3 {
+    let at = this.places.get(o.id);
+    if (!at) this.places.set(o.id, (at = { tf: worldTransform(this.project, o), mid: o.type === 'mesh' && o.mesh?.V.length ? boundsOf(o.mesh.V).center : [0, 0, 0] }));
+    if (o.zone) return zoneCenter(o.zone, at.tf);
+    const b = this.envBodies.get(o.id); if (!b) return toWorld(at.tf, at.mid);
+    const t = b.translation(), r = b.rotation();
+    return toWorld({ p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w], s: at.tf.s }, at.mid);
+  }
+  /** The point on the surface of the chosen object, or else of the nearest one, that is closest to p. */
+  private nearestPoint(targetId: string | null, p: Vec3): Vec3 | null {
+    const o = findObject(this.project, targetId); let best: Vec3 | null = null, dist = Infinity;
+    for (const e of this.envColliders) {
+      if ((o && e.o !== o) || !e.c.isEnabled()) continue;
+      const q = e.c.projectPoint(vec(p), true)?.point, d = q ? Math.hypot(q.x - p[0], q.y - p[1], q.z - p[2]) : Infinity;
+      if (q && d < dist) { dist = d; best = [q.x, q.y, q.z]; }
+    }
+    return best ?? (o && this.placeOf(o));
+  }
+  /** True when `on` begins, unless it was on a moment ago. */
+  private begins(key: string, on: boolean): boolean {
+    let s = this.spans.get(key); if (!s) this.spans.set(key, (s = { on: false, end: -Infinity }));
+    const starts = on && !s.on && this.t - s.end > AGAIN;
+    if (s.on && !on) s.end = this.t;
+    s.on = on; return starts;
+  }
   private targetPoint(targetId: string | null): Vec3 | null {
     const o = findObject(this.project, targetId);
-    if (o) return o.zone ? zoneCenter(o.zone, worldTransform(this.project, o)) : worldTransform(this.project, o).p;
+    if (o) return this.placeOf(o);
     const goals = this.zones.filter(z => z.o.zone!.role === 'goal' || z.o.zone!.role === 'finish');
     if (!goals.length) return null;
     const p = this.rootPos();
@@ -382,27 +424,19 @@ export class Sim {
       }
       case 'raycast': return this.castRays(s);
       case 'targetDistance': case 'objectProximity': {
-        let tp = s.type === 'targetDistance' ? this.targetPoint(s.targetId) : null;
-        if (s.type === 'objectProximity') {
-          const o = findObject(this.project, s.targetId);
-          if (o) tp = worldTransform(this.project, o).p;
-          else { const objs = this.envColliders.map(e => { const t = e.c.translation(); return [t.x, t.y, t.z] as Vec3; }); tp = objs.sort((x, y) => v3.dist(x, p) - v3.dist(y, p))[0] ?? null; }
-        }
+        const tp = s.type === 'targetDistance' ? this.targetPoint(s.targetId) : this.nearestPoint(s.targetId, p);
         if (!tp) return [nrm ? 1 : s.range, 0, 0];
-        const d = v3.sub(tp, p), dist = Math.hypot(d[0], d[2]), dl = toAgent(v3.norm([d[0], 0, d[2]]));
+        const d = v3.sub(tp, p), dist = s.height ? v3.len(d) : Math.hypot(d[0], d[2]), dl = toAgent(v3.norm([d[0], 0, d[2]]));
         return [nrm ? clamp(dist / s.range, 0, 1) : dist, dl[0], dl[2]];
       }
       case 'groundContact': {
         const js = s.jointId ? a.joints.filter(j => j.id === s.jointId) : leafJoints(a);
         return js.length ? js.map(j => (this.touchingEnv(j.id) ? 1 : 0)) : [this.touchingEnv(this.rootId()) ? 1 : 0];
       }
-      case 'collision': return [this.touching.size ? 1 : 0];
+      case 'collision': return [[...this.objectPairs.values()].some(n => n > 0) ? 1 : 0];
       case 'boundaryProximity': {
         let best = Infinity;
-        for (const z of this.zones) if (z.o.zone!.role === 'boundary' && z.o.zone!.points.length >= 2) {
-          const l = quat.rotate(quat.inv(z.tf.q), v3.sub(p, z.tf.p));
-          best = Math.min(best, polylineInfo(z.o.zone!.points, l[0] / z.tf.s[0], l[2] / z.tf.s[2], z.o.zone!.shape === 'polygon').dist);
-        }
+        for (const z of this.zones) if (z.o.zone!.role === 'boundary') best = Math.min(best, edgeDistance(z.o.zone!, z.tf, p));
         return [Number.isFinite(best) ? (nrm ? 1 - clamp(best / s.range, 0, 1) : best) : 0];
       }
       case 'timeRemaining': return [nrm ? 1 - this.t / this.T : this.T - this.t];
@@ -482,7 +516,6 @@ export class Sim {
         else if (!timelineOn) target = aiTarget.get(key) ?? rest;
         else if (j.controlMode === 'timeline') target = anim?.[d] ?? rest;
         else target = (anim?.[d] ?? rest) + (aiOffset.get(key) ?? 0);
-        // shortcut: ball-joint limits come only from clamping targets (Rapier's JS API has no per-axis spherical limits), so a strong push can exceed them
         this.drive(j, d, clamp(target, j.minAngle, j.maxAngle));
       }
     }
@@ -503,13 +536,13 @@ export class Sim {
       const A = this.colliderOwner.get(h1), B = this.colliderOwner.get(h2);
       if (!A || !B) return;
       const ag = A.kind === 'agent' ? A : B.kind === 'agent' ? B : null, other = ag === A ? B : A;
-      if (!ag || other.kind === 'agent') return;
-      const k = ag.id + '|' + other.id;
-      if (started) {
-        if (other.kind === 'env' && !this.touching.has(k)) { this.collisions++; this.events.push({ kind: 'collision', p: this.bodyPos(ag.id), targetId: other.id, jointId: ag.id }); this.addReward('collisionCount', 1); }
-        if (other.kind === 'env') this.touching.add(k);
-      } else this.touching.delete(k);
+      if (!ag || other.kind !== 'env') return;
+      const count = (m: Map<string, number>, k: string) => { const n = Math.max(0, (m.get(k) ?? 0) + (started ? 1 : -1)); m.set(k, n); return n; };
+      count(this.objectPairs, other.id);
+      if (count(this.bodyPairs, ag.id + '|' + other.id) === 1 && started) this.events.push({ kind: 'collision', p: this.bodyPos(ag.id), targetId: other.id, jointId: ag.id });
     });
+    // one bump per object, however many bodies touch it
+    for (const [id, n] of this.objectPairs) if (this.begins('bump ' + id, n > 0)) { this.collisions++; this.addReward('collisionCount', 1); }
     this.t += this.dt; this.steps++;
     this.readSensors();
     this.evaluateZonesAndRewards(frame);
@@ -532,7 +565,7 @@ export class Sim {
       case 'jointTorque':
         for (const j of js) {
           if (!this.joints.has(j.id) || j.controlMode === 'stiff') continue;
-          this.motorVelocity(j, dof(j), 0, 0); this.torqueJoints.add(key(j));
+          this.motorVelocity(j, dof(j), 0, j.damping * 0.02 * (this.inertia.get(key(j)) ?? 1)); this.torqueJoints.add(key(j)); // only the joint's damping, as on a passive joint
           const ax = quat.rotate(this.bodyQuat(j.parentId), dofAxis(j, dof(j))), imp = v3.mul(ax, u * j.motorStrength * 0.5 * (this.inertia.get(key(j)) ?? 1) * dt);
           const child = this.bodies.get(j.id)!, parent = this.bodies.get(j.parentId!)!;
           if (j.kind === 'slider') { child.applyImpulse(vec(imp), true); parent.applyImpulse(vec(v3.mul(imp, -1)), true); } // force along the slide
@@ -607,14 +640,17 @@ export class Sim {
     const a = this.agent, p = this.rootPos(), dt = this.dt, F = this.agent.failure;
     for (const z of this.zones) {
       const zp = z.o.zone!, active = this.zoneActive(z.o);
+      const has = (id: string | null) => active && zoneContains(zp, z.tf, this.bodyPos(id)), wins = zp.role === 'goal' || zp.role === 'finish';
+      const who = zp.role === 'hazard' ? 'any' : wins || zp.role === 'reward' || zp.role === 'penalty' ? zp.body ?? null : null;
+      const anyInside = who === 'any' ? [...this.bodies.keys()].some(has) : has(who);
+      if (wins) for (const rr of this.project.rewards) if (rr.type === 'goalEnter' && this.begins(`enter ${rr.id} ${z.o.id}`, rr.jointId ? has(rr.jointId) : anyInside) && this.ruleOn(rr, frame)) this.add(rr.name, rr.value);
       if (!active) { z.inside = false; continue; }
-      const anyInside = zp.role === 'hazard' ? [...this.bodies.keys()].some(id => zoneContains(zp, z.tf, this.bodyPos(id))) : zoneContains(zp, z.tf, p);
       const entered = anyInside && !z.inside;
       z.inside = anyInside;
       switch (zp.role) {
         case 'goal': case 'finish':
           if (entered && !z.done) {
-            z.done = true; this.add(z.o.name, zp.value); this.addReward('goalEnter', 1);
+            z.done = true; this.add(z.o.name, zp.value);
             this.events.push({ kind: 'goal', p, targetId: z.o.id });
             if (zp.endEpisode && F.goalEnds) { this.addReward('completionTime', 1 - this.t / this.T); this.finish('Reached goal', true, true); return; }
           }
@@ -631,14 +667,14 @@ export class Sim {
         case 'path': {
           if (zp.points.length < 2) break;
           const l = quat.rotate(quat.inv(z.tf.q), v3.sub(p, z.tf.p)), info = polylineInfo(zp.points, l[0] / z.tf.s[0], l[2] / z.tf.s[2]);
-          const prev = this.prevArc.get(z.o.id) ?? info.arc;
-          if (info.dist <= zp.pathWidth) {
+          const prev = this.prevArc.get(z.o.id) ?? info.arc, on = info.dist <= zp.pathWidth / 2; // the width is drawn half to each side
+          if (on) {
             const d = info.arc - prev;
             for (const rr of this.project.rewards) if (rr.type === 'pathProgress' && this.ruleOn(rr, frame) && (!rr.targetId || rr.targetId === z.o.id)) this.add(rr.name, rr.value * d);
             if (zp.value) this.add(z.o.name, zp.value * d);
             this.prevArc.set(z.o.id, info.arc);
           }
-          if (info.arc >= info.total * 0.98 && info.dist <= zp.pathWidth && !z.done) {
+          if (info.arc >= info.total * 0.98 && on && !z.done) {
             z.done = true; const inTime = !zp.timeLimit || this.t <= zp.timeLimit;
             if (inTime) this.addReward('completionTime', 1 - this.t / this.T);
             this.events.push({ kind: 'goal', p, targetId: z.o.id });
@@ -658,7 +694,7 @@ export class Sim {
       switch (rr.type) {
         case 'targetDistance': {
           const tp = this.targetPoint(rr.targetId); if (!tp) break;
-          const d = Math.hypot(tp[0] - bp[0], tp[2] - bp[2]), prev = this.prevDist.get(rr.id) ?? d;
+          const d = rr.height ? v3.dist(tp, bp) : Math.hypot(tp[0] - bp[0], tp[2] - bp[2]), prev = this.prevDist.get(rr.id) ?? d;
           this.prevDist.set(rr.id, d); this.add(rr.name, rr.value * (prev - d));
           break;
         }

@@ -56,6 +56,8 @@ export const REWARD_HELP: Record<RewardRule['type'], string> = {
   formula: 'Value × your formula, per second. Variables: ' + FORMULA_VARS.join(', ') + '.',
 };
 
+const heightField = (x: SensorDef | RewardRule) => checkField('Count height', !!x.height, v => upd('Count height', () => { x.height = v; }), { help: 'Measure straight to the target. Off: only the distance over the ground counts, so climbing toward something overhead changes nothing.' });
+
 /** While the pointer is on a card, the 3D view shows its mark at full strength. */
 const pointedAt = (kind: SelKind, id: string, agentId?: string) => ({ onmouseenter: () => store.setHover({ kind, id, agentId }), onmouseleave: () => store.setHover(null) });
 
@@ -76,9 +78,10 @@ export function sensorCard(a: AgentDef, s: SensorDef, open: boolean, onOpen: () 
   if (!open) return card;
   const body = h('div', { class: 'card-body' }, h('div', { class: 'explain' }, SENSOR_HELP[s.type]),
     textField('Name', s.name, v => upd('Rename sensor', () => renameIn(a, () => { s.name = v; })), { required: true }),
-    selectField('Type', s.type, Object.keys(SENSOR_HELP).map(k => [k, prettyType(k)] as [SensorDef['type'], string]), v => upd('Change sensor type', () => { s.type = v; if (v === 'raycast') { s.range = 6; s.angle = 90; s.resolution = 5; } if (v === 'clock') s.range = 1; }, a)),
+    selectField('Type', s.type, Object.keys(SENSOR_HELP).map(k => [k, prettyType(k)] as [SensorDef['type'], string]), v => upd('Change sensor type', () => { s.type = v; if (v === 'raycast') { s.range = 6; s.angle = 90; s.resolution = 5; } if (v === 'clock') s.range = 1; if (v === 'targetDistance' || v === 'objectProximity') s.height = true; }, a)),
     selectField('Origin', s.jointId ?? '', jointOptions(a, ['jointAngle', 'jointVelocity'].includes(s.type) ? 'All controllable joints' : s.type === 'groundContact' ? 'All feet (leaf joints)' : 'Root body'), v => upd('Sensor origin', () => { s.jointId = v || null; }, a), { help: 'The body this sensor is mounted on.' }),
     ['targetDistance', 'objectProximity'].includes(s.type) ? selectField('Target', s.targetId ?? '', targetOptions(), v => upd('Sensor target', () => { s.targetId = v || null; })) : null,
+    ['targetDistance', 'objectProximity'].includes(s.type) ? heightField(s) : null,
     s.type === 'raycast' ? vecField('Direction', s.direction, v => upd('Ray direction', () => { s.direction = v; }), { help: 'Center ray direction in the body’s frame (+X is forward).' }) : null,
     numField(s.type === 'clock' ? 'Period' : 'Range', s.range, v => upd('Sensor range', () => { s.range = v; }), { min: 0.01, step: 0.1, unit: s.type === 'clock' ? 's' : 'm', help: s.type === 'clock' ? 'Seconds per rhythm cycle.' : 'Distance that maps to a full reading.' }),
     s.type === 'raycast' ? numField('Fan angle', s.angle, v => upd('Ray fan angle', () => { s.angle = v; }), { min: 0, max: 360, step: 5, unit: '°' }) : null,
@@ -129,10 +132,12 @@ export function rewardCard(r: RewardRule, open: boolean, onOpen: () => void) {
   if (r.type === 'formula') { try { compileExpr(r.formula, new Set(FORMULA_VARS)); } catch (e) { formulaErr = note((e as Error).message, 'error'); } }
   card.append(h('div', { class: 'card-body' }, h('div', { class: 'explain' }, REWARD_HELP[r.type]),
     textField('Name', r.name, v => upd('Rename rule', () => { r.name = v; }), { required: true }),
-    selectField('Type', r.type, Object.keys(REWARD_HELP).map(k => [k, prettyType(k)] as [RewardRule['type'], string]), v => upd('Change rule type', () => { r.type = v; })),
+    selectField('Type', r.type, Object.keys(REWARD_HELP).map(k => [k, prettyType(k)] as [RewardRule['type'], string]), v => upd('Change rule type', () => { r.type = v; if (v === 'targetDistance') r.height = true; })),
     numField('Value', r.value, v => { upd('Rule value', () => { r.value = v; }); store.check('reward'); }, { step: 0.1, help: 'Weight of this rule. Negative values are penalties.' }),
     r.type === 'velocity' ? selectField('Axis', r.axis, [['x', 'X (world)'], ['y', 'Y (up)'], ['z', 'Z (world)'], ['forward', 'Agent forward']], v => upd('Rule axis', () => { r.axis = v; })) : null,
     ['targetDistance', 'pathProgress', 'formula'].includes(r.type) ? selectField('Target', r.targetId ?? '', targetOptions(), v => upd('Rule target', () => { r.targetId = v || null; })) : null,
+    r.type === 'targetDistance' ? heightField(r) : null,
+    agent && r.type === 'goalEnter' ? selectField('Measured body', r.jointId ?? '', jointOptions(agent, 'The one the zone counts'), v => upd('Rule body', () => { r.jointId = v || null; }), { help: 'Each goal or finish zone says which body it counts.' }) : null,
     agent && ['targetDistance', 'velocity', 'upright', 'stability', 'groundContact'].includes(r.type) ? selectField('Measured body', r.jointId ?? '', jointOptions(agent), v => upd('Rule body', () => { r.jointId = v || null; })) : null,
     r.type === 'formula' ? textField('Formula', r.formula, v => upd('Rule formula', () => { compileExpr(v, new Set(FORMULA_VARS)); r.formula = v; }), { placeholder: 'e.g. vx - 0.1 * abs(vz)' }) : null,
     formulaErr,

@@ -11,7 +11,7 @@ import { simplifyStroke, centroid, edges as meshEdges } from '../geometry/MeshDa
 import { forwardKinematics, jointById, toBodySpace } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
 import { DEG, evenScale, quat, v3 } from '../util/math';
-import { follow, toParent, worldTransform, type WorldTf } from '../scene/SceneUtil';
+import { follow, isShown, toParent, worldTransform, type WorldTf } from '../scene/SceneUtil';
 
 export type ToolId = 'select' | 'boxselect' | 'move' | 'rotate' | 'scale' | 'measure' | 'points' | 'lines' | 'polygon' | 'freehand' | 'objective' | 'joint';
 
@@ -203,7 +203,7 @@ export class Tools {
       store.emit('meshsel'); this.attachGizmo(); return;
     }
     const sel: Sel[] = add ? [...store.selection] : [];
-    for (const o of store.project.objects) { if (!o.visible || o.locked) continue; const n = this.vp.objectNode(o.id); if (n && inside(n.position.toArray() as Vec3) && !sel.some(s => s.id === o.id)) sel.push({ kind: 'object', id: o.id }); }
+    for (const o of store.project.objects) { if (!isShown(store.project, o) || o.locked) continue; const n = this.vp.objectNode(o.id); if (n && inside(n.position.toArray() as Vec3) && !sel.some(s => s.id === o.id)) sel.push({ kind: 'object', id: o.id }); }
     for (const a of store.project.agents) { if (!a.visible || a.locked) continue; const fk = forwardKinematics(a); for (const j of a.joints) { const f = fk.get(j.id); if (f && inside(f.p) && store.mode === 'rig') sel.push({ kind: 'joint', id: j.id, agentId: a.id }); } }
     store.selection = sel; store.emit('selection'); this.attachGizmo();
   }

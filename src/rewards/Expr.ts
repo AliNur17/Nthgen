@@ -1,7 +1,7 @@
 // Tiny safe expression language for custom reward formulas. No eval / new Function: imported
 // projects come from other people, so formulas are parsed into a closure over a whitelist.
 //   numbers, variables, + - * / ^ %, unary -, comparisons (< > <= >= == !=), parentheses,
-//   functions: abs min max sqrt exp log sin cos clamp(x,a,b) step(x) sign(x)
+//   functions: abs min max sqrt exp log sin cos clamp(x,a,b) step(x) sign(x); min and max take one value or more
 
 type Node = (vars: Record<string, number>) => number;
 const FN: Record<string, (...a: number[]) => number> = {
@@ -34,10 +34,12 @@ export function compileExpr(src: string, allowed?: Set<string>): Node {
     if (/^[\d.]/.test(t)) { const n = parseFloat(t); return () => n; }
     if (/^[A-Za-z_]/.test(t)) {
       if (peek() === '(') {
-        const f = FN[t]; if (!f) throw new ExprError(`Unknown function "${t}".`);
+        const f = Object.hasOwn(FN, t) ? FN[t] : null; if (!f) throw new ExprError(`Unknown function "${t}". Available: ${Object.keys(FN).join(', ')}.`);
         eat('('); const args: Node[] = [];
         if (peek() !== ')') { args.push(cmp()); while (peek() === ',') { eat(); args.push(cmp()); } }
         eat(')');
+        const many = t === 'min' || t === 'max', n = many ? 1 : f.length;
+        if (many ? args.length < 1 : args.length !== n) throw new ExprError(`${t}() needs ${many ? 'at least ' : ''}${n === 1 ? 'one value' : n + ' values'}, but has ${args.length || 'none'}.`);
         return v => f(...args.map(a => a(v)));
       }
       if (allowed && !allowed.has(t)) throw new ExprError(`Unknown variable "${t}". Available: ${[...allowed].join(', ')}.`);

@@ -95,7 +95,7 @@ export function newSensor(type: SensorDef['type'], name: string = type): SensorD
   return {
     id: uid(), name, type, jointId: null, targetId: null, direction: [1, 0, 0],
     range: type === 'raycast' ? 6 : 10, angle: type === 'raycast' ? 90 : 0, resolution: type === 'raycast' ? 5 : 1,
-    frequency: 0, noise: 0, normalize: true, enabled: true, debug: true,
+    frequency: 0, noise: 0, normalize: true, enabled: true, debug: true, ...(type === 'targetDistance' || type === 'objectProximity' ? { height: true } : {}),
   };
 }
 
@@ -104,7 +104,7 @@ export function newAction(type: ActionDef['type'], jointIds: string[] = [], name
 }
 
 export function newReward(type: RewardRule['type'], value: number, name: string = type): RewardRule {
-  return { id: uid(), name, type, value, axis: 'x', targetId: null, jointId: null, formula: 'vx', rangeId: null, enabled: true };
+  return { id: uid(), name, type, value, axis: 'x', targetId: null, jointId: null, formula: 'vx', rangeId: null, enabled: true, ...(type === 'targetDistance' ? { height: true } : {}) };
 }
 
 export function newAgent(name = 'Agent', p: Vec3 = [0, 1, 0]): AgentDef {

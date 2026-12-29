@@ -75,6 +75,7 @@ export class AnalyzePanel {
     ));
     if (!stats.length) {
       out.append(h('div', { class: 'empty', style: 'padding:60px' }, 'No training data yet.', h('br'), 'Train in Train mode, then come back here to see how the population improved.', h('br'), h('br'), btn('Go to Train mode', () => store.setMode('train'), { cls: 'primary' })));
+      if (p.runs.length) out.append(this.compareChart()); // saved runs can be compared without a training of this session
       out.append(this.runsPanel());
       return;
     }

@@ -155,7 +155,7 @@ export function deleteSelection() {
         pr.objects = pr.objects.filter(x => x.id !== s.id);
         pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(s.id));
       } else if (s.kind === 'agent') { pr.agents = pr.agents.filter(a => a.id !== s.id); if (pr.training.agentId === s.id) pr.training.agentId = pr.agents[0]?.id ?? null; pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(s.id)); }
-      else if (s.kind === 'joint') { const a = agentOf(s.agentId); if (a) { deleteJoint(a, s.id); a.savedBrain = null; } pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(s.id)); }
+      else if (s.kind === 'joint') { const a = agentOf(s.agentId), was = new Set(a?.joints.map(j => j.id)); if (a) { deleteJoint(a, s.id); a.savedBrain = null; const left = new Set(a.joints.map(j => j.id)); for (const o of pr.objects) if (o.zone?.body && o.zone.body !== 'any' && was.has(o.zone.body) && !left.has(o.zone.body)) o.zone.body = null; } pr.animation.tracks = pr.animation.tracks.filter(t => !t.target.includes(s.id)); }
       else if (s.kind === 'part') { const a = agentOf(s.agentId); if (a) a.parts = a.parts.filter(x => x.id !== s.id); }
       else if (s.kind === 'sensor') { const a = agentOf(s.agentId); if (a) { a.sensors = a.sensors.filter(x => x.id !== s.id); a.savedBrain = null; } }
       else if (s.kind === 'action') { const a = agentOf(s.agentId); if (a) { a.actions = a.actions.filter(x => x.id !== s.id); a.savedBrain = null; } }

@@ -85,7 +85,7 @@ export function compatible(g: Genome, inputs: number, outputs: number) {
 /** Why a brain does not suit an agent with these inputs and outputs, in words; null when it does. `fatal`: it cannot run at all. */
 export function misfit(g: Genome, inputs: string[], outputs: string[]): { fatal: boolean; text: string } | null {
   const own = (kind: 'in' | 'out') => g.nodes.filter(n => n.kind === kind).map(n => n.label), ins = own('in'), outs = own('out');
-  if (!compatible(g, inputs.length, outputs.length)) return { fatal: true, text: `the brain has ${ins.length} inputs and ${outs.length} outputs, the agent now ${inputs.length} and ${outputs.length}.` };
+  if (!compatible(g, inputs.length, outputs.length)) return { fatal: true, text: `the brain has ${ins.length} input${ins.length === 1 ? '' : 's'} and ${outs.length} output${outs.length === 1 ? '' : 's'}, the agent now ${inputs.length} and ${outputs.length}.` };
   const at = [...ins, ...outs].findIndex((l, i) => l !== [...inputs, ...outputs][i]);
   return at < 0 ? null : { fatal: false, text: `the brain learned with “${[...ins, ...outs][at]}” where the agent now has “${[...inputs, ...outputs][at]}”.` };
 }

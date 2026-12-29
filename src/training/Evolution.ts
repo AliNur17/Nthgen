@@ -71,7 +71,7 @@ export class EvolutionStrategy implements Evolver {
     this.spawn();
   }
   private spawn() {
-    const n = Math.max(2, this.cfg.populationSize - 1), half = Math.ceil(n / 2), W = this.mean.conns.length, sigma = this.cfg.mutationAmount;
+    const n = this.cfg.populationSize - 1, half = Math.ceil(n / 2), W = this.mean.conns.length, sigma = this.cfg.mutationAmount;
     this.eps = [];
     for (let i = 0; i < half; i++) { const e = Array.from({ length: W }, () => this.r.gauss()); this.eps.push(e, e.map(x => -x)); }
     this.eps.length = n;

@@ -9,7 +9,7 @@ import { spawnJitter } from '../training/Episode';
 import { rng, quat, v3, type Quat } from '../util/math';
 import type { AgentDef, SceneObject, TrainingConfig, Vec3 } from '../model/types';
 import { forwardKinematics, thrustSurface } from '../skeleton/Skeleton';
-import { worldTransform, zoneCenter } from '../scene/SceneUtil';
+import { isShown, worldTransform, zoneCenter } from '../scene/SceneUtil';
 import { rangeActive, trackValue } from '../animation/Timeline';
 import { toast } from '../ui/dom';
 import { centroid } from '../geometry/MeshData';
@@ -234,7 +234,7 @@ export class SimController {
     if (!evs.length || !this.vp.overlays.particles) return;
     const p = store.project;
     for (const ev of evs) for (const o of p.objects) {
-      const e = o.emitter; if (o.type !== 'emitter' || !e || !o.visible) continue;
+      const e = o.emitter; if (o.type !== 'emitter' || !e || !isShown(p, o)) continue;
       const at = e.attach;
       let fire = false;
       if (ev.kind === 'particleAction') fire = ev.targetId === o.id;
@@ -252,7 +252,7 @@ export class SimController {
   /** Burst every 'generation' emitter (called by training when a generation completes). */
   generationBurst() {
     if (!this.vp.overlays.particles) return;
-    for (const o of store.project.objects) if (o.type === 'emitter' && o.emitter?.trigger === 'generation' && o.visible) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o));
+    for (const o of store.project.objects) if (o.type === 'emitter' && o.emitter?.trigger === 'generation' && isShown(store.project, o)) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o));
     this.vp.request();
   }
 

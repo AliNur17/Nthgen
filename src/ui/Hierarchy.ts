@@ -9,6 +9,7 @@ import { jointFault } from '../skeleton/Skeleton';
 import type { AgentDef, ControlMode, SceneObject } from '../model/types';
 import { ctlColor, CTL_LETTER } from '../editor/threeUtil';
 import { renameIn } from '../agents/AgentIO';
+import { isShown } from '../scene/SceneUtil';
 
 /** A joint's control mode as a coloured badge with its letter; the root has no mode, so its badge is empty. */
 export const ctlDot = (m: ControlMode | null) => h('span', { class: 'ctl-dot', 'aria-hidden': 'true', 'data-letter': m ? CTL_LETTER[m] : '', style: `background:#${ctlColor[m ?? 'free'].toString(16).padStart(6, '0')}` });
@@ -122,12 +123,12 @@ export class Hierarchy {
     return h('div', { class: 'tree-group with-btn' }, h('span', {}, 'Lighting'), add);
   }
 
-  private row(sel: Sel, name: string, depth: number, opts: { icon?: string; mode?: ControlMode | null; hasKids?: boolean; key?: string; limb?: boolean; title?: string; visible?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string; error?: string }) {
+  private row(sel: Sel, name: string, depth: number, opts: { icon?: string; mode?: ControlMode | null; hasKids?: boolean; key?: string; limb?: boolean; title?: string; visible?: boolean; /** In a hidden group. */ under?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string; error?: string }) {
     const key = opts.key ?? sel.id, set = opts.limb ? this.limbs : this.collapsed, closed = set.has(key) !== !!opts.limb;
     const isSel = store.isSelected(sel.kind, sel.id), isAct = store.active?.id === sel.id;
     const nameEl = this.renaming === sel.id ? this.renameInput(sel, name) : h('span', { class: 'node-name' }, name, opts.meta ? [' ', h('span', { style: 'color:var(--text-2);margin-left:3px;font-size:var(--fs-s)' }, opts.meta)] : null);
     return h('div', {
-      class: 'node' + (isSel ? ' sel' : '') + (isAct ? ' active' : '') + (opts.visible === false ? ' hidden-obj' : ''), role: 'treeitem', 'aria-selected': String(isSel), 'aria-level': depth + 1, 'aria-expanded': opts.hasKids ? String(!closed) : undefined, 'aria-label': [name, opts.meta, opts.title, opts.error].filter(Boolean).join(', '), 'data-key': sel.id, tabIndex: -1, title: opts.title,
+      class: 'node' + (isSel ? ' sel' : '') + (isAct ? ' active' : '') + (opts.visible === false || opts.under ? ' hidden-obj' : ''), role: 'treeitem', 'aria-selected': String(isSel), 'aria-level': depth + 1, 'aria-expanded': opts.hasKids ? String(!closed) : undefined, 'aria-label': [name, opts.meta, opts.title, opts.error].filter(Boolean).join(', '), 'data-key': sel.id, tabIndex: -1, title: opts.title,
       style: `padding-left:${6 + depth * 14}px`, draggable: opts.drag ? 'true' : undefined,
       onclick: (e: MouseEvent) => { store.select(sel, e.shiftKey || e.ctrlKey || e.metaKey); if (sel.kind === 'joint' || sel.kind === 'agent') store.check('agent'); if (sel.kind === 'object' && Ops.objectOf(sel.id)?.type === 'zone') store.check('objective'); },
       ondblclick: (e: Event) => { if ((e.target as Element).closest('button')) return; this.renaming = sel.id; this.render(); }, // not two quick presses of its buttons
@@ -165,7 +166,7 @@ export class Hierarchy {
   private objRow(o: SceneObject, depth: number, hasKids: boolean) {
     const role = o.zone && !o.name.toLowerCase().includes(o.zone.role) ? o.zone.role : undefined;
     return this.row({ kind: 'object', id: o.id }, o.name, depth, {
-      icon: o.zone ? zoneIcon[o.zone.role] : typeIcon[o.type], hasKids, visible: o.visible, locked: o.locked, drag: true, meta: role,
+      icon: o.zone ? zoneIcon[o.zone.role] : typeIcon[o.type], hasKids, visible: o.visible, under: !isShown(store.project, o), locked: o.locked, drag: true, meta: role,
       onVis: () => store.commit(o.visible ? 'Hide' : 'Show', () => { o.visible = !o.visible; }),
       onLock: () => store.commit(o.locked ? 'Unlock' : 'Lock', () => { o.locked = !o.locked; }),
     });

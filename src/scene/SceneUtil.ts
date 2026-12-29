@@ -14,6 +14,12 @@ export function worldTransform(p: Project, o: SceneObject, override?: Partial<{ 
   return { p: v3.add(pw.p, quat.rotate(pw.q, [local.p[0] * pw.s[0], local.p[1] * pw.s[1], local.p[2] * pw.s[2]])), q: quat.mul(pw.q, local.q), s: [local.s[0] * pw.s[0], local.s[1] * pw.s[1], local.s[2] * pw.s[2]] };
 }
 
+/** An object shows, and is part of a run, when neither it nor a group it is in is hidden. */
+export function isShown(p: Project, o: SceneObject): boolean {
+  for (let x: SceneObject | undefined = o, i = 0; x && i < 100; i++) { if (!x.visible) return false; const up: string | null = x.parentId; x = up ? p.objects.find(y => y.id === up) : undefined; }
+  return true;
+}
+
 /** The inverse: the transform an object needs under `parent` to stand at `w`. */
 export function toParent(parent: WorldTf, w: WorldTf): WorldTf {
   const inv = quat.inv(parent.q), l = quat.rotate(inv, v3.sub(w.p, parent.p)), by = (v: Vec3) => v.map((c, i) => c / (parent.s[i] || 1)) as Vec3;
@@ -67,6 +73,20 @@ export function zoneContains(z: ZoneProps, tf: WorldTf, p: Vec3): boolean {
   if (z.shape === 'polygon') return l[1] >= -0.05 && l[1] <= z.height && z.points.length >= 3 && pointInPolygonXZ(z.points, l[0], l[2]);
   if (z.shape === 'polyline') return z.points.length >= 2 && polylineInfo(z.points, l[0], l[2]).dist <= z.pathWidth / 2;
   return false;
+}
+
+/** Horizontal distance in metres from world point p to the edge of a zone; 0 outside it. For a drawn path: to its line. */
+export function edgeDistance(z: ZoneProps, tf: WorldTf, p: Vec3): number {
+  const l = quat.rotate(quat.inv(tf.q), v3.sub(p, tf.p)), [sx, sy, sz] = tf.s.map(Math.abs);
+  if (z.shape === 'polygon' || z.shape === 'polyline') {
+    if (z.points.length < 2) return Infinity;
+    if (z.shape === 'polygon' && !zoneContains(z, tf, p)) return 0;
+    return polylineInfo(z.points.map(q => [q[0] * tf.s[0], 0, q[2] * tf.s[2]]), l[0], l[2], z.shape === 'polygon').dist;
+  }
+  if (z.shape === 'box') return Math.max(0, Math.min(sx / 2 - Math.abs(l[0]), sz / 2 - Math.abs(l[2])));
+  // a slice through the sphere at the height of p; exact when it is not squashed
+  const slice = Math.sqrt(Math.max(0, 1 - (2 * l[1] / (sy || 1)) ** 2)) / 2, flat = Math.hypot(l[0], l[2]), unit = Math.hypot(l[0] / (sx || 1), l[2] / (sz || 1));
+  return Math.max(0, unit > 1e-9 ? slice * flat / unit - flat : slice * Math.min(sx, sz));
 }
 
 export function zoneCenter(z: ZoneProps, tf: WorldTf): Vec3 {

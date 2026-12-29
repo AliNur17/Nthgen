@@ -48,6 +48,8 @@ export interface ZoneProps {
   pathWidth: number;         // path: tolerance from centerline
   checkpoints: number;       // path: number of checkpoints along the line
   timeLimit: number;         // path/finish: seconds; 0 = none
+  /** goal, finish, reward, penalty: which body has to be inside: a joint's id, or 'any'. Missing: the root body. */
+  body?: string | null;
 }
 
 export type EmitterTrigger = 'always' | 'timeline' | 'spawn' | 'collision' | 'goal' | 'failure' | 'rewardThreshold' | 'jointActive' | 'generation';
@@ -158,6 +160,8 @@ export interface SensorDef {
   normalize: boolean;
   enabled: boolean;
   debug: boolean;
+  /** Target distance, object proximity: up and down count too. Missing: only the distance over the ground, as in older projects. */
+  height?: boolean;
 }
 
 export type ActionType = 'jointTarget' | 'jointTorque' | 'jointSpeed' | 'moveForward' | 'turn' | 'jump' |
@@ -214,6 +218,8 @@ export interface RewardRule {
   formula: string;          // for 'formula'
   rangeId: ID | null;
   enabled: boolean;
+  /** Target distance: up and down count too. Missing: only the distance over the ground, as in older projects. */
+  height?: boolean;
 }
 
 // ---------- Animation ----------

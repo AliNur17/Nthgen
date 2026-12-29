@@ -19,6 +19,8 @@ export const ALGO_HELP: Record<Algorithm, string> = {
   rl: 'Reinforcement learning (PPO etc.) is not implemented in this version.',
 };
 
+const noLongerFits = (why: string) => `The agent’s sensors or actions changed since training started, so this brain no longer fits: ${why} Start a new training.`;
+
 export class TrainController {
   readonly session = new TrainingSession();
   private lastGen = -1;
@@ -50,9 +52,12 @@ export class TrainController {
     if (errs.length) throw new Error(errs[0].text);
     if (!p.rewards.length && !p.objects.some(o => o.zone && ['goal', 'finish', 'reward', 'path', 'hazard', 'penalty', 'boundary'].includes(o.zone.role))) throw new Error('Training cannot begin without a reward: add a reward rule or a goal zone so the agent knows what to improve.');
     this.sim.stop();
-    const champion = fromChampion ? this.session.champion?.genome : undefined, seed = champion ?? a?.savedBrain ?? null;
+    const champion = fromChampion ? this.session.champion?.genome : undefined, seed = champion ?? a?.savedBrain ?? null, sh = brainShape(a), bad = seed && misfit(seed, sh.inputs, sh.outputs);
+    if (champion && bad?.fatal) throw new Error(noLongerFits(bad.text));
     this.session.start(p, seed);
-    if (seed && !champion) this.sim.warnAbout(seed, a);
+    if (seed && bad?.fatal) toast(`The agent’s saved brain no longer fits, so training starts from random brains: ${bad.text}`, 'warn', 8000);
+    else if (champion && bad) toast(`The champion may act differently than before: ${bad.text}`, 'warn', 8000);
+    else if (seed && !champion) this.sim.warnAbout(seed, a);
     if (!p.training.agentId && a) p.training.agentId = a.id;
   }
 
@@ -94,7 +99,7 @@ export class TrainController {
     const p = store.project, a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
     if (!a) throw new Error('No agent.');
     const sh = brainShape(a), bad = misfit(c.genome, sh.inputs, sh.outputs);
-    if (bad?.fatal) throw new Error(`The agent’s sensors or actions changed since training started, so this brain no longer fits: ${bad.text} Train again to update it.`);
+    if (bad?.fatal) throw new Error(noLongerFits(bad.text));
     store.commit('Save champion brain', () => { a.savedBrain = { ...structuredClone(c.genome), simulation: SIMULATION }; });
     this.kept = true;
     if (bad) toast(`Saved the champion brain into “${a.name}”, but it may act differently: ${bad.text}`, 'warn', 8000);
@@ -145,7 +150,7 @@ export class TrainPanel {
           s.stats.length ? btn('Save run…', async () => { const n = await promptDialog('Save training run', 'Run name', `${store.project.meta.name} · gen ${s.gen}`); if (n) guard(() => this.tc.saveRun(n)); }, { cls: 'small', icon: 'save', title: 'Keep the charts and the champion, to compare runs in Analyze.' }) : null,
           s.champion ? btn('Use champion brain', () => guard(() => this.tc.saveChampionToAgent()), { cls: 'small', icon: 'brain', title: 'Store the champion brain in the agent so previews and future runs use it.' }) : null,
           !running && s.champion ? btn('Continue from champion', () => guard(() => this.tc.start(true)), { cls: 'small', title: 'Start a new run seeded with the current champion brain.' }) : null,
-          st === 'running' ? btn('Skip generation', () => s.skip(), { cls: 'small', title: 'Finish the current generation now (unevaluated individuals score as the worst).' }) : null),
+          st === 'running' ? btn('Skip generation', () => s.skip(), { cls: 'small', title: 'Finish the current generation now. Brains that have not run yet rank below all that have.' }) : null),
         last ? this.failures(last) : null,
         last && Object.keys(last.breakdown).length ? barChart('Average reward by rule (last generation)', Object.entries(last.breakdown).map(([k, v]) => ({ label: k, value: v }))) : null,
       ),
@@ -155,6 +160,7 @@ export class TrainPanel {
         cfg.algorithm === 'rl' ? note('Reinforcement learning is planned but not implemented. Training will refuse to start with this choice.', 'warn') : null,
         numField('Population', cfg.populationSize, v => upd('Population size', () => { cfg.populationSize = v; }), { min: LIMITS.population[0], max: LIMITS.population[1], int: true, step: 4, help: 'Brains evaluated per generation. More explores better but each generation takes longer.' }),
         cfg.populationSize < 2 ? note('Training cannot begin until a population size of at least 2 is set.', 'error') : null,
+        cfg.algorithm === 'es' && cfg.populationSize === 2 ? note('The evolution strategy needs a population of at least 3.', 'error') : null,
         cfg.populationSize > 300 ? note('Large populations are slow on ordinary laptops.', 'warn') : null,
         numField('Generations', cfg.generations, v => upd('Generations', () => { cfg.generations = v; }), { min: 0, int: true, step: 10, help: '0 = keep going until you stop.' }),
         numField('Episode length', cfg.episodeSeconds, v => upd('Episode length', () => { cfg.episodeSeconds = v; }), { min: LIMITS.episode[0], max: LIMITS.episode[1], step: 0.5, unit: 's' }),
@@ -163,12 +169,13 @@ export class TrainPanel {
       section('Advanced', [
         numField(cfg.algorithm === 'es' ? 'Learning rate' : 'Mutation rate', cfg.mutationRate, v => upd('Mutation rate', () => { cfg.mutationRate = v; }), { min: 0, max: 1, step: 0.01, help: cfg.algorithm === 'es' ? 'How far the mean brain moves each generation.' : 'Chance each weight is changed.' }),
         numField(cfg.algorithm === 'es' ? 'Noise (σ)' : 'Mutation amount', cfg.mutationAmount, v => upd('Mutation amount', () => { cfg.mutationAmount = v; }), { min: 0, step: 0.05, help: 'Size of random weight changes.' }),
+        cfg.algorithm === 'es' && !(cfg.mutationAmount > 0) ? note('The evolution strategy cannot work without noise: use a value above 0, for example 0.1.', 'error') : null,
         cfg.algorithm !== 'es' ? numField('Crossover', cfg.crossover, v => upd('Crossover', () => { cfg.crossover = v; }), { min: 0, max: 1, step: 0.05, help: 'Chance a child mixes two parents instead of copying one.' }) : null,
         cfg.algorithm !== 'es' ? numField('Elitism', cfg.elitism, v => upd('Elitism', () => { cfg.elitism = v; }), { min: 0, int: true, help: 'Best brains copied unchanged to the next generation.' }) : null,
         cfg.algorithm === 'ga' ? selectField('Selection', cfg.selection, [['tournament', 'Tournament'], ['roulette', 'Roulette (fitness-proportional)'], ['rank', 'Rank']], v => upd('Selection', () => { cfg.selection = v; })) : null,
         numField('Random seed', cfg.seed, v => upd('Seed', () => { cfg.seed = v; }), { int: true, help: 'Same seed + same settings = reproducible run.' }),
         h('div', { class: 'btn-row' }, btn('New seed', () => upd('Seed', () => { cfg.seed = Math.floor(rng(Date.now()).next() * 1e6); }), { cls: 'small' })),
-        numField('Workers', cfg.workers, v => upd('Workers', () => { cfg.workers = v; }), { min: LIMITS.workers[0], max: LIMITS.workers[1], int: true, help: 'Parallel evaluation threads. 0 = automatic (CPU cores − 1).' }),
+        numField('Workers', cfg.workers, v => upd('Workers', () => { cfg.workers = v; }), { min: LIMITS.workers[0], max: LIMITS.workers[1], int: true, help: 'Parallel evaluation threads. 0 = automatic: one less than the CPU has cores, at most 8.' }),
         checkField('Keep champion', cfg.preserveChampion, v => upd('Keep champion', () => { cfg.preserveChampion = v; }), { help: 'The champion is the best brain across all generations, not just the latest.' }),
         checkField('Vary spawn each generation', cfg.randomizeSpawn, v => upd('Randomize spawn', () => { cfg.randomizeSpawn = v; })),
       ], { id: 'train.advanced', open: false }),

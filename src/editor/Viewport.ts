@@ -13,7 +13,7 @@ import { forwardKinematics, jointById, jointFault, objectCenter, ordered } from 
 import { findTrack, trackValue } from '../animation/Timeline';
 import { Outline, type Outlined } from './Outline';
 import { ParticleField } from '../particles/ParticleSystem';
-import { worldTransform } from '../scene/SceneUtil';
+import { isShown, worldTransform } from '../scene/SceneUtil';
 import { DEG, quat, v3 } from '../util/math';
 import { flyPose, focusPose, framePose, wheelNotches, zoomOrtho, zoomPose, type Pose } from './nav';
 import type { Sim } from '../physics/Sim';
@@ -335,7 +335,7 @@ export class Viewport {
   /** Show the whole scene. Lights are left out: they hang far above it. */
   fitAll(instant?: boolean) {
     const b = new THREE.Box3(), p = this.store.project;
-    for (const o of p.objects) { const e = this.objCache.get(o.id); if (e && o.visible && o.type !== 'light') b.expandByObject(e.obj); }
+    for (const o of p.objects) { const e = this.objCache.get(o.id); if (e && isShown(p, o) && o.type !== 'light') b.expandByObject(e.obj); }
     for (const a of p.agents) { const e = this.agentCache.get(a.id); if (e && a.visible) b.expandByObject(e.vis.group); }
     if (b.isEmpty()) b.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(6, 2, 6));
     this.frameBox(b, instant);
@@ -353,7 +353,7 @@ export class Viewport {
     const seen = new Set<string>();
     for (const o of p.objects) {
       seen.add(o.id);
-      const hash = JSON.stringify([o, o.parentId ? worldTransform(p, o) : 0, lookKey, this.overlays.collision]);
+      const hash = JSON.stringify([o, o.parentId ? [worldTransform(p, o), isShown(p, o)] : 0, lookKey, this.overlays.collision]);
       const ex = this.objCache.get(o.id);
       if (ex && ex.hash === hash) continue;
       if (ex) { this.objRoot.remove(ex.obj); disposeTree(ex.obj); }
@@ -362,10 +362,10 @@ export class Viewport {
       this.objCache.set(o.id, { hash, obj });
     }
     for (const [id, e] of this.objCache) if (!seen.has(id)) { this.objRoot.remove(e.obj); disposeTree(e.obj); this.objCache.delete(id); }
-    this.sceneLights = p.objects.filter(o => o.type === 'light' && o.visible).map(o => this.objCache.get(o.id)!.obj.userData.light as THREE.Light).filter(Boolean);
+    this.sceneLights = p.objects.filter(o => o.type === 'light' && isShown(p, o)).map(o => this.objCache.get(o.id)!.obj.userData.light as THREE.Light).filter(Boolean);
     let spots = 0;
     for (const l of this.sceneLights) if (l instanceof THREE.SpotLight && l.userData.shadows) l.castShadow = spots++ < MAX_SPOT_SHADOWS;
-    const built = builtInLight(p.objects);
+    const built = builtInLight(p.objects.filter(o => isShown(p, o)));
     this.sun.intensity = built.sun; this.sun.visible = built.sun > 0; this.sky.intensity = built.sky;
     // agents
     const aseen = new Set<string>();
@@ -399,7 +399,7 @@ export class Viewport {
   private buildObject(p: Project, o: SceneObject): THREE.Object3D {
     const tf = worldTransform(p, o), g = new THREE.Group();
     g.position.set(...tf.p); g.quaternion.set(tf.q[0], tf.q[1], tf.q[2], tf.q[3]); g.scale.set(...tf.s);
-    g.visible = o.visible;
+    g.visible = isShown(p, o);
     const sel: Sel = { kind: 'object', id: o.id };
     if (o.type === 'mesh' && o.mesh) {
       const mesh = new THREE.Mesh(meshGeometry(o.mesh), this.material(o));
@@ -432,7 +432,7 @@ export class Viewport {
       m.userData.sel = sel; g.add(m);
     } else if (o.type === 'light' && o.light) {
       const { light, body } = lightFixture(o.light, sel);
-      light.userData.shadows = light.castShadow; light.visible = o.visible;
+      light.userData.shadows = light.castShadow; light.visible = g.visible;
       if (light instanceof THREE.DirectionalLight) this.scene.add(light.target);
       g.add(light, ...body); g.userData.light = light;
     } else if (o.type === 'camera') {
@@ -494,11 +494,11 @@ export class Viewport {
     disposeTree(this.overlayRoot); this.overlayRoot.clear();
     this.grid.visible = !!this.overlays.grid;
     const p = this.store.project;
-    this.labels.set('zones', this.overlays.names ? p.objects.filter(o => o.zone && o.visible).map(o => this.zoneLabel(o)) : []);
+    this.labels.set('zones', this.overlays.names ? p.objects.filter(o => o.zone && isShown(p, o)).map(o => this.zoneLabel(o)) : []);
     const limits: Label[] = [];
     // Rig mode: every mesh object shows its centre-of-mass node, the point a body built from it is jointed at
     if (this.store.mode === 'rig' && this.overlays.skeleton === true && !this.sims.length) for (const o of p.objects) {
-      if (o.type !== 'mesh' || !o.visible || !o.mesh?.F.length) continue;
+      if (o.type !== 'mesh' || !isShown(p, o) || !o.mesh?.F.length) continue;
       const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.045), new THREE.MeshBasicMaterial({ color: 0x38d1c4, depthTest: false, transparent: true, opacity: 0.85, wireframe: true }));
       m.position.set(...objectCenter(p, o)); m.renderOrder = 20; this.overlayRoot.add(m);
     }
@@ -708,7 +708,7 @@ export class Viewport {
     this.raycaster.setFromCamera(this.ndc(ev), this.camera);
     this.raycaster.params.Line = { threshold: 0.05 }; this.raycaster.params.Points = { threshold: 0.08 };
     const p = this.store.project, cands: THREE.Object3D[] = [];
-    this.objRoot.traverse(c => { if (c.userData.sel) { const o = p.objects.find(x => x.id === c.userData.sel.id); if (o && o.visible && !o.locked) cands.push(c); } });
+    this.objRoot.traverse(c => { if (c.userData.sel) { const o = p.objects.find(x => x.id === c.userData.sel.id); if (o && isShown(p, o) && !o.locked) cands.push(c); } });
     for (const a of this.agentCache.values()) if (a.vis.agent.visible && !a.vis.agent.locked && a.vis.group.visible) cands.push(...a.vis.pickables);
     const hits = this.raycaster.intersectObjects(cands, false).filter(h => (h.object as THREE.Mesh).visible !== false);
     // joint markers sit inside limbs: prefer them when hit

@@ -233,6 +233,7 @@ export class Inspector {
   private zone(o: SceneObject) {
     const z = o.zone!;
     const roleHelp: Record<string, string> = { goal: 'Agents earn the value once on entering. Can end the episode with success.', hazard: 'Touching it with any body applies the (negative) value. Can end the episode with failure.', reward: 'Applies the value every second an agent is inside.', penalty: 'Applies the (negative) value every second an agent is inside.', spawn: 'Marks a spawn area (informational).', boundary: 'Leaving it applies the value once and can end the episode.', path: 'Rewards progress along the line while within its width.', finish: 'Like a goal: crossing it completes the task.' };
+    const agent = store.project.agents.find(a => a.id === store.project.training.agentId) ?? store.project.agents[0];
     const emitters = store.project.objects.filter(e => e.emitter?.attach.kind === 'zone' && e.emitter.attach.id === o.id);
     return section('Objective', [
       h('div', { class: 'sec-help', style: 'padding:0 0 6px' }, roleHelp[z.role]),
@@ -240,6 +241,7 @@ export class Inspector {
       selectField('Shape', z.shape, [['box', 'Box'], ['sphere', 'Sphere'], ['polygon', 'Drawn polygon'], ['polyline', 'Drawn path']], v => upd('Zone shape', () => { z.shape = v; }), { disabled: (z.shape === 'polygon' || z.shape === 'polyline') && !z.points.length }),
       numField('Value', z.value, v => upd('Zone value', () => { z.value = v; }), { step: 0.5, help: 'Reward (+) or penalty (−) applied automatically when an agent triggers this zone.' }),
       ['goal', 'hazard', 'finish', 'path'].includes(z.role) ? checkField('Ends episode', z.endEpisode, v => upd('Ends episode', () => { z.endEpisode = v; })) : null,
+      agent && ['goal', 'finish', 'reward', 'penalty'].includes(z.role) ? selectField('Body that counts', z.body ?? '', [['', 'Root body'], ['any', 'Any body'], ...agent.joints.filter(j => j.parentId).map(j => [j.id, j.name] as [string, string])], v => upd('Body that counts', () => { z.body = v || null; }), { help: 'The zone is reached when the center of this body is inside it.' }) : null,
       z.shape === 'polygon' ? numField('Height', z.height, v => upd('Zone height', () => { z.height = v; }), { min: 0, step: 0.1, unit: 'm' }) : null,
       z.role === 'path' ? numField('Path width', z.pathWidth, v => upd('Path width', () => { z.pathWidth = v; }), { min: 0.05, step: 0.1, unit: 'm' }) : null,
       ['path', 'finish'].includes(z.role) ? numField('Time limit', z.timeLimit, v => upd('Time limit', () => { z.timeLimit = v; }), { min: 0, step: 0.5, unit: 's', help: 'Completion bonuses only count within this time (0 = no limit).' }) : null,
@@ -360,7 +362,7 @@ export class Inspector {
         j.kind !== 'ball' ? vecField('Axis', j.axis, v => upd('Joint axis', () => { if (v.every(x => x === 0)) throw new Error('The joint axis cannot be zero.'); j.axis = v; }), { help: lin ? 'The body slides along this direction (agent space).' : 'The hinge rotates around this direction (agent space).' })
           : h('p', { class: 'sec-help', style: 'padding:0' }, 'A ball joint rotates about the parent’s X, Y and Z axes. The limits below apply to each axis.'),
         numField(lin ? 'Min travel' : 'Min angle', j.minAngle, v => upd('Joint limit', () => { j.minAngle = v; }), { step: lin ? 0.01 : 5, unit }),
-        numField(lin ? 'Max travel' : 'Max angle', j.maxAngle, v => upd('Joint limit', () => { j.maxAngle = v; }), { step: lin ? 0.01 : 5, unit, help: lin ? 'How far the body may slide from its node, in meters.' : j.kind === 'ball' ? 'Ball limits are enforced through the motor targets, so a strong push can briefly exceed them.' : 'Joint limits prevent unrealistic rotation. ±180° or wider spins freely (wheels).' }),
+        numField(lin ? 'Max travel' : 'Max angle', j.maxAngle, v => upd('Joint limit', () => { j.maxAngle = v; }), { step: lin ? 0.01 : 5, unit, help: lin ? 'How far the body may slide from its node, in meters.' : j.kind === 'ball' ? 'The limits hold for each of the three axes, also when no action drives the joint.' : 'Joint limits prevent unrealistic rotation. ±180° or wider spins freely (wheels).' }),
         j.minAngle > j.maxAngle ? note('The minimum is above the maximum: this joint is invalid.', 'error') : null,
         j.kind !== 'ball' ? numField(lin ? 'Rest position' : 'Rest angle', j.restAngle, v => upd('Rest angle', () => { j.restAngle = v; }), { step: lin ? 0.01 : 5, unit, help: 'Starting pose, and where stiff / un-driven joints hold.' }) : null,
       ]) : null,

@@ -115,7 +115,7 @@ function object(c: Checker, x: Raw): SceneObject {
   }
   if (type === 'zone') o.zone = c.fill<ZoneProps>(x.zone ?? c.bad('objective settings', {}), newZone('goal').zone!, 'objective settings', {
     role: (v, w) => c.one(v, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish'], 'goal', w), shape: (v, w) => c.one(v, ['box', 'sphere', 'polygon', 'polyline'], 'box', w),
-    points: (v, w) => c.list(v, w, p => (isVec(p) ? p : c.bad(w, null))), checkpoints: (v, w) => c.num(v, 8, w, 1, 1000),
+    points: (v, w) => c.list(v, w, p => (isVec(p) ? p : c.bad(w, null))), checkpoints: (v, w) => c.num(v, 8, w, 1, 1000), body: (v, w) => (v === undefined ? undefined : c.ref(v, w)),
   });
   if (type === 'emitter') o.emitter = c.fill<EmitterProps>(x.emitter ?? c.bad('particle settings', {}), emitterDefaults(), 'particle settings', {
     preset: (v, w) => c.one(v, ['sparks', 'smoke', 'fire', 'dust', 'bubbles', 'confetti', 'energy', 'trail', 'debris'], 'sparks', w),
@@ -150,6 +150,7 @@ function agent(c: Checker, x: Raw): AgentDef {
   });
   const root = () => joints.find(j => !j.parentId)?.id ?? null;
   repairParents(joints, c, 'joint', root);
+  const height = (v: unknown, w: string) => (v === undefined ? undefined : c.like(v, false, w)); // missing in older projects, and that means something
   const known = new Set(joints.map(j => j.id)), joint = (v: unknown, w: string) => c.ref(v, w, known);
   return c.fill<AgentDef>(x, d, 'agent', {
     name: v => c.name(v, 'Agent'), joints: () => joints,
@@ -161,7 +162,7 @@ function agent(c: Checker, x: Raw): AgentDef {
       if (pt.mesh !== undefined || part.shape === 'mesh') { const m = mesh(c, pt.mesh); part.mesh = m.ok ? m.mesh : c.bad('mesh', m.mesh); if (!part.mesh.V.length) { delete part.mesh; if (part.shape === 'mesh') part.shape = 'box'; } }
       return part;
     }),
-    sensors: v => c.things<SensorDef>(v, 'sensors', s => { label(s, 'sensor'); const type = c.one(s.type, SENSORS, 'clock', 'type'); return c.fill(s, newSensor(type), 'sensor', { type: () => type, name: n => c.name(n, type), jointId: (j, w) => joint(j, w), targetId: (t, w) => c.ref(t, w), resolution: (r, w) => c.num(r, 1, w, ...LIMITS.rays) }); }),
+    sensors: v => c.things<SensorDef>(v, 'sensors', s => { label(s, 'sensor'); const type = c.one(s.type, SENSORS, 'clock', 'type'); return c.fill(s, newSensor(type), 'sensor', { type: () => type, name: n => c.name(n, type), jointId: (j, w) => joint(j, w), targetId: (t, w) => c.ref(t, w), height, resolution: (r, w) => c.num(r, 1, w, ...LIMITS.rays) }); }),
     actions: v => c.things<ActionDef>(v, 'actions', a => { label(a, 'action'); const type = c.one(a.type, ACTIONS, 'custom', 'type'); return c.fill(a, newAction(type), 'action', { type: () => type, name: n => c.name(n, type), jointIds: (j, w) => c.list(j, w, i => joint(i, 'joint')), dof: (n, w) => c.num(n, 0, w, 0, 2), mount: (m, w) => (Array.isArray(m) && m.length === 3 ? (m.map(n => (isNum(n) ? n : c.bad(w, 0))) as Vec3) : c.bad(w, undefined)), targetId: (t, w) => c.ref(t, w) }); }),
     brain: v => { c.at = me; return c.fill<AgentDef['brain']>(v, d.brain, 'brain', { hidden: (n, w) => (n === undefined ? d.brain.hidden : Array.isArray(n) && n.every(k => Number.isInteger(k) && k >= 1 && k <= 256) ? n : c.bad(w, d.brain.hidden)), activation: (a, w) => c.one(a, ACTIVATIONS, 'tanh', w) }); },
     savedBrain: v => genome(c, v, 'saved brain'),
@@ -205,7 +206,7 @@ export function checkProject(p: Raw, repairs: string[]): Project {
   const rewards = c.things<RewardRule>(p.rewards, 'reward rules', r => {
     c.at = `Rule “${typeof r.name === 'string' ? r.name : '?'}”`;
     const type = c.one(r.type, REWARDS, 'survival', 'type');
-    return c.fill(r, newReward(type, 1), 'rule', { type: () => type, name: v => c.name(v, type), axis: (v, w) => c.one(v, ['x', 'y', 'z', 'forward'], 'x', w), targetId: (v, w) => c.ref(v, w), jointId: (v, w) => c.ref(v, w), rangeId: v => c.ref(v, 'time range') });
+    return c.fill(r, newReward(type, 1), 'rule', { type: () => type, name: v => c.name(v, type), axis: (v, w) => c.one(v, ['x', 'y', 'z', 'forward'], 'x', w), targetId: (v, w) => c.ref(v, w), jointId: (v, w) => c.ref(v, w), rangeId: v => c.ref(v, 'time range'), height: v => (v === undefined ? undefined : c.like(v, false, 'height')) });
   });
   const runs = c.things(p.runs, 'saved runs', x => run(c, x));
   c.at = 'Animation';

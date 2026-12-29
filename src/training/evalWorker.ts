@@ -12,7 +12,7 @@ self.onmessage = async (e: MessageEvent) => {
     await initPhysics();
     if (m.type === 'project') { project = m.project; return; }
     if (m.type === 'eval' && project) {
-      const results = (m.genomes as Genome[]).map((g, i) => evaluate(project!, m.agentId, g, m.seed + m.offset + i, m.jitter));
+      const results = (m.genomes as Genome[]).map(g => evaluate(project!, m.agentId, g, m.seed, m.jitter));
       (self as unknown as Worker).postMessage({ type: 'results', job: m.job, offset: m.offset, results });
     }
   } catch (err) {
