@@ -5,9 +5,9 @@ import type { ViewName, Viewport } from './Viewport';
 
 const SIZE = 84, REACH = 30;
 const AXES: { dir: [number, number, number]; view: ViewName; opposite: ViewName; label: string; color: string }[] = [
-  { dir: [1, 0, 0], view: 'right', opposite: 'left', label: 'X', color: '#e5686c' }, { dir: [-1, 0, 0], view: 'left', opposite: 'right', label: '', color: '#e5686c' },
-  { dir: [0, 1, 0], view: 'top', opposite: 'bottom', label: 'Y', color: '#5bcf86' }, { dir: [0, -1, 0], view: 'bottom', opposite: 'top', label: '', color: '#5bcf86' },
-  { dir: [0, 0, 1], view: 'front', opposite: 'back', label: 'Z', color: '#6aaeff' }, { dir: [0, 0, -1], view: 'back', opposite: 'front', label: '', color: '#6aaeff' },
+  { dir: [1, 0, 0], view: 'right', opposite: 'left', label: 'X', color: 'var(--axis-x)' }, { dir: [-1, 0, 0], view: 'left', opposite: 'right', label: '', color: 'var(--axis-x)' },
+  { dir: [0, 1, 0], view: 'top', opposite: 'bottom', label: 'Y', color: 'var(--axis-y)' }, { dir: [0, -1, 0], view: 'bottom', opposite: 'top', label: '', color: 'var(--axis-y)' },
+  { dir: [0, 0, 1], view: 'front', opposite: 'back', label: 'Z', color: 'var(--axis-z)' }, { dir: [0, 0, -1], view: 'back', opposite: 'front', label: '', color: 'var(--axis-z)' },
 ];
 
 export class AxisBall {

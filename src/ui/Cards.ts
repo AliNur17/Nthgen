@@ -1,6 +1,6 @@
 // Editors for sensors, actions and reward rules. Each field change is one undo step.
 import { h, numField, selectField, textField, checkField, vecField, icon, guard, note, btn } from './dom';
-import { store } from '../app/Store';
+import { store, type SelKind } from '../app/Store';
 import { LIMITS } from '../model/defaults';
 import type { ActionDef, AgentDef, RewardRule, SensorDef } from '../model/types';
 import { sensorChannels } from '../agents/AgentIO';
@@ -56,6 +56,9 @@ export const REWARD_HELP: Record<RewardRule['type'], string> = {
   formula: 'Value × your formula, per second. Variables: ' + FORMULA_VARS.join(', ') + '.',
 };
 
+/** While the pointer is on a card, the 3D view shows its mark at full strength. */
+const pointedAt = (kind: SelKind, id: string, agentId?: string) => ({ onmouseenter: () => store.setHover({ kind, id, agentId }), onmouseleave: () => store.setHover(null) });
+
 function head(name: string, meta: string, enabled: boolean, onToggle: (v: boolean) => void, onDelete: () => void, open: boolean, onOpen: () => void) {
   const cb = h('input', { type: 'checkbox', checked: enabled, title: 'Enabled', 'aria-label': `${name} enabled`, 'data-key': 'on', onchange: (e: Event) => onToggle((e.target as HTMLInputElement).checked) });
   return h('div', { class: 'card-head' }, cb,
@@ -68,7 +71,7 @@ const targetOptions = (): [string, string][] => [['', 'Nearest goal'], ...store.
 
 export function sensorCard(a: AgentDef, s: SensorDef, open: boolean, onOpen: () => void) {
   const ch = sensorChannels(a, s).length;
-  const card = h('div', { 'data-key': s.id, class: 'card' + (store.isSelected('sensor', s.id) ? ' sel' : '') + (s.enabled ? '' : ' disabled-card') },
+  const card = h('div', { ...pointedAt('sensor', s.id, a.id), 'data-key': s.id, class: 'card' + (store.isSelected('sensor', s.id) ? ' sel' : '') + (s.enabled ? '' : ' disabled-card') },
     head(s.name, `${prettyType(s.type)} · ${ch} input${ch === 1 ? '' : 's'}`, s.enabled, v => upd('Toggle sensor', () => { s.enabled = v; }, a), () => upd('Delete sensor', () => { a.sensors = a.sensors.filter(x => x !== s); }, a), open, onOpen));
   if (!open) return card;
   const body = h('div', { class: 'card-body' }, h('div', { class: 'explain' }, SENSOR_HELP[s.type]),
@@ -118,7 +121,7 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
 export function rewardCard(r: RewardRule, open: boolean, onOpen: () => void) {
   const p = store.project;
   const sign = r.value >= 0 ? '+' : '';
-  const card = h('div', { 'data-key': r.id, class: 'card' + (store.isSelected('reward', r.id) ? ' sel' : '') + (r.enabled ? '' : ' disabled-card') },
+  const card = h('div', { ...pointedAt('reward', r.id), 'data-key': r.id, class: 'card' + (store.isSelected('reward', r.id) ? ' sel' : '') + (r.enabled ? '' : ' disabled-card') },
     head(r.name, `${prettyType(r.type)} · ${sign}${r.value}`, r.enabled, v => upd('Toggle rule', () => { r.enabled = v; }), () => upd('Delete rule', () => { p.rewards = p.rewards.filter(y => y !== r); }), open, () => { onOpen(); store.check('reward'); }));
   if (!open) return card;
   const agent = p.agents.find(a => a.id === p.training.agentId) ?? p.agents[0];

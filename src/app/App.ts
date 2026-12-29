@@ -9,6 +9,7 @@ import { h, btn, icon, modal, toast, guard, checkField, selectField, numField, o
 import { menuItem, menuSep, popover, closeMenu } from '../ui/menu';
 import { Viewport, type DrawPlane, type Shading, type ViewName } from '../editor/Viewport';
 import { AxisBall } from '../editor/AxisBall';
+import type { LayerId } from '../editor/layers';
 import { Tools, type ToolId } from '../editor/Tools';
 import { Toolbar } from '../ui/Toolbar';
 import { Hierarchy, groupSelection } from '../ui/Hierarchy';
@@ -55,7 +56,6 @@ export class App {
   private sideTab: 'inspector' | 'mode' = 'inspector';
   private sideShown = '';
   private stepsHidden = false;
-  private marksBefore: { skeleton: boolean; limits: boolean } | null = null;
   private inspector!: Inspector; private exp!: ExperimentPanel; private train!: TrainPanel; private analyze!: AnalyzePanel; private home!: Home; private timeline!: TimelinePanel; private test!: TestPanel;
 
   mount(host: HTMLElement) {
@@ -127,11 +127,6 @@ export class App {
     if (m === 'project') { this.vpWrap.append(this.home.el); this.home.render(); }
     if (m === 'analyze') { this.vpWrap.append(this.analyze.el); this.analyze.render(); }
     this.bottom.hidden = m !== 'animate';
-    // Train is for watching bodies move: joint markers and limits step aside there and come back on the way out
-    const o = this.vp.overlays;
-    if (m === 'train') { this.marksBefore ??= { skeleton: o.skeleton, limits: o.limits }; o.skeleton = o.limits = false; }
-    else if (this.marksBefore) { Object.assign(o, this.marksBefore); this.marksBefore = null; }
-    if (m === 'rig') { o.skeleton = true; o.limits = true; }
     if (m !== 'build' && store.meshSel) exitEditMode();
     this.sideTab = m === 'experiment' || m === 'train' ? 'mode' : 'inspector';
     this.layoutSide(true);
@@ -216,13 +211,18 @@ export class App {
     const check = (label: string, on: boolean, set: (v: boolean) => void) => { const cb = h('input', { type: 'checkbox', checked: on }); cb.addEventListener('change', () => set(cb.checked)); return h('label', { class: 'menu-item' }, cb, h('span', {}, label)); };
     const size = numInput('Grid size', pr.gridSize, v => { pr.gridSize = v; store.savePrefs(); }, { step: 0.05, min: 0.01, title: 'Grid snap size (m)' });
     const shade = ([['material', 'Material'], ['solid', 'Solid'], ['wire', 'Wire']] as [Shading, string][]).map(([v, l]) => { const b: HTMLButtonElement = h('button', { class: vp.shading === v ? 'active' : '', onclick: () => { vp.shading = v; vp.sync(); shade.forEach(x => x.classList.toggle('active', x === b)); } }, l); return b; });
-    const layers: [keyof typeof vp.overlays, string][] = [['grid', 'Grid'], ['axes', 'Axes'], ['skeleton', 'Skeleton'], ['limits', 'Joint limits'], ['collision', 'Collision'], ['sensors', 'Sensor rays'], ['rewards', 'Targets'], ['particles', 'Particles'], ['paths', 'Trails']];
+    const own = pr.layers[store.mode], layers: [LayerId, string][] = [['grid', 'Grid'], ['axes', 'Axes'], ['edges', 'Edges'], ['skeleton', 'Skeleton'], ['limits', 'Joint limits'], ['collision', 'Collision'], ['sensors', 'Sensor rays'], ['rewards', 'Targets'], ['particles', 'Particles'], ['paths', 'Trails']];
     return [
       h('div', { class: 'menu-split' }, check('Snap to grid', pr.snap, v => { pr.snap = v; store.savePrefs(); }), h('span', { class: 'with-unit' }, size, h('span', { class: 'unit' }, 'm'))),
       check('Orthographic', vp.isOrtho, v => { vp.setOrtho(v); }),
       check('Follow the running agent', vp.follow, v => { vp.follow = v; vp.request(); }),
       h('div', { class: 'modes', role: 'group', 'aria-label': 'Shading' }, shade), menuSep(),
-      h('div', { class: 'menu-grid' }, layers.map(([k, l]) => check(l, vp.overlays[k], v => { vp.overlays[k] = v; vp.sync(); vp.updateOverlays(); }))), menuSep(),
+      h('div', { class: 'menu-grid' }, layers.map(([k, l]) => {
+        const v = vp.overlays[k], row = check(l, v === true, on => { pr.layers[store.mode] = { ...pr.layers[store.mode], [k]: on }; store.savePrefs(); row.title = ''; });
+        if (v === 'auto') { row.querySelector('input')!.indeterminate = true; row.title = k === 'edges' ? 'Shown in Solid' : 'Shown for what is selected or pointed at'; }
+        return row;
+      })),
+      own && Object.keys(own).length ? menuItem('Use the standard marks', () => { delete pr.layers[store.mode]; store.savePrefs(); }, { icon: 'undo' }) : null, menuSep(),
       menuItem('Frame selected', () => this.cmds.run('view.frame'), { icon: 'frame', keys: 'F' }), menuItem('Fit all', () => this.cmds.run('view.fit'), { icon: 'fit', keys: 'Home' }), menuSep(),
       Object.assign(check('Always redraw', pr.alwaysDraw, v => { pr.alwaysDraw = v; store.savePrefs(); }), { title: 'Normally the picture is only drawn when something changes, which saves power. Turn this on if it ever fails to update.' }),
       this.stats,

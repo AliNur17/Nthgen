@@ -6,9 +6,10 @@ import type { Project, SceneObject, Vec3 } from '../model/types';
 import type { Sel, Store } from '../app/Store';
 import { AgentVisual } from './AgentVisual';
 import { builtInLight, MAX_SPOT_SHADOWS } from '../model/defaults';
-import { GroundTrail, ctlColor, disposeTree, edgeGeometry, groundMaterial, lightFixture, meshGeometry, sunLight, v3t, zoneGeometry } from './threeUtil';
+import { GroundTrail, creases, ctlColor, disposeTree, edgeGeometry, groundMaterial, isClosed, lightFixture, meshGeometry, shell, solidGray, sunLight, v3t, zoneBorder, zoneGeometry, type Look } from './threeUtil';
+import { layersFor, shows, type Layers } from './layers';
 import { forwardKinematics, jointById, jointFault, objectCenter, ordered } from '../skeleton/Skeleton';
-import { trackValue } from '../animation/Timeline';
+import { findTrack, trackValue } from '../animation/Timeline';
 import { Outline, type Outlined } from './Outline';
 import { ParticleField } from '../particles/ParticleSystem';
 import { worldTransform } from '../scene/SceneUtil';
@@ -17,8 +18,7 @@ import { flyPose, focusPose, framePose, wheelNotches, zoomOrtho, zoomPose, type 
 import type { Sim } from '../physics/Sim';
 
 export type DrawPlane = 'ground' | 'top' | 'front' | 'side' | 'camera';
-export type Shading = 'solid' | 'wire' | 'material';
-export interface Overlays { grid: boolean; axes: boolean; skeleton: boolean; limits: boolean; collision: boolean; sensors: boolean; rewards: boolean; particles: boolean; paths: boolean }
+export type Shading = Look['shading'];
 
 export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'persp';
 const VIEW_DIR: Record<ViewName, Vec3> = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0.0001], bottom: [0, -1, 0.0001], persp: [0.6, 0.5, 0.75] };
@@ -39,7 +39,7 @@ export class Viewport {
   readonly exhaust: ParticleField; // thrust plumes: one pool per thrust action, not tied to scene emitters
   readonly drawLayer = new THREE.Group();
   shading: Shading = 'material';
-  overlays: Overlays = { grid: true, axes: true, skeleton: true, limits: true, collision: false, sensors: true, rewards: true, particles: true, paths: true };
+  overlays: Layers;
   fps = 60;
   /** Called for every frame that is drawn. Returning true asks for the next one: something is moving. */
   onFrame: ((dt: number) => boolean | void)[] = [];
@@ -59,7 +59,7 @@ export class Viewport {
   private followFrom: Vec3 = [0, 0, 0];
   private followOff: Vec3 = [0, 0, 0];
   private gridFade = [{ value: 0 }, { value: 0 }, { value: 0 }]; // distance at which each grid level has faded out
-  private axes: THREE.AxesHelper;
+  private axisColors: Record<'x' | 'y' | 'z' | 'none', THREE.Color> = { x: new THREE.Color(), y: new THREE.Color(), z: new THREE.Color(), none: new THREE.Color() };
   private ground: THREE.Mesh;
   private sun = sunLight(0xffffff, 0); private sky = new THREE.AmbientLight(0xb8c4ff, 0); // built in, so a scene needs no lights of its own
   private raycaster = new THREE.Raycaster();
@@ -78,8 +78,8 @@ export class Viewport {
     this.renderer.domElement.tabIndex = 0;
     this.renderer.domElement.setAttribute('aria-label', '3D viewport. Drag to orbit, right-drag to pan, wheel to zoom, right-click for a menu.');
     host.appendChild(this.renderer.domElement);
-    this.scene.background = new THREE.Color(0x1b1e23);
-    this.scene.fog = new THREE.Fog(0x1b1e23, 40, 120);
+    this.scene.background = new THREE.Color(); this.scene.fog = new THREE.Fog(0, 40, 120); // colors: readColors
+    this.overlays = layersFor(store.mode, store.prefs.layers);
     this.persp = new THREE.PerspectiveCamera(50, 1, 0.02, 500);
     this.ortho = new THREE.OrthographicCamera(-5, 5, 5, -5, -200, 500);
     this.camera = this.persp;
@@ -96,8 +96,9 @@ export class Viewport {
     // whatever a tool, a key or a change of the project does to the picture shows in the next frame
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointerleave', 'keydown', 'keyup']) (type.startsWith('key') ? window : host).addEventListener(type, () => this.request(), true);
     for (const t of ['project', 'selection', 'mode', 'frame', 'sim', 'prefs', 'tool', 'meshsel'] as const) store.on(t, () => this.request());
-    store.on('hover', () => this.updateOutline());
-    store.on('prefs', () => this.readColors()); this.readColors();
+    store.on('hover', () => { this.updateMarks(); this.updateOutline(); });
+    for (const t of ['mode', 'prefs'] as const) store.on(t, () => this.setLayers());
+    store.on('prefs', () => { this.colorsRead = false; });
     this.renderer.domElement.addEventListener('webglcontextrestored', () => this.request());
     this.gizmo = new TransformControls(this.persp, this.renderer.domElement);
     this.gizmo.addEventListener('dragging-changed', e => { this.controls.enabled = !(e as unknown as { value: boolean }).value; });
@@ -110,23 +111,22 @@ export class Viewport {
       m.onBeforeCompile = sh => { sh.uniforms.fade = fade; sh.fragmentShader = `uniform float fade;\n${sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.a *= 1.0 - smoothstep(fade * 0.4, fade, vFogDepth);')}`; };
     };
     this.grid = new THREE.Group(); this.grid.position.y = 0.001;
-    this.grid.add(...([[80, 0.25, 0x2a2f38], [280, 1, 0x3c434e], [400, 5, 0x4a5260]] as const).map(([size, cell, color], i) => {
-      const g = new THREE.GridHelper(size, size / cell, color, color); g.renderOrder = -2;
+    this.grid.add(...([[80, 0.25], [280, 1], [400, 5]] as const).map(([size, cell], i) => {
+      const g = new THREE.GridHelper(size, size / cell, 0xffffff, 0xffffff); g.renderOrder = -2; // white: the material carries the color
       faded(g.material as THREE.LineBasicMaterial, this.gridFade[i]);
       return g;
     }));
-    // brighter lines through the origin: each slides only along itself, so it stays on its world axis
+    // the lines through the origin, in the colors of the axis ball: each slides only along itself, so it stays on its world axis
     this.originLines = [[200, 0], [0, 200]].map(([x, z]) => {
-      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-x, 0, -z), new THREE.Vector3(x, 0, z)]), new THREE.LineBasicMaterial({ color: 0x5a6472 }));
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-x, 0, -z), new THREE.Vector3(x, 0, z)]), new THREE.LineBasicMaterial());
       l.renderOrder = -1; faded(l.material, this.gridFade[2]);
       return l;
     });
     this.grid.add(...this.originLines);
-    this.axes = new THREE.AxesHelper(1.2); (this.axes.material as THREE.Material).depthTest = false; (this.axes.material as THREE.Material).transparent = true; this.axes.renderOrder = 5; // transparent: drawn after the grid
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), groundMaterial());
     this.ground.rotation.x = -Math.PI / 2; this.ground.receiveShadow = true;
     const sunAt = new THREE.Group(); sunAt.position.set(5, 10, 5); sunAt.add(this.sun);
-    this.scene.add(this.grid, this.axes, this.ground, new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 0.35), sunAt, this.sun.target, this.sky, this.objRoot, this.agentRoot, this.overlayRoot, this.outline.quad, this.simRoot, this.editRoot, this.drawLayer);
+    this.scene.add(this.grid, this.ground, new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 0.35), sunAt, this.sun.target, this.sky, this.objRoot, this.agentRoot, this.overlayRoot, this.outline.quad, this.simRoot, this.editRoot, this.drawLayer);
     this.particles = new ParticleField(this.scene);
     this.exhaust = new ParticleField(this.scene);
 
@@ -134,12 +134,24 @@ export class Viewport {
     this.resize();
   }
 
-  /** The state colors come from tokens.css, so the view, the scene list and the timeline always agree, also in High contrast. */
+  /** The colors come from tokens.css, so the view, the scene list and the timeline always agree, also in High contrast. */
+  private colorsRead = false;
   private readColors() {
-    const css = getComputedStyle(document.body), c = (name: string) => css.getPropertyValue(name).trim();
+    const css = getComputedStyle(document.body), c = (name: string) => css.getPropertyValue(name).trim(), ax = this.axisColors;
     this.outline.setColors({ hover: c('--hover'), selected: c('--select-other'), active: c('--select-active') });
-    this.request();
+    (this.scene.background as THREE.Color).set(c('--scene')); this.scene.fog!.color.set(c('--scene'));
+    this.grid.children.slice(0, 3).forEach((g, i) => ((g as THREE.LineSegments).material as THREE.LineBasicMaterial).color.set(c(`--grid-${i + 1}`)));
+    ax.x.set(c('--axis-x')); ax.y.set(c('--axis-y')); ax.z.set(c('--axis-z')); ax.none.set(c('--grid-3'));
+    this.gizmo.setColors(ax.x, ax.y, ax.z, c('--hover'));
+    this.colorsRead = true;
   }
+
+  /** What the mode shows, with the person's own choices for it. */
+  private setLayers() {
+    const next = layersFor(this.store.mode, this.store.prefs.layers), changed = JSON.stringify(next) !== JSON.stringify(this.overlays);
+    this.overlays = next; if (changed) this.sync();
+  }
+  private get look(): Look { return { shading: this.overlays.collision ? 'wire' : this.shading, edges: this.shading !== 'wire' && !this.overlays.collision && shows(this.overlays.edges, this.shading === 'solid') }; }
 
   // ---------------- cameras ----------------
 
@@ -202,14 +214,33 @@ export class Viewport {
     return true;
   }
 
-  /** 0.25 m lines only up close, 1 m lines at working distance, 5 m lines for the wider scene. Moves in 5 m steps, so lines stay on whole world coordinates. */
+  /** 0.25 m lines only up close, 1 m lines at working distance, 5 m lines for the wider scene. Moves in 5 m steps, so lines stay on whole world coordinates.
+   *  Seen straight from the front or the side, the grid stands upright behind everything. */
   private updateGrid() {
-    const d = this.camera.position.distanceTo(this.controls.target), [quarter, metre] = this.grid.children;
-    [4 + d * 2.6, 9 + d * 3.2, 25 + d * 5].forEach((v, i) => { this.gridFade[i].value = v; });
+    const cam = this.camera.position, d = cam.distanceTo(this.controls.target), [quarter, metre] = this.grid.children, [a, b] = this.originLines, snap = (v: number) => Math.round(v / 5) * 5;
+    const dir = v3t(v3.norm(v3.sub(this.controls.target.toArray() as Vec3, cam.toArray() as Vec3))), up = !this.isOrtho ? null : Math.abs(dir.z) > 0.9999 ? 'z' : Math.abs(dir.x) > 0.9999 ? 'x' : null;
+    [4 + d * 2.6, 9 + d * 3.2, 25 + d * 5].forEach((v, i) => { this.gridFade[i].value = up ? 1e6 : v; });
     quarter.visible = d < 9 && !this.sims.length; metre.visible = d < 30;
-    const x = Math.round(this.camera.position.x / 5) * 5, z = Math.round(this.camera.position.z / 5) * 5, [alongX, alongZ] = this.originLines;
-    this.grid.position.x = this.ground.position.x = x; this.grid.position.z = this.ground.position.z = z;
-    alongX.position.z = -z; alongZ.position.x = -x;
+    const x = snap(cam.x), y = snap(cam.y), z = snap(cam.z), back = up ? this.controls.target[up] + Math.sign(dir[up]) * 100 : 0;
+    this.ground.position.x = x; this.ground.position.z = z;
+    // a runs along the grid's own X, b along its own Z; both stay on a world axis
+    if (up === 'z') { this.grid.position.set(x, y, back); this.grid.rotation.set(Math.PI / 2, 0, 0); a.position.z = y; b.position.x = -x; }
+    else if (up === 'x') { this.grid.position.set(back, y, z); this.grid.rotation.set(0, 0, Math.PI / 2); a.position.z = -z; b.position.x = -y; }
+    else { this.grid.position.set(x, 0.001, z); this.grid.rotation.set(0, 0, 0); a.position.z = -z; b.position.x = -x; }
+    const color = (l: THREE.Line, axis: 'x' | 'y' | 'z') => (l.material as THREE.LineBasicMaterial).color.copy(this.axisColors[this.overlays.axes ? axis : 'none']);
+    color(a, up === 'x' ? 'y' : 'x'); color(b, up === 'z' ? 'y' : 'z');
+  }
+
+  /** How many meters one pixel covers at a point. */
+  metersPerPixel(at: THREE.Vector3) {
+    const h = this.host.clientHeight || 1;
+    if (this.isOrtho) return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / h;
+    return (2 * Math.max(0.02, at.clone().applyMatrix4(this.persp.matrixWorldInverse).z * -1) * Math.tan((this.persp.fov * DEG) / 2)) / h;
+  }
+  private sizeMarkers() {
+    this.camera.updateMatrixWorld(); // also sets its inverse
+    const size = (v: AgentVisual, px: number) => v.sizeMarkers(px, at => this.metersPerPixel(at));
+    if (this.sims.length) size(this.sims[0].vis, 8); else for (const e of this.agentCache.values()) if (e.vis.group.visible) size(e.vis, this.store.mode === 'rig' ? 15 : 10); // in Rig they carry letters
   }
 
   /** Sunlight only casts shadows in a 30 m square, so during a run the square follows the agent. Light and target
@@ -266,13 +297,14 @@ export class Viewport {
   // ---------------- sync ----------------
 
   sync() {
-    const p = this.store.project;
+    const p = this.store.project, look = this.look, lookKey = JSON.stringify(look);
     this.ground.visible = p.settings.ground;
+    if (this.sims.length && lookKey !== this.simLook) this.sims.forEach((s, i) => { this.simRoot.remove(s.vis.group); disposeTree(s.vis.group); s.vis = this.simVisual(s.sim, i); this.simRoot.add(s.vis.group); });
     // scene objects
     const seen = new Set<string>();
     for (const o of p.objects) {
       seen.add(o.id);
-      const hash = JSON.stringify([o, o.parentId ? worldTransform(p, o) : 0, this.shading, this.overlays.collision]);
+      const hash = JSON.stringify([o, o.parentId ? worldTransform(p, o) : 0, lookKey, this.overlays.collision]);
       const ex = this.objCache.get(o.id);
       if (ex && ex.hash === hash) continue;
       if (ex) { this.objRoot.remove(ex.obj); disposeTree(ex.obj); }
@@ -290,11 +322,11 @@ export class Viewport {
     const aseen = new Set<string>();
     for (const a of p.agents) {
       aseen.add(a.id);
-      const hash = JSON.stringify([a.joints, a.parts, this.shading === 'wire' || this.overlays.collision]);
+      const hash = JSON.stringify([a.joints, a.parts, lookKey]);
       const ex = this.agentCache.get(a.id);
       if (!ex || ex.hash !== hash) {
         if (ex) { this.agentRoot.remove(ex.vis.group); disposeTree(ex.vis.group); }
-        const vis = new AgentVisual(a, { pickable: true, wire: this.shading === 'wire' || this.overlays.collision });
+        const vis = new AgentVisual(a, { pickable: true, look });
         this.agentRoot.add(vis.group);
         this.agentCache.set(a.id, { hash, vis });
       }
@@ -310,9 +342,9 @@ export class Viewport {
   }
 
   private material(o: SceneObject): THREE.Material {
-    const m = o.material, wire = this.shading === 'wire' || m.wireframe;
-    if (this.shading === 'solid') return new THREE.MeshLambertMaterial({ color: 0xb8bfc9, wireframe: wire, transparent: m.opacity < 1, opacity: m.opacity });
-    return new THREE.MeshStandardMaterial({ color: m.color, roughness: 0.7, metalness: 0.05, emissive: new THREE.Color(m.color), emissiveIntensity: m.emissive, transparent: m.opacity < 1, opacity: m.opacity, wireframe: wire });
+    const { shading, edges } = this.look, m = o.material, how = { wireframe: this.shading === 'wire' || m.wireframe, transparent: m.opacity < 1, opacity: m.opacity, polygonOffset: edges, polygonOffsetFactor: 1, polygonOffsetUnits: 1 };
+    if (shading === 'solid') return new THREE.MeshLambertMaterial({ color: solidGray(o.id), ...how });
+    return new THREE.MeshStandardMaterial({ color: m.color, roughness: 0.7, metalness: 0.05, emissive: new THREE.Color(m.color), emissiveIntensity: m.emissive, ...how });
   }
 
   private buildObject(p: Project, o: SceneObject): THREE.Object3D {
@@ -324,6 +356,10 @@ export class Viewport {
       const mesh = new THREE.Mesh(meshGeometry(o.mesh), this.material(o));
       mesh.castShadow = mesh.receiveShadow = o.material.opacity >= 1;
       mesh.userData.sel = sel; g.add(mesh);
+      if (this.shading !== 'wire' && !o.material.wireframe && o.mesh.F.length) {
+        if (o.material.opacity >= 1 && isClosed(o.mesh)) mesh.add(shell(mesh.geometry, tf.s));
+        if (this.look.edges) mesh.add(creases(mesh.geometry));
+      }
       if (o.mesh.E.length || !o.mesh.F.length) { // loose edges / point structures stay visible
         const e = new THREE.LineSegments(edgeGeometry({ V: o.mesh.V, E: o.mesh.E, F: [] }), new THREE.LineBasicMaterial({ color: o.material.color }));
         e.userData.sel = sel; g.add(e);
@@ -336,10 +372,10 @@ export class Viewport {
       }
     } else if (o.type === 'zone' && o.zone) {
       const geo = zoneGeometry(o);
-      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: o.material.color, transparent: true, opacity: Math.min(0.45, o.material.opacity), depthWrite: false, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: o.material.color, transparent: true, opacity: Math.min(0.45, o.material.opacity) * 0.5, depthWrite: false, side: THREE.DoubleSide }));
       if (o.zone.shape === 'box') m.position.y = 0; // unit box centred on the transform
       m.userData.sel = sel; m.renderOrder = 2; g.add(m);
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 20), new THREE.LineBasicMaterial({ color: o.material.color }));
+      const edges = zoneBorder(geo, tf.s, o.zone.role, o.material.color);
       edges.userData.sel = sel; g.add(edges);
       if (o.zone.shape === 'polyline' && o.zone.points.length > 1) g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(o.zone.points.map(q => new THREE.Vector3(q[0], 0.03, q[2]))), new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.2, gapSize: 0.15 })).computeLineDistances());
     } else if (o.type === 'emitter') {
@@ -375,7 +411,8 @@ export class Viewport {
       const sel = new Set(this.store.selection.filter(s => s.kind === 'joint' && s.agentId === a.id).map(s => s.id));
       const invalid = new Set(a.joints.filter(j => jointFault(a, j)).map(j => j.id));
       vis.setJointColors(sel, invalid);
-      vis.showSkeleton(this.overlays.skeleton, this.store.mode === 'rig');
+      vis.showSkeleton(shows(this.overlays.skeleton, this.about(a.id)), this.store.mode === 'rig');
+      if (!this.sims.length) vis.seeThrough(this.store.mode === 'rig' && sel.size > 0);
     }
     // animated objects follow their tracks while scrubbing
     for (const o of p.objects) {
@@ -391,13 +428,25 @@ export class Viewport {
 
   // ---------------- overlays ----------------
 
+  /** Something of this agent is selected, or the pointer is on one of its joints. */
+  private about(agentId: string) { const { selection, hover } = this.store; return selection.some(s => s.agentId === agentId || s.id === agentId) || (hover?.kind === 'joint' && hover.agentId === agentId); }
+  /** Selected, under the pointer, or its card is open: drawn at full strength. */
+  private strong(id: string) { return this.store.hover?.id === id || this.store.openCards.has(id) || this.store.selection.some(s => s.id === id); }
+  private marked = '';
+  /** Redraw the marks when another joint, sensor or reward stands out. */
+  updateMarks() {
+    const h = this.store.hover, now = JSON.stringify([h && ['joint', 'sensor', 'reward'].includes(h.kind) ? h.id : '', ...this.store.openCards]);
+    if (now === this.marked) return;
+    this.marked = now; this.updatePose(); this.updateOverlays();
+  }
+
   updateOverlays() {
     this.request();
     disposeTree(this.overlayRoot); this.overlayRoot.clear();
-    this.grid.visible = this.overlays.grid; this.axes.visible = this.overlays.axes;
+    this.grid.visible = !!this.overlays.grid;
     const p = this.store.project;
     // Rig mode: every mesh object shows its centre-of-mass node, the point a body built from it is jointed at
-    if (this.store.mode === 'rig' && this.overlays.skeleton && !this.sims.length) for (const o of p.objects) {
+    if (this.store.mode === 'rig' && this.overlays.skeleton === true && !this.sims.length) for (const o of p.objects) {
       if (o.type !== 'mesh' || !o.visible || !o.mesh?.F.length) continue;
       const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.045), new THREE.MeshBasicMaterial({ color: 0x38d1c4, depthTest: false, transparent: true, opacity: 0.85, wireframe: true }));
       m.position.set(...objectCenter(p, o)); m.renderOrder = 20; this.overlayRoot.add(m);
@@ -405,18 +454,22 @@ export class Viewport {
     for (const a of p.agents) {
       if (!a.visible || this.sims.length) continue;
       const fk = forwardKinematics(a);
-      // spawn marker
-      const sp = new THREE.Mesh(new THREE.RingGeometry(0.25, 0.3, 32), new THREE.MeshBasicMaterial({ color: 0xb18cff, side: THREE.DoubleSide, transparent: true, opacity: 0.8 }));
+      // where it starts, and which way it faces
+      const seen = this.store.isSelected('agent', a.id) ? 0.9 : 0.35;
+      const sp = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.3, 48), new THREE.MeshBasicMaterial({ color: 0xb18cff, side: THREE.DoubleSide, transparent: true, opacity: seen }));
       sp.rotation.x = -Math.PI / 2; sp.position.set(a.spawn.p[0], 0.01, a.spawn.p[2]); this.overlayRoot.add(sp);
-      const arrow = new THREE.ArrowHelper(v3t(quat.rotate(quat.fromEulerDeg(a.spawn.r), [1, 0, 0])), new THREE.Vector3(a.spawn.p[0], 0.02, a.spawn.p[2]), 0.6, 0xb18cff, 0.15, 0.1);
+      const arrow = new THREE.ArrowHelper(v3t(quat.rotate(quat.fromEulerDeg(a.spawn.r), [1, 0, 0])), new THREE.Vector3(a.spawn.p[0], 0.02, a.spawn.p[2]), 0.6, 0xb18cff, 0.12, 0.07);
+      for (const part of [arrow.line, arrow.cone]) Object.assign(part.material, { transparent: true, opacity: seen });
       this.overlayRoot.add(arrow);
       if (this.overlays.limits) {
         const selJ = this.store.selection.filter(s => s.kind === 'joint' && s.agentId === a.id).map(s => s.id);
         for (const j of a.joints) {
-          if (!j.parentId || j.controlMode === 'stiff' || (selJ.length && !selJ.includes(j.id))) continue;
+          if (!j.parentId || j.controlMode === 'stiff') continue;
+          const strong = this.strong(j.id), keyed = this.store.mode === 'animate' && !!findTrack(p.animation, `joint:${a.id}:${j.id}:angle`)?.keys.length;
+          if (!strong && (selJ.length > 0 || !shows(this.overlays.limits, keyed))) continue;
           const f = fk.get(j.id)!, par = fk.get(j.parentId)!, pj = jointById(a, j.parentId)!;
           const col = jointFault(a, j) ? ctlColor.invalid : ctlColor[j.controlMode];
-          const line = (pts: THREE.Vector3[]) => { const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: selJ.length ? 1 : 0.45 })); ln.renderOrder = 21; this.overlayRoot.add(ln); };
+          const line = (pts: THREE.Vector3[]) => { const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: strong ? 1 : 0.45 })); ln.renderOrder = 21; this.overlayRoot.add(ln); };
           if (j.kind === 'slider') { // travel range along the axis
             const ax = quat.rotate(par.q, v3.norm(j.axis)), zero = v3.sub(f.p, v3.mul(ax, j.restAngle));
             line([v3t(v3.add(zero, v3.mul(ax, j.minAngle))), v3t(v3.add(zero, v3.mul(ax, j.maxAngle)))]);
@@ -438,7 +491,7 @@ export class Viewport {
             pts.push(pivot.clone());
             line(pts);
             if (hi - lo > 0 && hi - lo < 355) { // the allowed swing as a filled wedge; a joint that spins freely has none
-              const fan = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(pts.slice(1, -1).flatMap((q, k, arc) => (k ? [pivot, arc[k - 1], q] : []))), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: (selJ.length ? 0.4 : 0.24) / (j.kind === 'ball' ? 2 : 1), depthTest: false, depthWrite: false }));
+              const fan = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(pts.slice(1, -1).flatMap((q, k, arc) => (k ? [pivot, arc[k - 1], q] : []))), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: (strong ? 0.4 : 0.24) / (j.kind === 'ball' ? 2 : 1), depthTest: false, depthWrite: false }));
               fan.renderOrder = 18; this.overlayRoot.add(fan);
             }
             if (selJ.includes(j.id)) this.overlayRoot.add(new THREE.ArrowHelper(axis, pivot, 0.25, 0xffffff, 0.05, 0.03));
@@ -447,21 +500,23 @@ export class Viewport {
       }
       if (this.overlays.sensors) {
         for (const s of a.sensors) {
-          if (!s.enabled || !s.debug || s.type !== 'raycast') continue;
+          const strong = this.strong(s.id);
+          if (!s.enabled || !s.debug || s.type !== 'raycast' || !shows(this.overlays.sensors, strong)) continue;
           const f = fk.get(s.jointId ?? ordered(a)[0]?.id ?? '') ?? fk.values().next().value; if (!f) continue;
           const n = Math.max(1, s.resolution), pts: THREE.Vector3[] = [];
           for (let i = 0; i < n; i++) { const ang = n === 1 ? 0 : (-s.angle / 2 + (s.angle * i) / (n - 1)) * DEG; const d = quat.rotate(f.q, quat.rotate(quat.axisAngle([0, 1, 0], ang), s.direction)); pts.push(v3t(f.p), v3t(f.p).add(v3t(v3.norm(d)).multiplyScalar(s.range))); }
-          this.overlayRoot.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x38d1c4, transparent: true, opacity: 0.5 })));
+          this.overlayRoot.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x38d1c4, transparent: true, opacity: strong ? 1 : 0.35 })));
         }
       }
       if (this.overlays.rewards) {
         const root = fk.get(ordered(a)[0]?.id ?? '');
         for (const r of p.rewards) {
           if (!r.enabled || !['targetDistance', 'pathProgress', 'goalEnter'].includes(r.type) || !root) continue;
+          const strong = this.strong(r.id); if (!shows(this.overlays.rewards, strong)) continue;
           const tgt = p.objects.find(o => o.id === r.targetId) ?? p.objects.find(o => o.zone?.role === 'goal' || o.zone?.role === 'finish');
           if (!tgt) continue;
           const tp = worldTransform(p, tgt).p;
-          const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([v3t(root.p), v3t(tp)]), new THREE.LineDashedMaterial({ color: 0x3ecf6e, dashSize: 0.15, gapSize: 0.12, transparent: true, opacity: 0.7 }));
+          const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([v3t(root.p), v3t(tp)]), new THREE.LineDashedMaterial({ color: 0x3ecf6e, dashSize: 0.15, gapSize: 0.12, transparent: true, opacity: strong ? 1 : 0.4 }));
           ln.computeLineDistances(); this.overlayRoot.add(ln);
         }
       }
@@ -490,7 +545,7 @@ export class Viewport {
     if (s.kind !== 'agent' && s.kind !== 'joint' && s.kind !== 'part') return [];
     const id = s.kind === 'agent' ? s.id : s.agentId, run = this.sims[0]?.sim.agent.id === id ? this.sims[0].vis : null, vis = run ?? this.agentCache.get(id ?? '')?.vis;
     if (!vis) return [];
-    if (s.kind === 'joint') return [...(this.overlays.skeleton ? [vis.markers.get(s.id)] : []), ...vis.solids.filter(x => x.joint === s.id && !x.part).map(x => x.mesh)].filter(x => !!x);
+    if (s.kind === 'joint') return [...(shows(this.overlays.skeleton, this.about(id ?? '')) ? [vis.markers.get(s.id)] : []), ...vis.solids.filter(x => x.joint === s.id && !x.part).map(x => x.mesh)].filter(x => !!x);
     return vis.solids.filter(x => s.kind === 'agent' || x.part === s.id).map(x => x.mesh);
   }
 
@@ -539,12 +594,14 @@ export class Viewport {
 
   // ---------------- simulations ----------------
 
+  private simLook = '';
+  private simVisual(sim: Sim, i: number) { this.simLook = JSON.stringify(this.look); return new AgentVisual(sim.agent, { ghost: i === 0 ? 1 : 0.2, look: this.look }); }
   setSims(sims: Sim[]) {
     for (const s of this.sims) { this.simRoot.remove(s.vis.group, s.trail, s.rays); for (const o of [s.vis.group, s.trail, s.rays]) disposeTree(o); }
     this.sims = sims.map((sim, i) => {
-      const vis = new AgentVisual(sim.agent, { ghost: i === 0 ? 1 : 0.2, markers: 0.55 });
+      const vis = this.simVisual(sim, i);
       const trail = new GroundTrail(i === 0 ? 0xe9edf2 : 0x4c9aff, i === 0 ? 0.9 : 0.3);
-      const rays = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85 }));
+      const rays = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true }));
       rays.frustumCulled = false; // they move with the agent, away from their first cached bounds
       this.simRoot.add(vis.group, trail, rays);
       return { sim, vis, trail, rays };
@@ -560,14 +617,14 @@ export class Viewport {
     this.envOverride.clear();
     this.sims.forEach((s, i) => {
       s.vis.setPose(s.sim.transforms());
-      s.vis.showSkeleton(this.overlays.skeleton && i === 0);
+      s.vis.showSkeleton(i === 0 && shows(this.overlays.skeleton, this.about(s.sim.agent.id)));
       if (this.overlays.paths) { const r = s.sim.rootPos(); s.trail.extend(r[0], r[2]); }
-      s.trail.visible = this.overlays.paths;
+      s.trail.visible = !!this.overlays.paths;
       if (this.overlays.sensors && i === 0) {
-        const rays = s.sim.rays, g = s.rays.geometry; // the same two buffers for the whole run
-        if ((g.getAttribute('position')?.count ?? 0) < rays.length * 2) { g.dispose(); for (const n of ['position', 'color']) g.setAttribute(n, new THREE.BufferAttribute(new Float32Array(rays.length * 6), 3)); }
+        const rays = s.sim.rays.filter(r => shows(this.overlays.sensors, this.strong(r.sensor))), g = s.rays.geometry; // the same two buffers for the whole run
+        if ((g.getAttribute('position')?.count ?? 0) < rays.length * 2) { g.dispose(); for (const [n, k] of [['position', 3], ['color', 4]] as const) g.setAttribute(n, new THREE.BufferAttribute(new Float32Array(rays.length * 2 * k), k)); }
         const pos = g.getAttribute('position'), col = g.getAttribute('color');
-        rays.forEach((r, k) => { const [a, b, c] = r.hit ? [1, 0.35, 0.3] : [0.25, 0.85, 0.75]; pos.setXYZ(2 * k, ...r.from); pos.setXYZ(2 * k + 1, ...r.to); col.setXYZ(2 * k, a, b, c); col.setXYZ(2 * k + 1, a, b, c); });
+        rays.forEach((r, k) => { const [a, b, c] = r.hit ? [1, 0.35, 0.3] : [0.25, 0.85, 0.75]; pos.setXYZ(2 * k, ...r.from); pos.setXYZ(2 * k + 1, ...r.to); const o = this.strong(r.sensor) ? 1 : 0.5; col.setXYZW(2 * k, a, b, c, o); col.setXYZW(2 * k + 1, a, b, c, o); });
         if (rays.length) pos.needsUpdate = col.needsUpdate = true;
         g.setDrawRange(0, rays.length * 2);
         s.rays.visible = rays.length > 0;
@@ -592,7 +649,7 @@ export class Viewport {
     for (const a of this.agentCache.values()) if (a.vis.agent.visible && !a.vis.agent.locked && a.vis.group.visible) cands.push(...a.vis.pickables);
     const hits = this.raycaster.intersectObjects(cands, false).filter(h => (h.object as THREE.Mesh).visible !== false);
     // joint markers sit inside limbs: prefer them when hit
-    const joint = hits.find(h => h.object.userData.sel?.kind === 'joint' && (h.object as THREE.Mesh).geometry.type === 'SphereGeometry' && (h.object as THREE.Mesh).material instanceof THREE.MeshBasicMaterial);
+    const joint = hits.find(h => h.object.userData.sel?.kind === 'joint' && (h.object as THREE.Mesh).material instanceof THREE.MeshBasicMaterial);
     return (joint ?? hits[0])?.object.userData.sel ?? null;
   }
   /** Face index of the edited mesh under the cursor. */
@@ -658,8 +715,10 @@ export class Viewport {
     else this.place(flyPose(fl.a, fl.b, fl.t * fl.t * (3 - 2 * fl.t)));
     for (const f of this.onFrame) if (f(dt)) moving = true;
     if (this.isOrtho) { const d = this.camera.position.distanceTo(this.controls.target) * 0.45, a = this.persp.aspect; if (Math.abs(this.ortho.top - d) > 1e-3) { Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix(); } }
+    if (!this.colorsRead) this.readColors();
     this.updateGrid();
     this.updateShadows();
+    this.sizeMarkers();
     this.outline.prepare(this.renderer, this.camera);
     this.renderer.render(this.scene, this.camera);
     const more = moving || this.again;

@@ -12,7 +12,7 @@ import type { ActionDef, RewardRule, SensorDef } from '../model/types';
 
 export class ExperimentPanel {
   readonly el = h('div', {});
-  private open = new Set<string>();
+  private open = store.openCards;
   private pending = false;
   constructor(private sim: SimController, private insp: Inspector) {
     for (const t of ['project', 'selection'] as const) store.on(t, () => this.queue());
@@ -20,7 +20,7 @@ export class ExperimentPanel {
   }
   private shownKind = '';
   private queue() { if (this.pending || !this.el.isConnected) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; this.render(); }); }
-  private toggle(id: string) { this.open.has(id) ? this.open.delete(id) : this.open.add(id); this.render(); }
+  private toggle(id: string) { this.open.has(id) ? this.open.delete(id) : this.open.add(id); this.render(); store.emit('hover'); }
 
   render() {
     this.shownKind = this.sim.kind;

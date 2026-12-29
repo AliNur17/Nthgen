@@ -17,6 +17,9 @@
   --select: #f08c2e;    /* selection, and nothing else */
   --select-active: #ffa64d; --select-other: #c06a1c; /* the one picked last, which the panel shows; the rest of the selection */
   --hover: #dfe6ee;     /* what the pointer is on, in the 3D view and the timeline */
+  /* 3D view: background, grid lines every 0.25, 1 and 5 m, and the axes, also on the axis ball and the move handles */
+  --scene: #1b1e23; --grid-1: #2a2f38; --grid-2: #454d59; --grid-3: #5a6474;
+  --axis-x: #e5686c; --axis-y: #5bcf86; --axis-z: #6aaeff;
   --ok: #3ecf6e;
   --warn: #e8c547;
   --err: #e5484d;
@@ -44,4 +47,5 @@ body.high-contrast {
   --line: #6b6b6b; --line-strong: #a0a0a0; --line-field: #c0c0c0;
   --text-0: #fff; --text-1: #f0f0f0; --text-2: #cfcfcf;
   --accent: #66b2ff; --accent-fill: #1f6fd6; --select: #ffa040; --select-active: #ffc58a; --select-other: #e88a2a; --hover: #fff; --neg: #ff8a8d;
+  --scene: #000; --grid-1: #3d3d3d; --grid-2: #6e6e6e; --grid-3: #a6a6a6; --axis-x: #ff8a8d; --axis-y: #7ff0a8; --axis-z: #8cc4ff;
 }

@@ -3,6 +3,7 @@
 import type { AppMode, Project, SavedRun } from '../model/types';
 import { newProject } from '../model/defaults';
 import { local, session } from '../util/storage';
+import type { OwnLayers } from '../editor/layers';
 
 export type SelKind = 'object' | 'agent' | 'joint' | 'part' | 'sensor' | 'action' | 'reward' | 'range' | 'marker';
 export interface Sel { kind: SelKind; id: string; agentId?: string; pivot?: boolean } // pivot: a joint's pivot handle rather than its node
@@ -10,9 +11,9 @@ export type Topic = 'project' | 'selection' | 'mode' | 'frame' | 'sim' | 'traini
 
 export interface MeshSel { objectId: string; mode: 'vertex' | 'edge' | 'face'; verts: Set<number> }
 
-export interface Prefs { highContrast: boolean; /** Animation: as the system asks, or a choice of the person's own. */ motion: 'system' | 'full' | 'reduced'; /** Letters and digits as shortcuts. */ singleKeys: boolean; snap: boolean; gridSize: number; showTips: boolean; tutorialDone: boolean; maxParticles: number; autosave: boolean; /** Replay the best agent as soon as training has one. */ autoWatch: boolean; /** Text and control size: 1, 1.15 or 1.3. */ uiScale: number; /** Draw all the time, also when nothing changes. */ alwaysDraw: boolean }
+export interface Prefs { highContrast: boolean; /** Animation: as the system asks, or a choice of the person's own. */ motion: 'system' | 'full' | 'reduced'; /** Letters and digits as shortcuts. */ singleKeys: boolean; snap: boolean; gridSize: number; showTips: boolean; tutorialDone: boolean; maxParticles: number; autosave: boolean; /** Replay the best agent as soon as training has one. */ autoWatch: boolean; /** Text and control size: 1, 1.15 or 1.3. */ uiScale: number; /** Draw all the time, also when nothing changes. */ alwaysDraw: boolean; /** Marks in the 3D view that were turned on or off, per mode. */ layers: OwnLayers }
 const PREFS_KEY = 'nthgen.prefs';
-const defaultPrefs = (): Prefs => ({ highContrast: false, motion: 'system', singleKeys: true, snap: true, gridSize: 0.25, showTips: true, tutorialDone: false, maxParticles: 20000, autosave: true, autoWatch: true, uiScale: 1, alwaysDraw: false });
+const defaultPrefs = (): Prefs => ({ highContrast: false, motion: 'system', singleKeys: true, snap: true, gridSize: 0.25, showTips: true, tutorialDone: false, maxParticles: 20000, autosave: true, autoWatch: true, uiScale: 1, alwaysDraw: false, layers: {} });
 
 /** Stored preferences over the defaults; anything damaged or of the wrong kind falls back to its default. */
 function readPrefs(): Prefs {
@@ -21,7 +22,7 @@ function readPrefs(): Prefs {
   try { s = JSON.parse(local.get(PREFS_KEY) ?? '{}'); } catch { /* damaged */ }
   // older versions stored on or off without saying who chose it: on is kept, off follows the system
   if (s && s.motion === undefined && s.reducedMotion === true) s.motion = 'reduced';
-  return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof s?.[k] === typeof v ? s![k] : v])) as unknown as Prefs;
+  return Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof s?.[k] === typeof v && s![k] !== null ? s![k] : v])) as unknown as Prefs;
 }
 
 interface Snap { json: string; runs: SavedRun[]; /** The points selected in mesh editing, so undo can select them again. */ points: { objectId: string; verts: number[] } | null }
@@ -32,7 +33,9 @@ const sameRuns = (a: SavedRun[], b: SavedRun[]) => a.length === b.length && a.ev
 export class Store {
   project: Project = newProject();
   selection: Sel[] = [];
-  /** What the pointer is on, in the 3D view or the scene list; both show it. */
+  /** Sensors, actions and rewards whose cards are open; the view shows their marks at full strength. */
+  readonly openCards = new Set<string>();
+  /** What the pointer is on, in the 3D view, the scene list or the Experiment panel; the view and the list show it. */
   hover: Sel | null = null;
   setHover(s: Sel | null) { if (s?.id !== this.hover?.id || s?.kind !== this.hover?.kind) { this.hover = s; this.emit('hover'); } }
   mode: AppMode = 'project';

@@ -40,7 +40,7 @@ export class Sim {
   events: SimEvent[] = [];
   /** This step's thrust actions: body, world push direction (unit) and level, for the exhaust visual. */
   thrusts: { actionId: string; jointId: string; axis: number; dir: Vec3; u: number; at: Vec3 | null }[] = [];
-  rays: { from: Vec3; to: Vec3; hit: boolean }[] = [];
+  rays: { sensor: string; from: Vec3; to: Vec3; hit: boolean }[] = [];
   readonly bodies = new Map<string, RAPIER.RigidBody>();
   readonly envBodies = new Map<string, RAPIER.RigidBody>();
   readonly brain: Network | null;
@@ -415,7 +415,7 @@ export class Sim {
       const d = v3.norm(quat.rotate(q, quat.rotate(quat.axisAngle([0, 1, 0], ang), s.direction)));
       const hit = this.world.castRay(new RAPIER.Ray(vec(o), vec(d)), s.range, true, undefined, undefined, undefined, undefined, c => !this.agentColliders.has(c.handle));
       const toi = hit ? hit.timeOfImpact : s.range;
-      if (s.debug) this.rays.push({ from: o, to: v3.add(o, v3.mul(d, toi)), hit: !!hit });
+      if (s.debug) this.rays.push({ sensor: s.id, from: o, to: v3.add(o, v3.mul(d, toi)), hit: !!hit });
       out.push(s.normalize ? 1 - toi / s.range : toi);
     }
     return out;
