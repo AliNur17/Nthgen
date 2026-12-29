@@ -220,6 +220,7 @@ export class Tools {
 
   private previewObj: THREE.Object3D | null = null;
   drawPreview(cursor?: Vec3) {
+    this.vp.request();
     if (this.previewObj) { this.vp.drawLayer.remove(this.previewObj); this.previewObj.traverse(c => (c as THREE.Mesh).geometry?.dispose()); this.previewObj = null; }
     const g = new THREE.Group();
     const pts = this.stroke ?? [...this.draft, ...(cursor && this.tool !== 'points' ? [cursor] : [])];
@@ -291,6 +292,7 @@ export class Tools {
   // ---------------- gizmo ----------------
 
   attachGizmo() {
+    this.vp.request();
     const g = this.vp.gizmo, proxy = this.vp.gizmoProxy;
     const mode = this.tool === 'rotate' ? 'rotate' : this.tool === 'scale' ? 'scale' : 'translate';
     const want = this.tool === 'move' || this.tool === 'rotate' || this.tool === 'scale';

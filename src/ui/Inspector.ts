@@ -255,7 +255,7 @@ export class Inspector {
     const curTarget = e.attach.kind === 'joint' ? `${e.attach.agentId}|${e.attach.id}` : e.attach.id;
     const heavy = e.maxParticles > 5000 || e.rate > 1000;
     return section('Particles', [
-      h('div', { class: 'btn-row' }, btn('Preview burst', () => this.sim.previewBurst(o), { icon: 'play', cls: 'small' }), btn(this.sim.particlePreview ? 'Stop live preview' : 'Live preview', () => { this.sim.particlePreview = !this.sim.particlePreview; this.render(); }, { icon: 'eye', cls: 'small' + (this.sim.particlePreview ? ' on' : '') })),
+      h('div', { class: 'btn-row' }, btn('Preview burst', () => this.sim.previewBurst(o), { icon: 'play', cls: 'small' }), btn(this.sim.particlePreview ? 'Stop live preview' : 'Live preview', () => { this.sim.particlePreview = !this.sim.particlePreview; this.vp.request(); this.render(); }, { icon: 'eye', cls: 'small' + (this.sim.particlePreview ? ' on' : '') })),
       heavy ? note('Performance warning: very high emission or particle counts can slow down ordinary laptops.', 'warn') : null,
       selectField('Preset', e.preset, Object.keys(PARTICLE_PRESETS) as (keyof typeof PARTICLE_PRESETS)[], v => Ops.applyPreset(o, v), { help: 'Applies a look; you can then tweak each value.' }),
       selectField('Trigger', e.trigger, [['always', 'Always'], ['timeline', 'Timeline range'], ['spawn', 'On spawn'], ['collision', 'On collision'], ['goal', 'On goal reached'], ['failure', 'On failure'], ['rewardThreshold', 'On reward threshold'], ['jointActive', 'On joint activation'], ['generation', 'On generation completed']], v => upd('Emitter trigger', () => { e.trigger = v; })),

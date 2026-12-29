@@ -40,7 +40,8 @@ export class Viewport {
   shading: Shading = 'material';
   overlays: Overlays = { grid: true, axes: true, skeleton: true, limits: true, collision: false, sensors: true, rewards: true, particles: true, paths: true };
   fps = 60;
-  onFrame: ((dt: number) => void)[] = [];
+  /** Called for every frame that is drawn. Returning true asks for the next one: something is moving. */
+  onFrame: ((dt: number) => boolean | void)[] = [];
   private objRoot = new THREE.Group();
   private agentRoot = new THREE.Group();
   private overlayRoot = new THREE.Group();
@@ -87,10 +88,14 @@ export class Viewport {
     this.controls.target.set(...cam.target);
     this.controls.enableDamping = this.follow = !store.reducedMotion;
     this.controls.mouseButtons = { LEFT: null as unknown as THREE.MOUSE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
-    this.controls.addEventListener('change', () => this.saveCamera());
+    this.controls.addEventListener('change', () => { this.saveCamera(); this.request(); });
     // The wheel is handled here, before OrbitControls sees it; OrbitControls keeps touch pinch.
     host.addEventListener('wheel', e => { if (e.target !== this.renderer.domElement) return; e.preventDefault(); e.stopPropagation(); this.wheelZoom(e); }, { capture: true, passive: false });
     host.addEventListener('pointerdown', () => { this.fly = null; }, true);
+    // whatever a tool, a key or a change of the project does to the picture shows in the next frame
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointerleave', 'keydown', 'keyup']) (type.startsWith('key') ? window : host).addEventListener(type, () => this.request(), true);
+    for (const t of ['project', 'selection', 'mode', 'frame', 'sim', 'prefs', 'tool', 'meshsel'] as const) store.on(t, () => this.request());
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => this.request());
     this.gizmo = new TransformControls(this.persp, this.renderer.domElement);
     this.gizmo.addEventListener('dragging-changed', e => { this.controls.enabled = !(e as unknown as { value: boolean }).value; });
     this.scene.add(this.gizmo.getHelper(), this.gizmoProxy);
@@ -124,7 +129,6 @@ export class Viewport {
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
-    this.loop();
   }
 
   // ---------------- cameras ----------------
@@ -136,6 +140,7 @@ export class Viewport {
     const d = this.persp.position.distanceTo(this.controls.target) * 0.45, a = w / h;
     Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix();
     this.particles.setHeight(h); this.exhaust.setHeight(h);
+    this.request();
   }
   get isOrtho() { return this.camera === this.ortho; }
   setOrtho(on: boolean) {
@@ -161,25 +166,30 @@ export class Viewport {
   orbitBy(dx: number, dy: number) { this.fly = null; this.leaveAxisView(); this.controls.rotateLeft(dx * 0.015); this.controls.rotateUp(dy * 0.015); }
 
   private pose(): Pose { return { p: this.camera.position.toArray() as Vec3, target: this.controls.target.toArray() as Vec3 }; }
-  private place({ p, target }: Pose) { this.camera.position.set(...p); this.controls.target.set(...target); this.camera.lookAt(this.controls.target); }
+  private place({ p, target }: Pose) { this.request(); this.camera.position.set(...p); this.controls.target.set(...target); this.camera.lookAt(this.controls.target); }
+  /** Drop what is left of the orbit damping. */
+  private stopDamping() {
+    const at = this.pose(), damping = this.controls.enableDamping;
+    this.controls.enableDamping = false; this.controls.update(); this.controls.enableDamping = damping; this.place(at);
+  }
   /** Move the camera smoothly; any press or wheel movement stops it. */
   flyTo(b: Pose, done: () => void = () => {}, instant = this.store.reducedMotion) {
-    // drop leftover orbit damping, which would push the camera off the view it flies to
-    const a = this.pose(), damping = this.controls.enableDamping;
-    this.controls.enableDamping = false; this.controls.update(); this.controls.enableDamping = damping; this.place(a);
+    this.stopDamping(); // it would push the camera off the view it flies to
+    const a = this.pose();
     const end = () => { this.fly = null; this.place(b); done(); };
-    if (instant) end(); else this.fly = { a, b, t: 0, end };
+    if (instant) end(); else { this.fly = { a, b, t: 0, end }; this.request(); }
   }
   /** Back to the camera stored in the project. */
   restoreCamera() { this.flyTo(this.store.project.editor.camera, undefined, true); }
 
-  private followAgent(dt: number) {
+  private followAgent(dt: number): boolean {
     const s = this.sims[0], want: Vec3 = s && this.follow ? v3.sub(s.sim.rootPos(), this.followFrom) : [0, 0, 0]; want[1] = 0;
-    const move = v3.mul(v3.sub(want, this.followOff), s ? 1 - Math.exp(-dt * 6) : 1); // back at once when the run stops
-    if (Math.hypot(...move) < 1e-5) return;
+    const left = v3.sub(want, this.followOff), move = v3.mul(left, s && Math.hypot(...left) > 1e-3 ? 1 - Math.exp(-dt * 6) : 1); // back at once when the run stops
+    if (Math.hypot(...move) < 1e-5) return false;
     this.followOff = v3.add(this.followOff, move);
     const d = v3t(move); this.camera.position.add(d); this.controls.target.add(d);
     if (this.fly) for (const pose of [this.fly.a, this.fly.b]) { pose.p = v3.add(pose.p, move); pose.target = v3.add(pose.target, move); }
+    return true;
   }
 
   /** 0.25 m lines only up close, 1 m lines at working distance, 5 m lines for the wider scene. Moves in 5 m steps, so lines stay on whole world coordinates. */
@@ -345,6 +355,7 @@ export class Viewport {
 
   /** Editor pose: FK at spawn, joint angles from timeline tracks at the current frame. */
   updatePose() {
+    this.request();
     const p = this.store.project;
     for (const a of p.agents) {
       const vis = this.agentCache.get(a.id)?.vis; if (!vis) continue;
@@ -371,6 +382,7 @@ export class Viewport {
   // ---------------- overlays ----------------
 
   updateOverlays() {
+    this.request();
     disposeTree(this.overlayRoot); this.overlayRoot.clear();
     this.grid.visible = this.overlays.grid; this.axes.visible = this.overlays.axes;
     const p = this.store.project;
@@ -486,6 +498,7 @@ export class Viewport {
   // ---------------- mesh edit display ----------------
 
   updateMeshEdit() {
+    this.request();
     disposeTree(this.editRoot); this.editRoot.clear();
     const ms = this.store.meshSel; if (!ms) return;
     const o = this.store.project.objects.find(x => x.id === ms.objectId); const node = this.objCache.get(ms.objectId)?.obj;
@@ -516,7 +529,7 @@ export class Viewport {
   // ---------------- simulations ----------------
 
   setSims(sims: Sim[]) {
-    for (const s of this.sims) { this.simRoot.remove(s.vis.group, s.trail, s.rays); disposeTree(s.vis.group); s.trail.geometry.dispose(); s.rays.geometry.dispose(); }
+    for (const s of this.sims) { this.simRoot.remove(s.vis.group, s.trail, s.rays); for (const o of [s.vis.group, s.trail, s.rays]) disposeTree(o); }
     this.sims = sims.map((sim, i) => {
       const vis = new AgentVisual(sim.agent, { ghost: i === 0 ? 1 : 0.2, markers: 0.55 });
       const trail = new GroundTrail(i === 0 ? 0xe9edf2 : 0x4c9aff, i === 0 ? 0.9 : 0.3);
@@ -539,10 +552,13 @@ export class Viewport {
       if (this.overlays.paths) { const r = s.sim.rootPos(); s.trail.extend(r[0], r[2]); }
       s.trail.visible = this.overlays.paths;
       if (this.overlays.sensors && i === 0) {
-        const pos: number[] = [], col: number[] = [];
-        for (const r of s.sim.rays) { pos.push(...r.from, ...r.to); const c = r.hit ? [1, 0.35, 0.3] : [0.25, 0.85, 0.75]; col.push(...c, ...c); }
-        s.rays.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); s.rays.geometry.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-        s.rays.visible = true;
+        const rays = s.sim.rays, g = s.rays.geometry; // the same two buffers for the whole run
+        if ((g.getAttribute('position')?.count ?? 0) < rays.length * 2) { g.dispose(); for (const n of ['position', 'color']) g.setAttribute(n, new THREE.BufferAttribute(new Float32Array(rays.length * 6), 3)); }
+        const pos = g.getAttribute('position'), col = g.getAttribute('color');
+        rays.forEach((r, k) => { const [a, b, c] = r.hit ? [1, 0.35, 0.3] : [0.25, 0.85, 0.75]; pos.setXYZ(2 * k, ...r.from); pos.setXYZ(2 * k + 1, ...r.to); col.setXYZ(2 * k, a, b, c); col.setXYZ(2 * k + 1, a, b, c); });
+        if (rays.length) pos.needsUpdate = col.needsUpdate = true;
+        g.setDrawRange(0, rays.length * 2);
+        s.rays.visible = rays.length > 0;
       } else s.rays.visible = false;
       if (i === 0) for (const [id, t] of s.sim.envTransforms()) this.envOverride.set(id, t);
     });
@@ -606,22 +622,37 @@ export class Viewport {
 
   // ---------------- loop ----------------
 
-  private loop = () => {
-    requestAnimationFrame(this.loop);
+  private waiting = false; private drawing = false; private again = false;
+  /** Draw the next frame. Nothing is drawn unless it is asked for here, or something that moves goes on (see onFrame). */
+  request() {
+    if (this.drawing) { this.again = true; return; }
+    if (this.waiting) return;
+    this.last = Math.max(this.last, performance.now() - 17); // time spent idle is not time for a movement
+    this.waiting = true; requestAnimationFrame(this.frame);
+  }
+  /** Nothing moves and nothing has been drawn for half a second. */
+  get idle() { return !this.waiting && performance.now() - this.last > 500; }
+
+  private frame = () => {
+    this.waiting = false; this.drawing = true; this.again = this.store.prefs.alwaysDraw;
     const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     this.frames++; this.fpsT += dt;
     if (this.fpsT >= 1) { this.fps = this.frames / this.fpsT; this.frames = 0; this.fpsT = 0; }
-    this.followAgent(dt);
+    let moving = this.followAgent(dt) || !!this.fly;
     const fl = this.fly;
     if (!fl) this.controls.update();
     else if ((fl.t += dt / FLY_SECONDS) >= 1) fl.end();
     else this.place(flyPose(fl.a, fl.b, fl.t * fl.t * (3 - 2 * fl.t)));
-    for (const f of this.onFrame) f(dt);
+    for (const f of this.onFrame) if (f(dt)) moving = true;
     if (this.isOrtho) { const d = this.camera.position.distanceTo(this.controls.target) * 0.45, a = this.persp.aspect; if (Math.abs(this.ortho.top - d) > 1e-3) { Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix(); } }
     this.updateGrid();
     this.updateShadows();
     this.renderer.render(this.scene, this.camera);
+    const more = moving || this.again;
+    if (!more) this.stopDamping(); // too slow to see, but it would add up to a small jump at the next frame
+    this.drawing = false;
+    if (more) { this.waiting = true; requestAnimationFrame(this.frame); }
   };
 }
 

@@ -112,10 +112,11 @@ export class SimController {
     return alive;
   }
 
-  private tick(dt: number) {
-    this.updateParticles(dt);
-    if (!this.active) { this.playTimeline(dt); return; }
-    if (this.paused) return;
+  /** One frame further. Returns whether anything still moves, so that the view can rest when nothing does. */
+  private tick(dt: number): boolean {
+    const flying = this.updateParticles(dt);
+    if (!this.active) { this.playTimeline(dt); return flying || !!store.playing; }
+    if (this.paused) return false;
     const step = this.sims[0].dt;
     this.acc += dt * this.speed;
     // capped: at most ~1/4 s of wall-clock work per frame worth of steps, so slow machines degrade gracefully
@@ -128,10 +129,11 @@ export class SimController {
     if (s0 && store.mode === 'animate') store.setFrame(Math.round(s0.frame()));
     if (!alive) {
       this.lastOutcome = s0.outcome;
-      if (this.kind === 'watch' && this.loopWatch && this.nextWatchProvider) { const next = this.nextWatchProvider(); if (next) { this.watch(next); return; } }
+      if (this.kind === 'watch' && this.loopWatch && this.nextWatchProvider) { const next = this.nextWatchProvider(); if (next) { this.watch(next); return true; } }
       this.paused = true;
     }
     store.emit('sim');
+    return !this.paused;
   }
 
   /** Animate mode playback without a simulation. */
@@ -172,7 +174,8 @@ export class SimController {
     return worldTransform(p, o).p;
   }
 
-  private updateParticles(dt: number) {
+  /** Returns whether there is anything to move. */
+  private updateParticles(dt: number): boolean {
     const p = store.project, sources = new Map<string, { at: Vec3; continuous: boolean }>();
     const live = (this.active && !this.paused) || store.playing !== 0 || this.particlePreview;
     const frame = this.primary ? this.primary.frame() : store.frame;
@@ -186,6 +189,7 @@ export class SimController {
     this.vp.particles.update(this.paused ? 0 : dt * Math.min(this.speed, 4), sources);
     this.vp.exhaust.maxTotal = store.prefs.maxParticles;
     this.vp.exhaust.update(this.paused ? 0 : dt * Math.min(this.speed, 4), new Map());
+    return !this.paused && (this.particlePreview || this.vp.particles.total + this.vp.exhaust.total > 0);
   }
 
   private exhaustDefs = new Map<string, SceneObject>(); private exhaustAcc = new Map<string, number>();
@@ -231,9 +235,10 @@ export class SimController {
   generationBurst() {
     if (!this.vp.overlays.particles) return;
     for (const o of store.project.objects) if (o.type === 'emitter' && o.emitter?.trigger === 'generation' && o.visible) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o));
+    this.vp.request();
   }
 
-  previewBurst(o: SceneObject) { if (o.emitter) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o)); }
+  previewBurst(o: SceneObject) { if (o.emitter) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o)); this.vp.request(); }
 }
 
 const rotate = (q: Quat, v: Vec3): Vec3 => {

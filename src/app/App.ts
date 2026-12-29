@@ -220,10 +220,11 @@ export class App {
     return [
       h('div', { class: 'menu-split' }, check('Snap to grid', pr.snap, v => { pr.snap = v; store.savePrefs(); }), h('span', { class: 'with-unit' }, size, h('span', { class: 'unit' }, 'm'))),
       check('Orthographic', vp.isOrtho, v => { vp.setOrtho(v); }),
-      check('Follow the running agent', vp.follow, v => { vp.follow = v; }),
+      check('Follow the running agent', vp.follow, v => { vp.follow = v; vp.request(); }),
       h('div', { class: 'modes', role: 'group', 'aria-label': 'Shading' }, shade), menuSep(),
       h('div', { class: 'menu-grid' }, layers.map(([k, l]) => check(l, vp.overlays[k], v => { vp.overlays[k] = v; vp.sync(); vp.updateOverlays(); }))), menuSep(),
       menuItem('Frame selected', () => this.cmds.run('view.frame'), { icon: 'frame', keys: 'F' }), menuItem('Fit all', () => this.cmds.run('view.fit'), { icon: 'fit', keys: 'Home' }), menuSep(),
+      Object.assign(check('Always redraw', pr.alwaysDraw, v => { pr.alwaysDraw = v; store.savePrefs(); }), { title: 'Normally the picture is only drawn when something changes, which saves power. Turn this on if it ever fails to update.' }),
       this.stats,
     ];
   }
@@ -290,9 +291,9 @@ export class App {
   /** Once a second: training state, warnings, and the statistics in the View menu. */
   private refreshStatus() {
     const p = store.project, s = this.tc.session, a = Ops.currentAgent(), issues = store.mode === 'project' || store.mode === 'analyze' ? [] : agentIssues(a);
-    const joints = p.agents.reduce((n, x) => n + x.joints.length, 0), fps = Math.round(this.vp.fps), n = (c: number, w: string) => `${c} ${w}${c === 1 ? '' : 's'}`;
-    this.stats.textContent = `${fps} fps · ${n(p.objects.length, 'object')} · ${n(p.agents.length, 'agent')} · ${n(joints, 'joint')}`;
-    const slow = fps < 25 && (this.sim.sims.length > 4 || this.vp.particles.total > 5000);
+    const joints = p.agents.reduce((n, x) => n + x.joints.length, 0), idle = this.vp.idle, fps = Math.round(this.vp.fps), n = (c: number, w: string) => `${c} ${w}${c === 1 ? '' : 's'}`;
+    this.stats.textContent = `${idle ? 'idle' : `${fps} fps`} · ${n(p.objects.length, 'object')} · ${n(p.agents.length, 'agent')} · ${n(joints, 'joint')}`;
+    const slow = !idle && fps < 25 && (this.sim.sims.length > 4 || this.vp.particles.total > 5000);
     patch(this.alerts,
       slow ? h('span', { class: 'alert', title: 'Fewer agents or particles will help.' }, icon('warn', 14), `${fps} fps`) : '',
       issues.length ? h('button', { class: 'alert', title: issues.map(i => i.text).join('\n'), 'aria-label': `${n(issues.length, 'issue')} with the agent`, onclick: () => { if (a) store.select({ kind: 'agent', id: a.id }); } }, icon('warn', 14), String(issues.length)) : '');
