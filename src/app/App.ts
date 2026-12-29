@@ -22,6 +22,7 @@ import { Home, newProjectWizard } from '../ui/Home';
 import { startTour } from '../ui/Onboarding';
 import { nextStep } from './guide';
 import { ops as meshOps, setSelectMode, toggleEditMode, exitEditMode } from '../editor/MeshEditOps';
+import { EdgePanel } from '../ui/EdgePanel';
 import { agentIssues } from '../agents/AgentIO';
 import { pickAnyFile } from '../persistence/ProjectStorage';
 import { parseGLTF, parseOBJParts } from '../persistence/ModelImport';
@@ -53,6 +54,7 @@ export class App {
   private alerts = h('div', { class: 'alerts' });
   private stats = h('div', { class: 'menu-stats' });
   private bottom = h('div', { id: 'bottom' });
+  private left!: EdgePanel; private right = new EdgePanel('right', this.side, 'Properties');
   private sideTab: 'inspector' | 'mode' = 'inspector';
   private sideShown = '';
   private stepsHidden = false;
@@ -77,11 +79,14 @@ export class App {
     this.bottom.append(this.timeline.el);
     this.registerCommands();
     const toolbar = new Toolbar(this.cmds, () => 'tool.' + this.tools.tool);
-    const viewBtn = btn('View', () => popover(viewBtn, this.viewMenu(), { label: 'View options', right: true }), { icon: 'eye', cls: 'float', title: 'Snap, shading, overlays and statistics' });
+    const viewBtn = btn('View', () => popover(viewBtn, this.viewMenu(), { label: 'View options', right: true }), { icon: 'eye', cls: 'ghost small', title: 'Snap, shading, overlays and statistics' });
+    this.left = new EdgePanel('left', new Hierarchy().el, 'Scene');
+    this.vp.insets = () => [this.left.width, this.right.width];
     main.append(
-      h('div', { id: 'left' }, new Hierarchy().el, this.test.el), this.test.caption, new AxisBall(this.vp).el, this.side,
-      h('div', { id: 'dock' }, this.guide, this.options, toolbar.el), h('div', { id: 'corner' }, this.alerts, viewBtn));
-    this.root.append(this.topBar(), main, this.bottom);
+      h('div', { id: 'left' }, this.left.el, this.test.el), this.test.caption, new AxisBall(this.vp).el, this.right.el,
+      h('div', { id: 'dock' }, this.options, toolbar.el));
+    this.root.append(this.topBar(), main, this.bottom,
+      h('div', { id: 'status', role: 'contentinfo', 'aria-label': 'Status' }, this.guide, this.runEl, this.trainPill, h('span', { class: 'view-only' }, this.selEl, this.snapBtn, this.alerts, viewBtn)));
     this.cmds.add(...this.timeline.commands()); this.cmds.bindKeyboard();
 
     // viewport <-> store
@@ -117,7 +122,7 @@ export class App {
     this.vp.sync();
   }
 
-  tour() { if (store.mode === 'project') store.setMode('build'); setTimeout(() => { startTour(() => this.renderGuide()); this.renderGuide(); }, 50); }
+  tour() { this.left.open(); this.right.open(); if (store.mode === 'project') store.setMode('build'); setTimeout(() => { startTour(() => this.renderGuide()); this.renderGuide(); }, 50); }
 
   // ---------------- layout ----------------
   private layout() {
@@ -145,7 +150,8 @@ export class App {
     const showMode = !!modePanel && (this.sideTab === 'mode' || !sel), key = `${m}|${showMode}|${sel}`;
     if (key === this.sideShown && !force) return; // the panels redraw themselves
     this.sideShown = key;
-    this.side.hidden = !modePanel && !sel;
+    this.right.el.hidden = !modePanel && !sel;
+    this.right.rename(!showMode ? 'Properties' : m === 'experiment' ? 'Experiment' : 'Training');
     const tab = (id: 'inspector' | 'mode', label: string) => { const on = showMode === (id === 'mode'); return h('button', { class: 'side-tab' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { this.sideTab = id; this.layoutSide(); } }, label); };
     const panel = showMode ? modePanel : sel ? this.inspector : null;
     patch(this.side, modePanel && sel ? h('div', { class: 'side-tabs', role: 'group', 'aria-label': 'Side panel' }, tab('mode', m === 'experiment' ? 'Experiment' : 'Training'), tab('inspector', 'Selection')) : null, panel?.el);
@@ -157,7 +163,6 @@ export class App {
   private modesEl = h('nav', { class: 'modes', 'aria-label': 'Modes' });
   private titleEl = h('h1', { class: 'sr-only' }); // Home has a visible one
   private undoBtn!: HTMLButtonElement; private redoBtn!: HTMLButtonElement; private saveBtn!: HTMLButtonElement; private playBtn!: HTMLButtonElement;
-  private trainPill = h('button', { class: 'train-pill', hidden: true, onclick: () => store.setMode('train') });
   private topBar() {
     const run = (id: string) => () => this.cmds.run(id), cmd = (label: string, id: string, ic?: string) => menuItem(label, run(id), { icon: ic, keys: this.cmds.get(id)?.keys });
     this.nameEl.onclick = () => popover(this.nameEl, [
@@ -173,7 +178,7 @@ export class App {
     for (const [m, label] of MODES) if (m !== 'project') this.modesEl.append(h('button', { 'data-mode': m, title: modeTip(m), onclick: () => store.setMode(m) }, label));
     return h('div', { id: 'topbar', role: 'banner' }, this.titleEl,
       h('div', { class: 'top-group' }, h('button', { class: 'brand', 'data-mode': 'project', title: modeTip('project'), 'aria-label': 'Home', onclick: () => store.setMode('project') }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' })), this.nameEl, this.undoBtn, this.redoBtn, this.saveBtn),
-      this.modesEl, h('div', { class: 'top-group end' }, this.trainPill, this.playBtn, more));
+      this.modesEl, h('div', { class: 'top-group end' }, this.playBtn, more));
   }
   private refreshTop() {
     const p = store.project, live = (this.sim.active && !this.sim.paused) || !!store.playing;
@@ -280,8 +285,8 @@ export class App {
         // where the panel has the button itself, the hint only names it
         preview: store.mode === 'experiment' ? ['Press Run preview to watch the untrained agent.', () => {}, ''] : ['Run a preview to watch the untrained agent.', () => { store.setMode('experiment'); this.sim.preview('auto'); }, 'Run preview'],
         changeObject: ['Move or change an object.', () => this.tools.setTool('move'), 'Move tool'],
-        reward: ['Adjust a reward so the agent knows what “good” means.', () => store.setMode('experiment'), 'Open rewards'],
-        training: store.mode !== 'train' ? ['Train for at least one generation.', () => store.setMode('train'), 'Go to Train']
+        reward: ['Adjust a reward so the agent knows what “good” means.', () => { store.setMode('experiment'); this.right.open(); }, 'Open rewards'],
+        training: store.mode !== 'train' ? ['Train for at least one generation.', () => { store.setMode('train'); this.right.open(); }, 'Go to Train']
           : this.tc.state === 'running' ? ['Training. The best agent appears here after the first generation.', () => {}, ''] : ['Press Start. The best agent appears here after the first generation.', () => {}, ''],
       };
       if (next) { const [tx, fn, lbl] = hints[next]; text = tx; action = lbl ? btn(lbl, fn, { cls: 'small primary' }) : null; progress = h('span', { class: 'guide-step', title: steps.map(([k, l]) => `${p.editor.checklist[k] ? '✓' : '○'} ${l}`).join('\n') }, `${done + 1}/${steps.length}`); }
@@ -295,21 +300,44 @@ export class App {
   }
 
   /** Once a second: training state, warnings, and the statistics in the View menu. */
+  // the status bar: what runs, what is selected, whether positions snap, and what is wrong
+  private runEl = h('span', { class: 'st-run' });
+  private trainPill = h('button', { class: 'st-item', hidden: true, onclick: () => store.setMode('train') });
+  private selEl = h('span', { class: 'st-sel' });
+  private snapBtn = h('button', { class: 'st-item', onclick: () => { store.prefs.snap = !store.prefs.snap; store.savePrefs(); } });
+  /** What is selected, in a few words. */
+  private selText() {
+    const l = store.selection, s = l[l.length - 1], p = store.project, a = Ops.agentOf(s?.agentId), pts = store.meshSel?.verts.size;
+    if (pts !== undefined) return `${pts} point${pts === 1 ? '' : 's'} selected`;
+    if (!s) return 'Nothing selected';
+    if (l.length > 1) return `${l.length} selected`;
+    const all: Record<string, { id: string; name: string }[] | undefined> = { object: p.objects, agent: p.agents, joint: a?.joints, part: a?.parts, range: p.animation.ranges, marker: p.animation.markers };
+    const name = all[s.kind]?.find(x => x.id === s.id)?.name;
+    return name ? `${name} (${s.kind})` : `1 ${s.kind} selected`;
+  }
   private refreshStatus() {
-    const p = store.project, s = this.tc.session, a = Ops.currentAgent(), issues = store.mode === 'project' || store.mode === 'analyze' ? [] : agentIssues(a);
+    const p = store.project, s = this.tc.session, a = Ops.currentAgent(), pr = store.prefs, issues = store.mode === 'project' || store.mode === 'analyze' ? [] : agentIssues(a);
     const joints = p.agents.reduce((n, x) => n + x.joints.length, 0), idle = this.vp.idle, fps = Math.round(this.vp.fps), n = (c: number, w: string) => `${c} ${w}${c === 1 ? '' : 's'}`;
     this.stats.textContent = `${idle ? 'idle' : `${fps} fps`} · ${n(p.objects.length, 'object')} · ${n(p.agents.length, 'agent')} · ${n(joints, 'joint')}`;
     const slow = !idle && fps < 25 && (this.sim.sims.length > 4 || this.vp.particles.total > 5000);
     patch(this.alerts,
-      slow ? h('span', { class: 'alert', title: 'Fewer agents or particles will help.' }, icon('warn', 14), `${fps} fps`) : '',
-      issues.length ? h('button', { class: 'alert', title: issues.map(i => i.text).join('\n'), 'aria-label': `${n(issues.length, 'issue')} with the agent`, onclick: () => { if (a) store.select({ kind: 'agent', id: a.id }); } }, icon('warn', 14), String(issues.length)) : '');
+      slow ? h('span', { class: 'alert', title: 'Fewer agents or particles will help.' }, icon('warn', 14), `Slow: ${fps} fps`) : '',
+      issues.length ? h('button', { class: 'alert', title: issues.map(i => i.text).join('\n'), 'aria-label': `${n(issues.length, 'issue')} with the agent`, onclick: () => { if (a) store.select({ kind: 'agent', id: a.id }); this.right.open(); } }, icon('warn', 14), n(issues.length, 'issue')) : '');
     const busy = s.state === 'running' || s.state === 'paused';
     this.trainPill.hidden = !busy;
     if (busy) {
-      this.trainPill.className = 'train-pill ' + s.state;
-      this.trainPill.title = `Training ${s.state}${s.champion ? `, champion ${s.champion.result.fitness.toFixed(2)}` : ''}. Click to open Train.`;
-      this.trainPill.replaceChildren(h('span', { class: 'dot' }), `Gen ${s.gen}`);
+      this.trainPill.className = 'st-item ' + s.state;
+      this.trainPill.title = `Generation ${s.gen}${s.champion ? `, champion ${s.champion.result.fitness.toFixed(2)}` : ''}. Click to open Train.`;
+      this.trainPill.replaceChildren(h('span', { class: 'dot' }), `Training ${s.state}, generation ${s.gen}`);
     }
+    const sim = this.sim, state = sim.active ? (sim.paused ? 'paused' : 'running') : store.playing ? 'running' : '', put = (e: HTMLElement, t: string) => { if (e.textContent !== t) e.replaceChildren(h('span', { class: 'dot' }), t); };
+    this.root.dataset.run = sim.active ? state : ''; // the border around the view
+    this.runEl.className = 'st-run ' + state; this.runEl.hidden = busy && !state;
+    put(this.runEl, sim.active ? `${sim.kind === 'watch' ? 'Replay' : 'Preview'} ${state}` : store.playing ? 'Animation playing' : 'Nothing is running');
+    this.selEl.textContent = this.selEl.title = this.selText();
+    this.snapBtn.textContent = pr.snap ? `Snap ${pr.gridSize} m` : 'Snap off';
+    this.snapBtn.title = pr.snap ? 'Positions snap to the grid. Click to turn it off; the size is in the View menu.' : 'Positions do not snap. Click to snap them to the grid.';
+    this.snapBtn.setAttribute('aria-pressed', String(pr.snap));
   }
 
   private applyPrefs() {
@@ -317,6 +345,7 @@ export class App {
     document.body.classList.toggle('high-contrast', store.prefs.highContrast);
     document.body.classList.toggle('reduced-motion', store.reducedMotion);
     if (this.vp) this.vp.controls.enableDamping = !store.reducedMotion;
+    this.refreshChrome();
   }
 
   // ---------------- dialogs ----------------
@@ -402,7 +431,7 @@ export class App {
       add('cube', 'cube'), add('sphere', 'sphere'), add('cylinder', 'cylinder'), add('cone', 'cone'), add('capsule', 'capsule'), add('plane', 'plane'), add('roundedBox', 'rounded box'),
       { id: 'add.obj', label: 'Import model (OBJ, glTF, GLB)…', group: 'Add', run: () => this.importModel() },
       { id: 'add.agent', label: 'Add agent skeleton', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addAgent([t[0], 1, t[2]]); store.check('agent'); store.setMode('rig'); this.tools.setTool('joint'); } },
-      { id: 'add.sensor', label: 'Add sensor', group: 'Add', run: () => { Ops.addSensor('raycast'); openSection('sensors'); store.setMode('experiment'); this.sideTab = 'mode'; this.layoutSide(true); } },
+      { id: 'add.sensor', label: 'Add sensor', group: 'Add', run: () => { Ops.addSensor('raycast'); openSection('sensors'); store.setMode('experiment'); this.sideTab = 'mode'; this.layoutSide(true); this.right.open(); } },
       { id: 'add.emitter', label: 'Add particle emitter', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addEmitter([t[0], 0.5, t[2]]); } },
       { id: 'add.groundlight', label: 'Add ground light', group: 'Add', run: () => { Ops.addLight('ground'); } },
       { id: 'add.spotlight', label: 'Add spotlight', group: 'Add', run: () => { Ops.addLight('spot'); } },
@@ -437,6 +466,8 @@ export class App {
       { id: 'view.top', label: 'Top view', group: 'View', keys: 'Numpad7', run: () => this.vp.setView('top') },
       { id: 'view.bottom', label: 'Bottom view', group: 'View', keys: 'Ctrl+Numpad7', run: () => this.vp.setView('bottom') },
       { id: 'view.persp', label: 'Perspective view', group: 'View', keys: 'Numpad0', run: () => this.vp.setView('persp') },
+      { id: 'view.left-panel', label: 'Show or hide the scene panel', group: 'View', run: () => this.left.open(!this.left.isOpen) },
+      { id: 'view.right-panel', label: 'Show or hide the panel on the right', group: 'View', run: () => this.right.open(!this.right.isOpen) },
       { id: 'view.ortho', label: 'Toggle orthographic', group: 'View', keys: 'Numpad5', run: () => { this.vp.setOrtho(!this.vp.isOrtho); this.refreshChrome(); } },
       { id: 'app.palette', label: 'Command palette', group: 'Help', keys: 'Ctrl+K / F3', run: () => this.cmds.palette() },
       { id: 'app.help', label: 'Help & shortcuts', group: 'Help', keys: 'F1', run: () => this.helpDialog() },

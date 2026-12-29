@@ -19,7 +19,6 @@ export class Hierarchy {
   private body = h('div', { class: 'tree-body' });
   private headEl = h('div', { class: 'tree-head' });
   private search = h('input', { type: 'text', class: 'tree-search', placeholder: 'Search…', 'aria-label': 'Search the scene', hidden: true });
-  private folded = false;
   private collapsed = new Set<string>();
   private limbs = new Set<string>(); // joints opened to show what is under them
   private renaming: string | null = null;
@@ -39,7 +38,7 @@ export class Hierarchy {
   private queue() { if (this.pending) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; this.render(); }); }
 
   private toggleSearch() {
-    this.search.hidden = !this.search.hidden; this.search.value = ''; this.folded = false;
+    this.search.hidden = !this.search.hidden; this.search.value = '';
     this.render(); if (!this.search.hidden) this.search.focus();
   }
   /** Open the limbs above the selected joint or part, so a selection made in the viewport is visible here. */
@@ -53,10 +52,9 @@ export class Hierarchy {
   render() {
     const p = store.project, q = this.search.value.toLowerCase().trim();
     patch(this.headEl,
-      h('h2', {}, h('button', { class: 'tree-title', 'aria-expanded': String(!this.folded), title: this.folded ? 'Show the scene panel' : 'Fold the scene panel', onclick: () => { this.folded = !this.folded; this.render(); } }, icon(this.folded ? 'chevron' : 'down', 12), 'Scene')),
+      h('h2', {}, 'Scene'),
       store.selection.filter(s => s.kind === 'object').length > 1 ? h('button', { class: 'node-btn on', title: 'Group selected objects (Ctrl+G)', 'aria-label': 'Group selected objects', onclick: () => guard(groupSelection) }, icon('folder', 14)) : '',
       h('button', { class: 'node-btn on', title: 'Search', 'aria-label': 'Search the scene', 'aria-expanded': String(!this.search.hidden), onclick: () => this.toggleSearch() }, icon('search', 14)));
-    this.body.hidden = this.folded; if (this.folded) this.search.hidden = true;
     const match = (n: string) => !q || n.toLowerCase().includes(q), out: HTMLElement[] = [];
     const tree = (name: string, rows: HTMLElement[], head = h('div', { class: 'tree-group' }, name)) => out.push(head, ...(rows.length ? [h('div', { role: 'tree', 'aria-label': name, 'aria-multiselectable': 'true', 'data-key': 'tree ' + name }, rows)] : []));
     const agents = p.agents.flatMap(a => this.agentRows(a, match, !!q));
@@ -75,7 +73,7 @@ export class Hierarchy {
         if (!this.collapsed.has(o.id) || q) for (const k of kids) walk(k, depth + 1);
       };
       roots.forEach(o => walk(o, 0));
-      if (c === 'Lighting' && !q) { tree(c, rows, this.lightingHead()); if (!rows.length) out.push(h('div', { class: 'tree-hint' }, 'The scene is always lit. Add fixtures for extra light.')); }
+      if (c === 'Lighting' && !q) tree(c, rows, this.lightingHead());
       else if (rows.length) tree(c, rows);
     }
     const none = q && !out.length ? `Nothing matches “${this.search.value.trim()}”.` : '';

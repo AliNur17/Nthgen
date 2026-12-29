@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { h } from '../ui/dom';
 import type { ViewName, Viewport } from './Viewport';
 
-const SIZE = 110, REACH = 43, KNOB = 24; // the size of .axis-knob: large enough to hit
+const SIZE = 100, REACH = 38, KNOB = 24; // the size of .axis-knob: large enough to hit
 const AXES: { dir: [number, number, number]; view: ViewName; opposite: ViewName; label: string; color: string }[] = [
   { dir: [1, 0, 0], view: 'right', opposite: 'left', label: 'X', color: 'var(--axis-x)' }, { dir: [-1, 0, 0], view: 'left', opposite: 'right', label: '', color: 'var(--axis-x)' },
   { dir: [0, 1, 0], view: 'top', opposite: 'bottom', label: 'Y', color: 'var(--axis-y)' }, { dir: [0, -1, 0], view: 'bottom', opposite: 'top', label: '', color: 'var(--axis-y)' },

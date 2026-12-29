@@ -103,7 +103,9 @@ export class Tools {
   private onDown(e: PointerEvent) {
     if (e.button !== 0 || e.altKey) return;
     if (this.onGizmo) return; // gizmo handle grabbed
-    this.vp.renderer.domElement.focus();
+    const view = this.vp.renderer.domElement;
+    // the ring around the view is for people who reach it with Tab; after a click it would look like the border of a run
+    if (document.activeElement !== view) { view.classList.add('clicked'); view.addEventListener('blur', () => view.classList.remove('clicked'), { once: true }); view.focus(); }
     this.down = { x: e.clientX, y: e.clientY, world: null };
     if (this.tool === 'freehand') { const p = this.vp.planePoint(e, 'ground'); if (p) { this.stroke = [p]; (e.target as Element).setPointerCapture(e.pointerId); } return; }
     if (this.tool === 'objective') { this.down.world = this.vp.planePoint(e, 'ground'); (e.target as Element).setPointerCapture(e.pointerId); return; }

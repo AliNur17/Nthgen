@@ -69,7 +69,7 @@ export class Viewport {
   private last = performance.now();
   private frames = 0; private fpsT = 0;
   private sceneLights: THREE.Light[] = [];
-  private fly: { a: Pose; b: Pose; t: number; end: () => void } | null = null;
+  private fly: { a: Pose; b: Pose; t: number; end: () => void; shift: [from: number, to: number] } | null = null;
   private axisView = false; // orthographic because of a snapped view: orbiting out of it returns to perspective
   private envOverride = new Map<string, { p: Vec3; q: [number, number, number, number] }>();
 
@@ -187,13 +187,26 @@ export class Viewport {
   private size = { w: 1, h: 1 };
   resize() {
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
+    if (w !== this.size.w) { this.size = { w, h }; this.shift = this.room().shift; }
     this.size = { w, h };
     this.renderer.setSize(w, h, false);
     this.persp.aspect = w / h; this.persp.updateProjectionMatrix();
     const d = this.persp.position.distanceTo(this.controls.target) * 0.45, a = w / h;
     Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix();
+    this.setShift(this.shift);
     this.particles.setHeight(h); this.exhaust.setHeight(h);
     this.request();
+  }
+  /** What the panels at the edges cover of the width, in CSS pixels. */
+  insets: () => [left: number, right: number] = () => [0, 0];
+  /** How far right of the middle the camera's center is, so that what it frames is centered between the panels.
+   *  It changes only when something is framed: a panel that opens never moves the picture. */
+  private shift = 0;
+  private setShift(x: number) { const { w, h } = this.size; this.shift = x; for (const c of [this.persp, this.ortho]) if (x) c.setViewOffset(w, h, -x, 0, w, h); else c.clearViewOffset(); }
+  /** Where the uncovered part is, and how much farther away the camera must be for a thing to fit into it. In a narrow window the panels lie over the picture. */
+  private room() {
+    const { w, h } = this.size, [l, r] = this.insets(), free = w - l - r;
+    return w < 700 || free < 240 ? { shift: 0, back: Math.max(1, h / w) } : { shift: (l - r) / 2, back: Math.max(1, h / free) };
   }
   get isOrtho() { return this.camera === this.ortho; }
   setOrtho(on: boolean) {
@@ -226,14 +239,15 @@ export class Viewport {
     this.controls.enableDamping = false; this.controls.update(); this.controls.enableDamping = damping; this.place(at);
   }
   /** Move the camera smoothly; any press or wheel movement stops it. */
-  flyTo(b: Pose, done: () => void = () => {}, instant = this.store.reducedMotion) {
+  flyTo(b: Pose, done: () => void = () => {}, instant = this.store.reducedMotion, recenter = false) {
     this.stopDamping(); // it would push the camera off the view it flies to
     const a = this.pose();
-    const end = () => { this.fly = null; this.place(b); done(); };
-    if (instant) end(); else { this.fly = { a, b, t: 0, end }; this.request(); }
+    const from = this.shift, to = recenter ? this.room().shift : from;
+    const end = () => { this.fly = null; this.setShift(to); this.place(b); done(); };
+    if (instant) end(); else { this.fly = { a, b, t: 0, end, shift: [from, to] }; this.request(); }
   }
   /** Back to the camera stored in the project. */
-  restoreCamera() { this.flyTo(this.store.project.editor.camera, undefined, true); }
+  restoreCamera() { this.flyTo(this.store.project.editor.camera, undefined, true, true); }
 
   private followAgent(dt: number): boolean {
     const s = this.sims[0], want: Vec3 = s && this.follow ? v3.sub(s.sim.rootPos(), this.followFrom) : [0, 0, 0]; want[1] = 0;
@@ -306,11 +320,11 @@ export class Viewport {
   /** Fly to whatever is under the cursor: an object, or a spot on it or on the ground. */
   focusAt(ev: { clientX: number; clientY: number }) {
     const s = this.surfaceHit(ev), sel = this.store.meshSel ? null : this.pick(ev), box = sel ? this.boxOf([sel]) : null;
-    const to = focusPose(this.pose(), s?.p ?? null, box && !box.isEmpty() ? sphere(box) : null);
-    if (to) this.flyTo(to);
+    const to = focusPose(this.pose(), s?.p ?? null, box && !box.isEmpty() ? sphere(box) : null, this.room().back);
+    if (to) this.flyTo(to, undefined, undefined, true);
   }
   private boxOf(sels: Sel[]) { const b = new THREE.Box3(); for (const o of this.objects3D(sels)) b.expandByObject(o); return b; }
-  frameBox(box: THREE.Box3, instant?: boolean) { if (box.isEmpty()) return; const { c, r } = sphere(box); this.flyTo(framePose(this.pose(), c, r), undefined, instant); }
+  frameBox(box: THREE.Box3, instant?: boolean) { if (box.isEmpty()) return; const { c, r } = sphere(box); this.flyTo(framePose(this.pose(), c, r, this.room().back), undefined, instant, true); }
   frameSelected() { const box = this.boxOf(this.store.selection); this.frameBox(box); return !box.isEmpty(); }
   /** Open on the agents themselves, with a little room around them; the whole scene when there are none. */
   frameAgents(instant?: boolean) {
@@ -761,7 +775,7 @@ export class Viewport {
     const fl = this.fly;
     if (!fl) this.controls.update();
     else if ((fl.t += dt / FLY_SECONDS) >= 1) fl.end();
-    else this.place(flyPose(fl.a, fl.b, fl.t * fl.t * (3 - 2 * fl.t)));
+    else { const u = fl.t * fl.t * (3 - 2 * fl.t); if (fl.shift[0] !== fl.shift[1]) this.setShift(fl.shift[0] + (fl.shift[1] - fl.shift[0]) * u); this.place(flyPose(fl.a, fl.b, u)); }
     for (const f of this.onFrame) if (f(dt)) moving = true;
     if (this.isOrtho) { const d = this.camera.position.distanceTo(this.controls.target) * 0.45, a = this.persp.aspect; if (Math.abs(this.ortho.top - d) > 1e-3) { Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix(); } }
     if (!this.colorsRead) this.readColors();

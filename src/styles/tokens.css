@@ -4,7 +4,7 @@
   --bg-1: #191c21;      /* panels */
   --bg-2: #20242b;      /* inputs, cards */
   --bg-3: #2a2f38;      /* hover */
-  --panel: rgba(25, 28, 33, .95); /* panels floating over the 3D view */
+  --panel: #191c21;     /* panels over the 3D view: solid, so no line behind them runs through the text */
   --line: #2b3039;
   --line-strong: #434a57;
   --line-field: #707a8b; /* edges of inputs: 3:1 or more on every background above */
@@ -22,6 +22,7 @@
   --axis-x: #e5686c; --axis-y: #5bcf86; --axis-z: #6aaeff;
   --ok: #3ecf6e;
   --warn: #e8c547;
+  --run: #3ecf6e; --run-paused: #e8c547; /* border of the 3D view while something runs in it, or waits */
   --err: #e5484d;
   --ctl-timeline: #e8c547;
   --chart-1: #338ced;   /* validated dark categorical slots (dataviz palette), in fixed order */
@@ -38,7 +39,7 @@
   /* five text sizes; nothing is smaller than 12px */
   --fs-s: calc(12px * var(--ui)); --fs: calc(13px * var(--ui)); --fs-l: calc(14px * var(--ui)); --fs-xl: calc(18px * var(--ui)); --fs-2xl: calc(24px * var(--ui));
   --ctl: calc(28px * var(--ui)); --ctl-s: calc(26px * var(--ui)); --row: var(--ctl); /* control heights */
-  --left-w: calc(256px * var(--ui)); --side-w: calc(316px * var(--ui));
+  --left-w: calc(240px * var(--ui)); --side-w: calc(300px * var(--ui));
   color-scheme: dark;
 }
 body.high-contrast {
