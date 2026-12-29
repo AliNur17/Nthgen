@@ -75,6 +75,18 @@ export function zoneContains(z: ZoneProps, tf: WorldTf, p: Vec3): boolean {
   return false;
 }
 
+/** Distance in metres from world point p to the nearest point of a zone; 0 inside it. For a squashed sphere: along the line to its middle. */
+export function zoneGap(z: ZoneProps, tf: WorldTf, p: Vec3): number {
+  const l = quat.rotate(quat.inv(tf.q), v3.sub(p, tf.p)), s = tf.s.map(k => Math.abs(k) || 1e-9) as Vec3;
+  if (z.shape === 'box') return Math.hypot(...l.map((x, i) => Math.max(0, Math.abs(x) - s[i] / 2)));
+  if (z.shape === 'sphere') { const unit = Math.hypot(l[0] / s[0], l[1] / s[1], l[2] / s[2]); return unit <= 0.5 ? 0 : v3.len(l) * (1 - 0.5 / unit); }
+  if (z.points.length < 2) return Infinity;
+  const line = polylineInfo(z.points.map(q => [q[0] * tf.s[0], 0, q[2] * tf.s[2]]), l[0], l[2], z.shape === 'polygon').dist;
+  if (z.shape === 'polyline') return Math.max(0, line - z.pathWidth / 2);
+  const over = z.points.length >= 3 && pointInPolygonXZ(z.points, l[0] / tf.s[0], l[2] / tf.s[2]);
+  return Math.hypot(over ? 0 : line, Math.max(0, -l[1], l[1] - z.height * s[1]));
+}
+
 /** Horizontal distance in metres from world point p to the edge of a zone; 0 outside it. For a drawn path: to its line. */
 export function edgeDistance(z: ZoneProps, tf: WorldTf, p: Vec3): number {
   const l = quat.rotate(quat.inv(tf.q), v3.sub(p, tf.p)), [sx, sy, sz] = tf.s.map(Math.abs);

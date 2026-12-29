@@ -15,7 +15,8 @@ import { addRun, agentOfRun, championSeed, deletedRuns, deleteRun, projectOfRun,
 import { differences, partAt } from '../app/runDiff';
 import { sizeOfRuns, withCopies } from '../persistence/RunStorage';
 import { uid } from '../model/defaults';
-import type { TrainController } from './TrainPanel';
+import { findings, type TrainController } from './TrainPanel';
+import { diagnose } from '../training/diagnosis';
 import type { SimController } from '../app/SimController';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -91,7 +92,9 @@ export class AnalyzePanel {
     // the average and the best individual are compared rule by rule, so both charts use one scale and one zero
     const rewards = barScale(Object.values(g.breakdown), Object.values(g.bestBreakdown)), bins = binRanges(g.worst, g.best, g.histogram.length);
     const sameScale = () => h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Average and best use the same scale, so bar lengths can be compared.');
+    const from = cur.run ? (this.know([cur.run]) ? this.trained.get(cur.run.id) : null) : this.tc.session.project, shows = from ? findings(diagnose(stats.slice(0, gi + 1), from, cur.run?.config.episodeSeconds)) : null;
     out.append(h('div', { class: 'dash' },
+      shows ? panel('whole', shows) : null,
       panel('span2', lineChart('Fitness per generation', [{ name: 'Best', values: fit, slot: 0 }, { name: 'Average', values: stats.map(s => s.avg), slot: 1 }, { name: 'Median', values: stats.map(s => s.median), slot: 3, color: 'var(--text-1)', dash: '4 3' }, { name: 'Worst', values: stats.map(s => s.worst), slot: 2 }], { xLabel: 'Generation', xOffset: 1, height: 190, marker: gi }),
         fit.length > 15 && Math.abs(improving) < 1e-3 * Math.max(1, Math.abs(fit[fit.length - 1])) ? note('Best fitness has not improved for 10 generations. Try a larger mutation amount, a different reward, or a new seed.', 'warn') : null),
       panel('', lineChart('Success rates (%)', [{ name: 'Survival', values: stats.map(s => s.survival * 100), slot: 0 }, { name: 'Goal reached', values: stats.map(s => s.completion * 100), slot: 1 }], { xLabel: 'Generation', xOffset: 1, marker: gi })),
@@ -122,11 +125,17 @@ export class AnalyzePanel {
       this.changes(runs.slice(0, 6)));
   }
 
+  /** True when the projects these runs were trained in have been read. If not, that is done now, and the panel is drawn again. */
+  private know(runs: SavedRun[]) {
+    const missing = runs.filter(r => !this.trained.has(r.id));
+    if (missing.length) Promise.all(missing.map(async r => this.trained.set(r.id, await projectOfRun(r)))).then(() => this.queue());
+    return !missing.length;
+  }
+
   /** What was different between the ticked runs, and whether a repeated run went the same way. */
   private changes(runs: SavedRun[]) {
     if (runs.length < 2) return h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Tick another run to see what was different.');
-    const missing = runs.filter(r => !this.trained.has(r.id));
-    if (missing.length) { Promise.all(missing.map(async r => this.trained.set(r.id, await projectOfRun(r)))).then(() => this.queue()); return h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Reading what these runs were trained with…'); }
+    if (!this.know(runs)) return h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'Reading what these runs were trained with…');
     const rows = differences(runs.map(r => ({ config: r.config, simulation: simulationOf(r), project: this.trained.get(r.id)! }))), shown = rows.slice(0, 40), blind = runs.filter(r => !this.trained.get(r.id));
     const same = runs.flatMap(r => { const of = r.of && runs.find(x => x.id === r.of); if (!of) return []; const at = partAt(of.stats, r.stats); return [note(at ? `“${r.name}” repeats “${of.name}”, but the scores differ from generation ${at} on.${r.skipped || of.skipped ? ' A generation was skipped in one of them.' : ''}` : `“${r.name}” repeats “${of.name}” with the same scores in every generation.`, at ? 'warn' : 'info')]; });
     return h('div', { class: 'run-diff' }, h('h3', { class: 'field-label' }, 'What was different'), same,

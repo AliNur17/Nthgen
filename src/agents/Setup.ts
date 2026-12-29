@@ -1,18 +1,32 @@
 // One check of whether an agent is ready: what stops a preview or a training, and what will probably not do what was meant.
 // The panels, the status bar, previews and training all ask here, so they always say the same. A fault that can be repaired
 // in one step brings the repair along; it changes the project and is meant to run inside a commit.
-import type { AgentDef, Project } from '../model/types';
+import type { AgentDef, JointDef, Project, RewardType, SensorType, ZoneRole } from '../model/types';
 import { dofLabel, leafJoints, undrivenDofs } from './AgentIO';
-import { layPath, newAction, newReward, newSensor } from '../model/defaults';
+import { LIMITS, layPath, newAction, newReward, newSensor } from '../model/defaults';
 import { compileExpr, FORMULA_VARS } from '../rewards/Expr';
-import { worldTransform, zoneCenter } from '../scene/SceneUtil';
+import { findObject, worldTransform, zoneCenter, zoneGap } from '../scene/SceneUtil';
+import { v3 } from '../util/math';
 import { ordered, rootOf } from '../skeleton/Skeleton';
 
 export type Use = 'preview' | 'train';
 export interface Issue { level: 'error' | 'warn'; text: string; fix?: { label: string; run: () => void } }
 
 const NEEDS_JOINT = ['jointTarget', 'jointTorque', 'jointSpeed', 'flap', 'extend', 'retract'];
+/** What a rule or sensor measures; without any such zone it stays at nothing. */
+const NEEDS_ZONE: Partial<Record<RewardType | SensorType, { roles: ZoneRole[]; none: string }>> = {
+  goalEnter: { roles: ['goal', 'finish'], none: 'goal zone' }, targetDistance: { roles: ['goal', 'finish'], none: 'target chosen and no goal zone' }, completionTime: { roles: ['goal', 'finish', 'path'], none: 'goal zone or path' },
+  hazardTouch: { roles: ['hazard'], none: 'hazard zone' }, boundaryLeave: { roles: ['boundary'], none: 'boundary zone' }, boundaryProximity: { roles: ['boundary'], none: 'boundary zone' }, pathProgress: { roles: ['path'], none: 'path' },
+};
+const FAST = 6; // m/s; nothing here runs or flies that fast on average
 const PAYS = ['goal', 'finish', 'reward', 'path', 'hazard', 'penalty', 'boundary'];
+
+/** The farthest a body can get from the root it hangs on: the length of the chain between them. */
+export function reachOf(a: AgentDef, j: JointDef): number {
+  let sum = 0;
+  for (let c = j, up; c.parentId && (up = a.joints.find(x => x.id === c.parentId)); c = up) { const at = c.pivot ?? c.position; sum += v3.dist(at, up.position) + v3.dist(c.position, at) + (c.kind === 'slider' ? Math.max(Math.abs(c.minAngle), Math.abs(c.maxAngle)) : 0); }
+  return sum;
+}
 
 /** Faults of an agent and of the objectives it is measured by. `error` means that the preview or training does not start. */
 export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'): Issue[] {
@@ -58,6 +72,23 @@ export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'
       const j = a.joints.find(k => k.id === near) ?? leafJoints(a).at(-1);
       if (j) add(false, `“${o.name}” counts the root of “${a.name}”, which is fixed in place and never gets there.`, { label: `Count “${j.name}”`, run: () => { z.body = j.id; } });
     }
+    // on a base that is fixed in place, a body gets no further than its chain is long
+    const counted = a.rootFixed && ['goal', 'finish', 'reward'].includes(z.role) && ordered(a).find(j => j.id === z.body); // a loose one has its own message
+    if (root && counted && counted !== root) {
+      const tf = worldTransform(p, o), reach = reachOf(a, counted), gap = zoneGap(z, tf, a.spawn.p);
+      if (gap > reach + 0.01) add(false, `“${o.name}” cannot be reached: “${counted.name}” gets at most ${reach.toFixed(2)} m from the base of “${a.name}”, and the zone begins ${gap.toFixed(2)} m from it.`,
+        o.parentId ? undefined : { label: 'Move it within reach', run: () => { const c = zoneCenter(z, tf), d = v3.sub(c, a.spawn.p); o.transform.p = v3.add(o.transform.p, v3.mul(d, (reach * 0.85) / v3.len(d) - 1)); } });
+    }
+  }
+  if (use === 'train' && root && !a.rootFixed && goals.length) {
+    const near = goals.map(o => ({ o, gap: zoneGap(o.zone!, worldTransform(p, o), a.spawn.p) })).sort((x, y) => x.gap - y.gap)[0], T = p.training.episodeSeconds, longer = Math.min(LIMITS.episode[1], Math.ceil(near.gap / 2));
+    if (Number.isFinite(near.gap) && near.gap > T * FAST) add(false, `“${near.o.name}” cannot be reached in time: it is ${near.gap.toFixed(1)} m away, so within the ${T} s of an episode “${a.name}” would have to move at ${(near.gap / T).toFixed(0)} m/s.`, { label: `Make episodes ${longer} s long`, run: () => { p.training.episodeSeconds = longer; } });
+  }
+  for (const [what, x] of [...p.rewards.map(r => ['rule', r] as const), ...a.sensors.map(s => ['sensor', s] as const)]) {
+    const need = x.enabled && NEEDS_ZONE[x.type]; if (!need) continue;
+    const target = x.type === 'targetDistance' || x.type === 'pathProgress' ? findObject(p, x.targetId) : null;
+    if (x.type === 'targetDistance' && target) continue;
+    if (!zones.some(o => need.roles.includes(o.zone!.role) && (!target || o === target))) add(false, `The ${what} “${x.name}” ${what === 'rule' ? 'can never pay' : 'has nothing to measure'}, because there is no ${need.none}.`, what === 'rule' ? { label: 'Turn the rule off', run: () => { x.enabled = false; } } : undefined);
   }
   // rules belong to the project, so a copied agent is measured by rules that name a body of the original
   for (const r of p.rewards) if (root && r.enabled && r.jointId && !a.joints.some(j => j.id === r.jointId)) {

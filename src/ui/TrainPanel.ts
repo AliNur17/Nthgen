@@ -3,6 +3,8 @@ import { h, section, btn, note, guard, toast, selectField, numField, checkField,
 import { store } from '../app/Store';
 import { TrainingSession, type Individual } from '../training/TrainingSession';
 import { lineChart, barChart } from './Charts';
+import { issueNotes } from './Cards';
+import { diagnose, type Finding } from '../training/diagnosis';
 import { brainShape } from '../agents/AgentIO';
 import { setupIssues } from '../agents/Setup';
 import { misfit } from '../training/NeuralNetwork';
@@ -147,6 +149,9 @@ export class TrainController {
   }
 }
 
+/** What the results show, as short notes. */
+export const findings = (xs: Finding[]) => (xs.length ? h('div', { class: 'findings', role: 'group', 'aria-label': 'What the results show' }, h('div', { class: 'field-label' }, 'What the results show'), xs.map(f => note(f.text, f.level === 'good' ? 'info' : f.level))) : null);
+
 type Watched = 'best' | 'random' | 'all' | 'champion';
 const WATCH: [Watched, string, string][] = [['best', 'Best', 'Replay the best of the last generation, with the random seed it was scored with'], ['random', 'Random', 'Replay any one of the last generation'], ['all', 'All', 'Up to 24 of the last generation at once'], ['champion', 'Champion', 'Replay the best of all generations']];
 
@@ -180,9 +185,12 @@ export class TrainPanel {
         h('div', { class: 'train-controls' },
           !running ? btn(s.gen ? 'Restart' : 'Start', () => guard(() => this.tc.start(false)), { key: 'run', icon: 'play', cls: 'primary', title: 'Start training from scratch (or from the agent’s saved brain).' }) : st === 'running' ? btn('Pause', () => s.pause(), { key: 'run', icon: 'pause', cls: 'primary' }) : btn('Resume', () => s.resume(), { key: 'run', icon: 'play', cls: 'primary' }),
           running && btn('Stop', () => s.stop(), { icon: 'stop' })),
+        // what will go wrong, before it does
+        running ? null : issueNotes(setupIssues(store.project, store.project.agents.find(x => x.id === cfg.agentId) ?? store.project.agents[0] ?? null, 'train')),
         last ? null : h('p', { class: 'sec-help', style: 'padding:0' }, (running ? 'The first results appear after one generation. ' : 'Press Start. ') + 'Each generation, every brain in the population runs one episode and gets a fitness score; the best are kept and varied to form the next generation.'),
         s.stats.length ? lineChart('Fitness', [{ name: 'Best', values: s.stats.map(x => x.best), slot: 0 }, { name: 'Average', values: s.stats.map(x => x.avg), slot: 1 }, { name: 'Worst', values: s.stats.map(x => x.worst), slot: 2 }], { xLabel: 'Generation', xOffset: 1, height: 140 }) : null,
         last ? this.values(last) : null,
+        last ? findings(diagnose(s.stats, s.project)) : null,
         last && last.ms / Math.max(1, own.populationSize) > 400 ? note(`Each episode takes ~${(last.ms / own.populationSize / 1000 * Math.max(1, s.workerCount)).toFixed(1)}s of CPU. Shorter episodes, fewer rays or a lower physics rate will train faster.`, 'warn') : null,
         !s.lastGeneration.length && !s.champion ? null : h('div', { class: 'watch-row' }, h('span', { class: 'field-label' }, 'Watch'),
           h('div', { class: 'modes', role: 'group', 'aria-label': 'Watch' }, WATCH.map(([id, label, title]) => h('button', { class: watching === id ? 'active' : '', 'aria-pressed': String(watching === id), title, disabled: id === 'champion' ? !s.champion : !s.lastGeneration.length, onclick: () => this.tc.watch(id) }, label)))),
