@@ -30,7 +30,7 @@ export function startTour(onDone: () => void = () => {}) {
       const el = document.querySelector(s.sel) as HTMLElement | null;
       const r = el?.getBoundingClientRect() ?? new DOMRect(innerWidth / 2 - 100, innerHeight / 2 - 50, 200, 100);
       Object.assign(ring.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
-      card.replaceChildren(h('h3', {}, s.title), h('p', {}, s.text), h('div', { class: 'tour-foot' }, h('span', { class: 'tour-step' }, `${i + 1} / ${STEPS.length}`),
+      card.replaceChildren(h('h2', {}, s.title), h('p', {}, s.text), h('div', { class: 'tour-foot' }, h('span', { class: 'tour-step' }, `${i + 1} / ${STEPS.length}`),
         btn('Skip', end, { cls: 'small' }), i > 0 ? btn('Back', () => go(i - 1), { cls: 'small' }) : '', btn(i === STEPS.length - 1 ? 'Done' : 'Next', () => go(i + 1), { cls: 'small primary' })));
       const cw = 340, ch = card.offsetHeight || 150;
       let x = r.right + 14, y = r.top;

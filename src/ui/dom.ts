@@ -9,23 +9,95 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = 
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (v === undefined || v === null || v === false) continue;
-    if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v as EventListener);
+    if (k.startsWith('on') && typeof v === 'function') listen(el, k.slice(2).toLowerCase(), v as EventListener);
     else if (k === 'class') el.className = String(v);
     else if (k === 'style') el.setAttribute('style', String(v));
     else if (k in el && !k.startsWith('aria') && !k.startsWith('data')) (el as unknown as Record<string, unknown>)[k] = v;
     else el.setAttribute(k, v === true ? '' : String(v));
   }
-  append(el, kids);
+  el.append(...nodes(kids));
   return el;
 }
-function append(el: Node, kids: Child[]) {
-  for (const c of kids) {
-    if (c === null || c === undefined || c === false) continue;
-    if (Array.isArray(c)) append(el, c);
-    else el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
-  }
-}
+const nodes = (kids: Child[]): Node[] => kids.flatMap(c => (Array.isArray(c) ? nodes(c) : c === null || c === undefined || c === false ? [] : [c instanceof Node ? c : document.createTextNode(String(c))]));
 export const clear = (el: Element) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+
+// ---------- updating in place ----------
+// A panel is described anew after every change. patch() puts the new content on the page, but keeps the control that has
+// the focus and what it sits in, so that typing, Tab and a press that has begun go on.
+const handlers = new WeakMap<Element, Record<string, (e: Event) => void>>();
+/** Handlers sit in a table, so that a control that stays on the page can take over those of its new version. In them use e.currentTarget, not the element they were made for. */
+export function listen(el: Element, type: string, fn: (e: Event) => void) {
+  const t = handlers.get(el) ?? {};
+  handlers.set(el, t);
+  if (!(type in t)) el.addEventListener(type, e => t[type](e));
+  t[type] = fn;
+}
+let typed: EventTarget | null = null;
+/** Whether a field has typing (or a slider a drag) that is not applied yet. */
+export const isTyping = (el: EventTarget) => typed === el;
+export function watchTyping() {
+  window.addEventListener('input', e => { typed = e.target; }, true);
+  for (const done of ['change', 'focusout']) window.addEventListener(done, () => { typed = null; }, true);
+}
+/** The control on the page takes over the attributes, handlers and value of its new version. */
+function adopt(el: Element, twin: Element) {
+  for (const { name } of [...el.attributes]) if (!twin.hasAttribute(name)) el.removeAttribute(name);
+  for (const { name, value } of [...twin.attributes]) if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+  const old = handlers.get(el) ?? {}, now = handlers.get(twin) ?? {};
+  for (const type of Object.keys(old)) if (!now[type]) old[type] = () => {};
+  for (const type of Object.keys(now)) listen(el, type, now[type]);
+  if (el instanceof HTMLInputElement) { const t = twin as HTMLInputElement; el.checked = t.checked; if (!isTyping(el) && el.value !== t.value) el.value = t.value; }
+  else if (el instanceof HTMLSelectElement) { const v = (twin as HTMLSelectElement).value; if (el.innerHTML !== twin.innerHTML) el.replaceChildren(...twin.childNodes); el.value = v; }
+}
+/** The same for all that is in it, so that a press that has begun on its icon or text still counts. */
+function settle(el: Element, twin: Element) {
+  adopt(el, twin);
+  if (el instanceof HTMLSelectElement) return;
+  const a = [...el.childNodes], b = [...twin.childNodes];
+  if (a.length !== b.length || a.some((n, i) => n.nodeName !== b[i].nodeName)) el.replaceChildren(...b);
+  else a.forEach((n, i) => { if (n instanceof Element) settle(n, b[i] as Element); else if (n.nodeValue !== b[i].nodeValue) n.nodeValue = b[i].nodeValue; });
+}
+const FOCUSABLE = 'button, input, select, textarea, summary, a[href], [tabindex]';
+const focusables = (list: Iterable<Node>) => [...list].flatMap(n => (n instanceof HTMLElement ? [...(n.matches(FOCUSABLE) ? [n] : []), ...n.querySelectorAll<HTMLElement>(FOCUSABLE)] : []));
+/** A control is recognized by the data-key of what it sits in, and by its own, or else its label. */
+function nameOf(el: HTMLElement, root?: HTMLElement) {
+  const keys: string[] = [];
+  for (let x: HTMLElement | null = el; x && x !== root; x = x.parentElement) if (x.dataset.key) keys.push(x.dataset.key);
+  return [el.dataset.key ? '' : el.tagName + (el.getAttribute('aria-label') ?? el.textContent), ...keys].join('|');
+}
+const chain = (el: HTMLElement, root?: HTMLElement) => { let t = ''; for (let x: HTMLElement | null = el; x && x !== root; x = x.parentElement) t += x.tagName + '>'; return t; };
+function around(parent: HTMLElement, keep: Node, next: Node[], twin: Node) {
+  for (const n of [...parent.childNodes]) if (n !== keep) n.remove();
+  const i = next.indexOf(twin);
+  for (const n of next.slice(0, i)) parent.insertBefore(n, keep);
+  parent.append(...next.slice(i + 1));
+}
+/** Replace the content of an element without disturbing the control in it that has the focus. When that control is gone, the focus goes to what it sat in, or to its neighbor. */
+export function patch(root: HTMLElement, ...kids: Child[]) {
+  const fresh = nodes(kids), a = document.activeElement as HTMLElement | null;
+  if (!a || a === root || !root.contains(a)) { root.replaceChildren(...fresh); return; }
+  const kept = fresh.find(n => n.contains(a));
+  if (kept) { if (kept.parentElement === root) around(root, kept, fresh, kept); else { root.replaceChildren(...fresh); a.focus({ preventScroll: true }); } return; }
+  const name = nameOf(a, root), before = focusables(root.childNodes), now = focusables(fresh);
+  const b = now.filter(e => nameOf(e) === name)[before.filter(e => nameOf(e, root) === name).indexOf(a)];
+  if (!b || chain(a, root) !== chain(b)) {
+    let home: HTMLElement | undefined;
+    for (let x = a.parentElement; !home && x && x !== root; x = x.parentElement) { const key = x.dataset.key; if (key) home = now.find(e => e.dataset.key === key); }
+    const at = controls(root).indexOf(a);
+    root.replaceChildren(...fresh);
+    const left = controls(root), dialog = layers.at(-1)?.box;
+    (b ?? home ?? left[Math.min(Math.max(at, 0), left.length - 1)] ?? (dialog?.contains(root) ? controls(dialog)[0] : null))?.focus({ preventScroll: true });
+    return;
+  }
+  let x = a, y = b;
+  settle(x, y);
+  while (x.parentElement !== root) {
+    const p = x.parentElement!, q = y.parentElement!;
+    around(p, x, [...q.childNodes], y); adopt(p, q);
+    x = p; y = q;
+  }
+  around(root, x, fresh, y);
+}
 
 // ---------- icons (24px stroke icons, drawn for this app) ----------
 const P: Record<string, string> = {
@@ -58,9 +130,9 @@ export function icon(name: string, size = 18) {
   return s;
 }
 
-export function btn(label: string, onClick: () => void, opts: { icon?: string; title?: string; cls?: string; disabled?: boolean; iconOnly?: boolean; shortcut?: string } = {}) {
+export function btn(label: string, onClick: () => void, opts: { icon?: string; title?: string; cls?: string; disabled?: boolean; iconOnly?: boolean; shortcut?: string; /** Its name for patch(), when the label changes with what it does. */ key?: string } = {}) {
   const tip = [opts.title ?? label, opts.shortcut ? `(${opts.shortcut})` : ''].filter(Boolean).join(' ');
-  return h('button', { class: 'btn ' + (opts.cls ?? '') + (opts.iconOnly ? ' icon-only' : ''), onclick: onClick, title: tip, 'aria-label': opts.iconOnly ? tip : undefined, disabled: opts.disabled }, opts.icon ? icon(opts.icon) : null, opts.iconOnly ? null : h('span', {}, label));
+  return h('button', { class: 'btn ' + (opts.cls ?? '') + (opts.iconOnly ? ' icon-only' : ''), onclick: onClick, title: tip, 'data-key': opts.key, 'aria-label': opts.iconOnly ? tip : undefined, disabled: opts.disabled }, opts.icon ? icon(opts.icon) : null, opts.iconOnly ? null : h('span', {}, label));
 }
 
 // ---------- fields ----------
@@ -72,8 +144,8 @@ export function help(label: string, text: string): [HTMLButtonElement, HTMLEleme
   const body = h('span', { class: 'help-text', id: `help${++ids}`, hidden: !helpOpen.has(text) }, text);
   const b = h('button', {
     type: 'button', class: 'help-dot', 'aria-label': `Help: ${label}`, 'aria-expanded': String(!body.hidden), 'aria-controls': body.id,
-    // it sits inside a label or a summary: opening help must not also press the field or fold the section
-    onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); body.hidden = !body.hidden; body.hidden ? helpOpen.delete(text) : helpOpen.add(text); b.setAttribute('aria-expanded', String(!body.hidden)); },
+    // it sits inside a label or a section's head: opening help must not also press the field or fold the section
+    onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); body.hidden = !body.hidden; body.hidden ? helpOpen.delete(text) : helpOpen.add(text); (e.currentTarget as HTMLElement).setAttribute('aria-expanded', String(!body.hidden)); },
   }, '?');
   return [b, body];
 }
@@ -85,21 +157,21 @@ const row = (label: string, ctl: HTMLElement, o: FieldOpts = {}) => {
 };
 
 /** The one rule for every field: it shows the value in use. An empty or unreadable entry goes back to it, and so does a refused one (`guard` says why); a limited or rounded entry shows what was taken. */
-function field<T>(el: HTMLInputElement | HTMLSelectElement, read: () => T | null, show: (v: T) => string, take: (v: T) => void) {
+export function field<E extends HTMLInputElement | HTMLSelectElement, T>(el: E, read: (el: E) => T | null, show: (v: T) => string, take: (v: T) => void) {
   let used = el.value;
-  el.addEventListener('change', () => {
-    const v = read(), before = refusals;
+  listen(el, 'change', e => {
+    const f = e.currentTarget as E, v = read(f), before = refusals;
     if (v !== null) { guard(() => take(v)); if (refusals === before) used = show(v); }
-    el.value = used;
+    f.value = used;
   });
 }
 export interface NumOpts { step?: number; min?: number; max?: number; /** Whole numbers only. */ int?: boolean; unit?: string }
-const readNum = (inp: HTMLInputElement, o: NumOpts) => () => { const v = parseFloat(inp.value); return Number.isFinite(v) ? Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, o.int ? Math.round(v) : v)) : null; };
+const readNum = (o: NumOpts) => (inp: HTMLInputElement) => { const v = parseFloat(inp.value); return Number.isFinite(v) ? Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, o.int ? Math.round(v) : v)) : null; };
 const showNum = (v: number) => String(round(v));
 /** A bare number box, for toolbars; everywhere else use numField. */
 export function numInput(label: string, value: number, onChange: (v: number) => void, o: NumOpts & { disabled?: boolean; cls?: string; title?: string } = {}) {
   const inp = h('input', { type: 'number', value: showNum(value), step: String(o.step ?? (o.int ? 1 : 0.1)), min: o.min, max: o.max, disabled: o.disabled, class: o.cls ?? '', title: o.title ?? '', 'aria-label': label });
-  field(inp, readNum(inp, o), showNum, onChange);
+  field(inp, readNum(o), showNum, onChange);
   return inp;
 }
 export function numField(label: string, value: number, onChange: (v: number) => void, o: FieldOpts & NumOpts = {}) {
@@ -113,29 +185,30 @@ export function vecField(label: string, value: Vec3, onChange: (v: Vec3) => void
 }
 export function textField(label: string, value: string, onChange: (v: string) => void, o: FieldOpts & { placeholder?: string; /** May not be left empty. */ required?: boolean } = {}) {
   const inp = h('input', { type: 'text', value, placeholder: o.placeholder ?? '', disabled: o.disabled, 'aria-label': label });
-  field(inp, () => (o.required ? inp.value.trim() || null : inp.value), v => v, onChange);
+  field(inp, f => (o.required ? f.value.trim() || null : f.value), v => v, onChange);
   return row(label, inp, o);
 }
 export function selectField<T extends string>(label: string, value: T, options: (T | [T, string])[], onChange: (v: T) => void, o: FieldOpts = {}) {
   const sel = h('select', { disabled: o.disabled, 'aria-label': label }, options.map(op => { const [v, t] = Array.isArray(op) ? op : [op, op]; return h('option', { value: v, selected: v === value }, t); }));
-  field(sel, () => sel.value as T, v => v, onChange);
+  field(sel, f => f.value as T, v => v, onChange);
   return row(label, sel, o);
 }
 export function checkField(label: string, value: boolean, onChange: (v: boolean) => void, o: FieldOpts = {}) {
   const inp = h('input', { type: 'checkbox', checked: value, disabled: o.disabled, 'aria-label': label });
-  inp.addEventListener('change', () => { const before = refusals; guard(() => onChange(inp.checked)); if (refusals !== before) inp.checked = !inp.checked; });
+  listen(inp, 'change', e => { const f = e.currentTarget as HTMLInputElement, before = refusals; guard(() => onChange(f.checked)); if (refusals !== before) f.checked = !f.checked; });
   return row(label, inp, o);
 }
 export function colorField(label: string, value: string, onChange: (v: string) => void, o: FieldOpts = {}) {
   const inp = h('input', { type: 'color', value, disabled: o.disabled, 'aria-label': label });
-  inp.addEventListener('change', () => onChange(inp.value));
+  listen(inp, 'change', e => onChange((e.currentTarget as HTMLInputElement).value));
   return row(label, inp, o);
 }
 export function rangeField(label: string, value: number, min: number, max: number, onInput: (v: number) => void, onCommit: (v: number) => void, o: FieldOpts & { step?: number } = {}) {
   const out = h('span', { class: 'range-val' }, String(round(value)));
   const inp = h('input', { type: 'range', min, max, step: o.step ?? 1, value: String(value), disabled: o.disabled, 'aria-label': label });
-  inp.addEventListener('input', () => { out.textContent = String(round(+inp.value)); onInput(+inp.value); });
-  inp.addEventListener('change', () => onCommit(+inp.value));
+  const now = (e: Event) => +(e.currentTarget as HTMLInputElement).value;
+  listen(inp, 'input', e => { out.textContent = String(round(now(e))); onInput(now(e)); });
+  listen(inp, 'change', e => onCommit(now(e)));
   return row(label, h('span', { class: 'range-wrap' }, inp, out), o);
 }
 export const round = (v: number) => Math.round(v * 1000) / 1000;
@@ -145,20 +218,26 @@ const sectionKey = (id: string) => 'nthgen.sec.' + id;
 export const openSection = (id: string) => session.set(sectionKey(id), '1');
 /** A collapsible block. Its open state is remembered for the session; `help` sits behind its “?”. */
 export function section(title: string, body: Child[], opts: { open?: boolean; help?: string; id?: string } = {}) {
-  const key = sectionKey(opts.id ?? title);
-  const stored = session.get(key);
+  const id = opts.id ?? title, stored = session.get(sectionKey(id)), open = stored === null ? opts.open !== false : stored === '1';
   const [dot, text] = opts.help ? help(title, opts.help) : [null, null];
-  const d = h('details', { class: 'section', open: stored === null ? opts.open !== false : stored === '1' },
-    h('summary', { title: opts.help ?? '' }, h('span', { class: 'sec-title' }, title, dot), text), body);
-  d.addEventListener('toggle', () => session.set(key, d.open ? '1' : '0'));
-  return d;
+  const inner = h('div', { class: 'sec-body', hidden: !open }, body), toggle = h('button', { class: 'sec-title', 'data-key': 'fold', 'aria-expanded': String(open) }, title);
+  // a press anywhere in the head folds the section; the button in it is what the keyboard and screen readers use
+  const head = h('div', { class: 'sec-head', title: opts.help ?? '', onclick: (e: Event) => {
+    const h = e.currentTarget as HTMLElement, on = !!inner.hidden;
+    inner.hidden = !on; h.parentElement!.classList.toggle('open', on); h.querySelector('.sec-title')!.setAttribute('aria-expanded', String(on));
+    session.set(sectionKey(id), on ? '1' : '0');
+  } }, h('h2', {}, toggle), dot);
+  return h('div', { class: 'section' + (open ? ' open' : ''), 'data-key': 'section ' + id }, head, text, inner);
 }
 export const note = (text: string, level: 'info' | 'warn' | 'error' = 'info') => h('div', { class: 'note note-' + level, role: level === 'error' ? 'alert' : undefined }, icon(level === 'info' ? 'info' : 'warn', 14), h('span', {}, text));
 
 // ---------- toasts ----------
-let toastHost: HTMLElement | null = null;
+let toastHost: HTMLElement, live: HTMLElement;
+/** The places for messages. They must be on the page before the first message, or screen readers miss it. */
+export function messagePlaces() { document.body.append(toastHost = h('div', { class: 'toasts', role: 'status', 'aria-atomic': 'false' }), live = h('div', { class: 'sr-only', role: 'status', 'aria-atomic': 'false' })); }
+/** Tell screen readers what is only shown elsewhere. */
+export function say(text: string) { const line = h('div', {}, text); live.append(line); setTimeout(() => line.remove(), 5000); }
 export function toast(text: string, level: 'info' | 'success' | 'warn' | 'error' = 'info', ms = 3500) {
-  toastHost ??= document.body.appendChild(h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' }));
   const t = h('div', { class: 'toast toast-' + level }, icon(level === 'success' ? 'check' : level === 'info' ? 'info' : 'warn', 16), h('span', {}, text), h('button', { class: 'toast-x', 'aria-label': 'Dismiss', onclick: () => t.remove() }, icon('x', 14)));
   toastHost.appendChild(t);
   setTimeout(() => t.remove(), level === 'error' ? ms * 2 : ms);
@@ -174,7 +253,7 @@ interface Layer { box: HTMLElement; escape: () => void; key?: (e: KeyboardEvent)
 const layers: Layer[] = [];
 export const keysHeld = () => layers.length > 0;
 /** What Tab can reach inside an element. */
-export const controls = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href], [tabindex]:not([tabindex="-1"])')].filter(e => !e.hasAttribute('disabled') && e.getClientRects().length > 0);
+export const controls = (root: HTMLElement) => focusables(root.childNodes).filter(e => e.tabIndex >= 0 && !e.hasAttribute('disabled') && e.getClientRects().length > 0);
 function layerKey(e: KeyboardEvent) {
   const { box, escape, key } = layers.at(-1)!;
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); escape(); }
@@ -196,16 +275,6 @@ export function holdKeys(box: HTMLElement, escape: () => void, key?: (e: Keyboar
     if (before?.isConnected && (!under || under.contains(before))) before.focus(); else if (under) controls(under)[0]?.focus();
   };
 }
-/** Redraw a part of the page that has the focus: the control of the same name gets it back, or the nearest one left. */
-export function redraw(root: HTMLElement, draw: () => void) {
-  const a = document.activeElement as HTMLElement | null, name = (e: HTMLElement) => e.tagName + (e.getAttribute('aria-label') ?? e.textContent);
-  const same = a && a !== root && root.contains(a) ? () => controls(root).filter(e => name(e) === name(a)) : null, nth = same ? same().indexOf(a!) : -1;
-  draw();
-  if (!same || a!.isConnected) return;
-  const top = layers.at(-1)?.box;
-  (same()[nth] ?? same().at(-1) ?? controls(root)[0] ?? (top && controls(top)[0]))?.focus({ preventScroll: true });
-}
-
 // ---------- dialogs ----------
 export function modal(title: string, body: Child[], buttons: { label: string; cls?: string; onClick?: () => boolean | void; value?: string }[], opts: { wide?: boolean; onClose?: () => void; /** Only the buttons close it: no X, Escape or press outside. */ mustChoose?: boolean; /** Something to fill in: Enter in a field presses the main button, and a press outside does not throw away what was typed. */ form?: boolean } = {}): { close: () => void; el: HTMLElement } {
   const close = () => { if (!back.isConnected) return; back.remove(); release(); opts.onClose?.(); };

@@ -1,6 +1,6 @@
 // Context inspector: sections change with the selection. Advanced fields carry help text.
 import { menuItem, popover } from './menu';
-import { h, clear, section, numField, vecField, textField, selectField, checkField, colorField, rangeField, btn, note, guard, icon, toast, modal } from './dom';
+import { h, section, numField, vecField, textField, selectField, checkField, colorField, rangeField, btn, note, guard, icon, toast, modal, patch, field } from './dom';
 import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
 import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
@@ -36,39 +36,36 @@ export class Inspector {
   }
   private lastFrameRender = 0;
   private queue(t: string) {
-    if (t === 'frame' && (store.mode !== 'animate' || performance.now() - this.lastFrameRender < 120)) return;
-    if (this.pending) return;
+    if (this.pending || (t === 'frame' && store.mode !== 'animate')) return;
     this.pending = true;
-    requestAnimationFrame(() => { this.pending = false; this.lastFrameRender = performance.now(); this.render(); });
+    // while frames pass by, a few updates a second are enough, but the last frame is always shown
+    setTimeout(() => requestAnimationFrame(() => { this.pending = false; this.lastFrameRender = performance.now(); this.render(); }), t === 'frame' ? Math.max(0, 120 - (performance.now() - this.lastFrameRender)) : 0);
   }
 
   render() {
-    // keep focus/scroll when re-rendering after an edit
-    const scroll = this.el.parentElement?.scrollTop ?? 0;
-    clear(this.el);
-    const sel = store.selection;
-    if (store.meshSel) this.el.append(this.meshEdit());
-    if (sel.length > 1) { this.el.append(h('div', { class: 'insp-head' }, `${sel.length} items selected`), h('div', { class: 'pad btn-row' }, btn('Duplicate', () => guard(Ops.duplicateSelection), { icon: 'copy', shortcut: 'Shift+D' }), btn('Delete', () => guard(Ops.deleteSelection), { icon: 'trash', cls: 'danger', shortcut: 'X' }))); }
+    const sel = store.selection, out: Node[] = [];
+    if (store.meshSel) out.push(this.meshEdit());
+    if (sel.length > 1) { out.push(h('div', { class: 'insp-head' }, `${sel.length} items selected`), h('div', { class: 'pad btn-row' }, btn('Duplicate', () => guard(Ops.duplicateSelection), { icon: 'copy', shortcut: 'Shift+D' }), btn('Delete', () => guard(Ops.deleteSelection), { icon: 'trash', cls: 'danger', shortcut: 'X' }))); }
     else {
       const s = sel[0];
       if (!s) { /* the panel is hidden */ }
-      else if (s.kind === 'object') { const o = Ops.objectOf(s.id); if (o) this.el.append(...this.object(o)); }
-      else if (s.kind === 'agent') { const a = Ops.agentOf(s.id); if (a) this.el.append(...this.agent(a)); }
-      else if (s.kind === 'joint') { const a = Ops.agentOf(s.agentId); const j = a && jointById(a, s.id); if (a && j) this.el.append(...this.joint(a, j)); }
-      else if (s.kind === 'part') { const a = Ops.agentOf(s.agentId); const pt = a?.parts.find(x => x.id === s.id); if (a && pt) this.el.append(...this.part(a, pt)); }
-      else if (s.kind === 'sensor') { const a = Ops.agentOf(s.agentId)!; const x = a.sensors.find(y => y.id === s.id); if (x) this.el.append(h('div', { class: 'insp-head' }, 'Sensor'), h('div', { class: 'pad' }, sensorCard(a, x, true, () => {}))); }
-      else if (s.kind === 'action') { const a = Ops.agentOf(s.agentId)!; const x = a.actions.find(y => y.id === s.id); if (x) this.el.append(h('div', { class: 'insp-head' }, 'Action'), h('div', { class: 'pad' }, actionCard(a, x, true, () => {}))); }
-      else if (s.kind === 'reward') { const r = store.project.rewards.find(y => y.id === s.id); if (r) this.el.append(h('div', { class: 'insp-head' }, 'Reward rule'), h('div', { class: 'pad' }, rewardCard(r, true, () => {}))); }
-      else if (s.kind === 'range') { const r = store.project.animation.ranges.find(y => y.id === s.id); if (r) this.el.append(...this.range(r)); }
-      else if (s.kind === 'marker') { const m = store.project.animation.markers.find(y => y.id === s.id); if (m) this.el.append(this.head('flag', 'marker', m.name, v => upd('Rename marker', () => { m.name = v; })), h('div', { class: 'pad' }, numField('Frame', m.frame, v => upd('Move marker', () => { m.frame = Math.round(v); }), { step: 1 }))); }
+      else if (s.kind === 'object') { const o = Ops.objectOf(s.id); if (o) out.push(...this.object(o)); }
+      else if (s.kind === 'agent') { const a = Ops.agentOf(s.id); if (a) out.push(...this.agent(a)); }
+      else if (s.kind === 'joint') { const a = Ops.agentOf(s.agentId); const j = a && jointById(a, s.id); if (a && j) out.push(...this.joint(a, j)); }
+      else if (s.kind === 'part') { const a = Ops.agentOf(s.agentId); const pt = a?.parts.find(x => x.id === s.id); if (a && pt) out.push(...this.part(a, pt)); }
+      else if (s.kind === 'sensor') { const a = Ops.agentOf(s.agentId)!; const x = a.sensors.find(y => y.id === s.id); if (x) out.push(h('div', { class: 'insp-head' }, 'Sensor'), h('div', { class: 'pad' }, sensorCard(a, x, true, () => {}))); }
+      else if (s.kind === 'action') { const a = Ops.agentOf(s.agentId)!; const x = a.actions.find(y => y.id === s.id); if (x) out.push(h('div', { class: 'insp-head' }, 'Action'), h('div', { class: 'pad' }, actionCard(a, x, true, () => {}))); }
+      else if (s.kind === 'reward') { const r = store.project.rewards.find(y => y.id === s.id); if (r) out.push(h('div', { class: 'insp-head' }, 'Reward rule'), h('div', { class: 'pad' }, rewardCard(r, true, () => {}))); }
+      else if (s.kind === 'range') { const r = store.project.animation.ranges.find(y => y.id === s.id); if (r) out.push(...this.range(r)); }
+      else if (s.kind === 'marker') { const m = store.project.animation.markers.find(y => y.id === s.id); if (m) out.push(this.head('flag', 'marker', m.name, v => upd('Rename marker', () => { m.name = v; })), h('div', { class: 'pad' }, numField('Frame', m.frame, v => upd('Move marker', () => { m.frame = Math.round(v); }), { step: 1 }))); }
     }
-    requestAnimationFrame(() => { if (this.el.parentElement) this.el.parentElement.scrollTop = scroll; });
+    patch(this.el, ...out);
   }
 
   /** Panel title: the name, editable in place, and what kind of thing it is. */
   private head(ic: string, kind: string, name: string, rename: (v: string) => void) {
     const inp = h('input', { type: 'text', value: name, 'aria-label': 'Name', title: 'Rename' });
-    inp.addEventListener('change', () => { const v = inp.value.trim(); if (v) rename(v); else inp.value = name; });
+    field(inp, f => f.value.trim() || null, v => v, rename);
     return h('div', { class: 'insp-head' }, icon(ic, 15), inp, h('span', { class: 'kind' }, kind));
   }
 
@@ -372,8 +369,8 @@ export class Inspector {
       ], { open: false }) : null,
       store.mode === 'animate' && !isRoot ? section('Pose', [
         ...Array.from({ length: dofCount(j) }, (_, d) => rangeField(j.kind === 'ball' ? `Angle ${'XYZ'[d]}` : lin ? 'Position' : 'Angle', lin ? pose[d] : Math.round(pose[d]), lin ? j.minAngle : Math.max(-180, j.minAngle), lin ? j.maxAngle : Math.min(180, j.maxAngle), () => {},
-          v => upd('Key joint pose', () => { const nv = [...pose]; nv[d] = v; setKey(store.project.animation, `joint:${a.id}:${j.id}:angle`, store.frame, nv); }), lin ? { step: 0.005 } : undefined)),
-        h('div', { class: 'btn-row' }, btn('Key current pose', () => upd('Key joint', () => { setKey(store.project.animation, `joint:${a.id}:${j.id}:angle`, store.frame, pose); }), { icon: 'key', cls: 'small', shortcut: 'K' })),
+          v => upd('Key joint pose', () => { const nv = [...jointPose(store.project, a, j, store.frame)]; nv[d] = v; setKey(store.project.animation, `joint:${a.id}:${j.id}:angle`, store.frame, nv); }), lin ? { step: 0.005 } : undefined)),
+        h('div', { class: 'btn-row' }, btn('Key current pose', () => upd('Key joint', () => { setKey(store.project.animation, `joint:${a.id}:${j.id}:angle`, store.frame, jointPose(store.project, a, j, store.frame)); }), { icon: 'key', cls: 'small', shortcut: 'K' })),
         h('p', { class: 'sec-help', style: 'padding:0' }, `Dragging the slider inserts a keyframe at frame ${store.frame}. Set the control mode to Timeline or Hybrid for keyframes to drive it in simulation.`),
       ]) : null,
       section('Body', [

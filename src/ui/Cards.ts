@@ -57,10 +57,10 @@ export const REWARD_HELP: Record<RewardRule['type'], string> = {
 };
 
 function head(name: string, meta: string, enabled: boolean, onToggle: (v: boolean) => void, onDelete: () => void, open: boolean, onOpen: () => void) {
-  const cb = h('input', { type: 'checkbox', checked: enabled, title: 'Enabled', 'aria-label': 'Enabled', onclick: (e: Event) => e.stopPropagation(), onchange: (e: Event) => onToggle((e.target as HTMLInputElement).checked) });
-  return h('div', { class: 'card-head', onclick: onOpen, role: 'button', tabIndex: 0, 'aria-expanded': String(open), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(); } },
-    cb, icon(open ? 'down' : 'chevron', 12), h('span', { class: 'name', title: name }, name), h('span', { class: 'meta', title: meta }, meta),
-    h('button', { class: 'node-btn', title: 'Delete', 'aria-label': 'Delete ' + name, onclick: (e: Event) => { e.stopPropagation(); onDelete(); } }, icon('trash', 13)));
+  const cb = h('input', { type: 'checkbox', checked: enabled, title: 'Enabled', 'aria-label': `${name} enabled`, 'data-key': 'on', onchange: (e: Event) => onToggle((e.target as HTMLInputElement).checked) });
+  return h('div', { class: 'card-head' }, cb,
+    h('button', { class: 'card-title', 'data-key': 'open', 'aria-expanded': String(open), onclick: onOpen }, icon(open ? 'down' : 'chevron', 12), h('span', { class: 'name', title: name }, name), h('span', { class: 'meta', title: meta }, meta)),
+    h('button', { class: 'node-btn', title: 'Delete', 'aria-label': 'Delete ' + name, onclick: onDelete }, icon('trash', 13)));
 }
 
 const jointOptions = (a: AgentDef, rootLabel = 'Root body'): [string, string][] => [['', rootLabel], ...a.joints.map(j => [j.id, j.name] as [string, string])];
@@ -68,7 +68,7 @@ const targetOptions = (): [string, string][] => [['', 'Nearest goal'], ...store.
 
 export function sensorCard(a: AgentDef, s: SensorDef, open: boolean, onOpen: () => void) {
   const ch = sensorChannels(a, s).length;
-  const card = h('div', { class: 'card' + (store.isSelected('sensor', s.id) ? ' sel' : '') + (s.enabled ? '' : ' disabled-card') },
+  const card = h('div', { 'data-key': s.id, class: 'card' + (store.isSelected('sensor', s.id) ? ' sel' : '') + (s.enabled ? '' : ' disabled-card') },
     head(s.name, `${prettyType(s.type)} · ${ch} input${ch === 1 ? '' : 's'}`, s.enabled, v => upd('Toggle sensor', () => { s.enabled = v; }, a), () => upd('Delete sensor', () => { a.sensors = a.sensors.filter(x => x !== s); }, a), open, onOpen));
   if (!open) return card;
   const body = h('div', { class: 'card-body' }, h('div', { class: 'explain' }, SENSOR_HELP[s.type]),
@@ -92,7 +92,7 @@ export function sensorCard(a: AgentDef, s: SensorDef, open: boolean, onOpen: () 
 export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () => void) {
   const jointNames = x.jointIds.map(id => a.joints.find(j => j.id === id)?.name).filter(Boolean).join(', ');
   const needsJoints = ['jointTarget', 'jointTorque', 'jointSpeed', 'flap', 'extend', 'retract'].includes(x.type);
-  const card = h('div', { class: 'card' + (store.isSelected('action', x.id) ? ' sel' : '') + (x.enabled ? '' : ' disabled-card') },
+  const card = h('div', { 'data-key': x.id, class: 'card' + (store.isSelected('action', x.id) ? ' sel' : '') + (x.enabled ? '' : ' disabled-card') },
     head(x.name, needsJoints ? (jointNames === x.name ? '' : jointNames || 'no joint!') : x.type === 'thrust' ? `thrust · ${(a.joints.find(j => j.id === x.jointIds[0]) ?? a.joints.find(j => !j.parentId))?.name ?? 'root'}` : prettyType(x.type), x.enabled, v => upd('Toggle action', () => { x.enabled = v; }, a), () => upd('Delete action', () => { a.actions = a.actions.filter(y => y !== x); }, a), open, onOpen));
   if (!open) return card;
   const jointPicker = h('div', { class: 'btn-row', style: 'margin:4px 0' }, a.joints.filter(j => j.parentId && j.controlMode !== 'stiff').map(j => h('button', { class: 'btn small' + (x.jointIds.includes(j.id) ? ' on' : ''), 'aria-pressed': String(x.jointIds.includes(j.id)), onclick: () => upd('Action joints', () => { x.jointIds = x.jointIds.includes(j.id) ? x.jointIds.filter(k => k !== j.id) : [...x.jointIds, j.id]; }) }, j.name)));
@@ -118,7 +118,7 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
 export function rewardCard(r: RewardRule, open: boolean, onOpen: () => void) {
   const p = store.project;
   const sign = r.value >= 0 ? '+' : '';
-  const card = h('div', { class: 'card' + (store.isSelected('reward', r.id) ? ' sel' : '') + (r.enabled ? '' : ' disabled-card') },
+  const card = h('div', { 'data-key': r.id, class: 'card' + (store.isSelected('reward', r.id) ? ' sel' : '') + (r.enabled ? '' : ' disabled-card') },
     head(r.name, `${prettyType(r.type)} · ${sign}${r.value}`, r.enabled, v => upd('Toggle rule', () => { r.enabled = v; }), () => upd('Delete rule', () => { p.rewards = p.rewards.filter(y => y !== r); }), open, () => { onOpen(); store.check('reward'); }));
   if (!open) return card;
   const agent = p.agents.find(a => a.id === p.training.agentId) ?? p.agents[0];

@@ -1,5 +1,5 @@
 // Train mode: configuration, controls, live metrics and charts. Owns the TrainingSession.
-import { h, section, btn, note, guard, toast, selectField, numField, checkField, promptDialog } from './dom';
+import { h, section, btn, note, guard, toast, selectField, numField, checkField, promptDialog, patch } from './dom';
 import { store } from '../app/Store';
 import { TrainingSession, type Individual } from '../training/TrainingSession';
 import { lineChart, barChart } from './Charts';
@@ -108,17 +108,15 @@ export class TrainPanel {
   }
 
   render() {
-    const scroll = this.el.parentElement?.scrollTop ?? 0;
     const s = this.tc.session, cfg = store.project.training, st = s.state, running = st === 'running' || st === 'paused';
     const last = s.stats[s.stats.length - 1];
     const upd = (label: string, fn: () => void) => guard(() => store.commit(label, fn));
-    // swapped in one step (no emptying first), so the sidebar keeps its scroll position
-    this.el.replaceChildren(
+    patch(this.el,
       !running && !s.gen ? '' : h('div', { class: 'status-strip' }, h('span', { class: 'state ' + st }, st), h('span', {}, running || s.gen ? `Generation ${s.gen}${cfg.generations ? ' / ' + cfg.generations : ''}` : 'Not started'), h('span', { class: 'spacer' }), running ? h('span', { style: 'color:var(--text-2)' }, s.workerCount ? `${s.workerCount} workers` : 'main thread') : null),
       h('div', { class: 'pad' },
         st === 'error' ? note(s.error, 'error') : null,
         h('div', { class: 'train-controls' },
-          !running ? btn(s.gen ? 'Restart' : 'Start', () => guard(() => this.tc.start(false)), { icon: 'play', cls: 'primary', title: 'Start training from scratch (or from the agent’s saved brain).' }) : st === 'running' ? btn('Pause', () => s.pause(), { icon: 'pause' }) : btn('Resume', () => s.resume(), { icon: 'play', cls: 'primary' }),
+          !running ? btn(s.gen ? 'Restart' : 'Start', () => guard(() => this.tc.start(false)), { key: 'run', icon: 'play', cls: 'primary', title: 'Start training from scratch (or from the agent’s saved brain).' }) : st === 'running' ? btn('Pause', () => s.pause(), { key: 'run', icon: 'pause' }) : btn('Resume', () => s.resume(), { key: 'run', icon: 'play', cls: 'primary' }),
           running && btn('Stop', () => s.stop(), { icon: 'stop' }),
           st === 'running' && btn('Skip gen', () => s.skip(), { title: 'Finish the current generation now (unevaluated individuals score as the worst).' }),
         ),
@@ -162,8 +160,6 @@ export class TrainPanel {
         checkField('Vary spawn each generation', cfg.randomizeSpawn, v => upd('Randomize spawn', () => { cfg.randomizeSpawn = v; })),
       ], { id: 'train.advanced', open: false }),
     );
-    const sc = this.el.parentElement;
-    if (sc && sc.scrollTop !== scroll) sc.scrollTop = scroll; // only when clamped: setting it cancels a scroll in progress
   }
 
   private metrics(l: NonNullable<TrainController['session']['stats'][number]>) {

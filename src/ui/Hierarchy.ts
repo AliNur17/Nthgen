@@ -1,5 +1,5 @@
 // Scene panel: collections, parenting by drag-and-drop, search, rename, visibility, lock. Limbs start collapsed.
-import { h, icon, clear, guard } from './dom';
+import { h, icon, guard, listen, patch, say } from './dom';
 import { menuItem, popover } from './menu';
 import { LIGHT_KINDS } from '../model/defaults';
 import { store, type Sel } from '../app/Store';
@@ -8,12 +8,12 @@ import type { AgentDef, ControlMode, SceneObject } from '../model/types';
 import { ctlColor, CTL_LETTER } from '../editor/threeUtil';
 
 /** A joint's control mode as a coloured badge with its letter; the root has no mode, so its badge is empty. */
-export const ctlDot = (m: ControlMode | null) => h('span', { class: 'ctl-dot', 'aria-hidden': 'true', style: `background:#${ctlColor[m ?? 'free'].toString(16).padStart(6, '0')}` }, m ? CTL_LETTER[m] : '');
+export const ctlDot = (m: ControlMode | null) => h('span', { class: 'ctl-dot', 'aria-hidden': 'true', 'data-letter': m ? CTL_LETTER[m] : '', style: `background:#${ctlColor[m ?? 'free'].toString(16).padStart(6, '0')}` });
 
 const typeIcon: Record<string, string> = { mesh: 'cube', zone: 'flag', emitter: 'particles', light: 'light', camera: 'camera', group: 'folder' };
 
 export class Hierarchy {
-  readonly el = h('div', { id: 'tree', role: 'tree', 'aria-label': 'Scene hierarchy' });
+  readonly el = h('div', { id: 'tree', role: 'region', 'aria-label': 'Scene' });
   private body = h('div', { class: 'tree-body' });
   private headEl = h('div', { class: 'tree-head' });
   private search = h('input', { type: 'text', class: 'tree-search', placeholder: 'Search…', 'aria-label': 'Search the scene', hidden: true });
@@ -23,6 +23,7 @@ export class Hierarchy {
   private renaming: string | null = null;
   private drag: Sel | null = null;
   private pending = false;
+  private at = ''; // the row that Tab reaches; the arrow keys move it
 
   constructor() {
     this.el.append(this.headEl, this.search, this.body);
@@ -49,15 +50,15 @@ export class Hierarchy {
 
   render() {
     const p = store.project, q = this.search.value.toLowerCase().trim();
-    this.headEl.replaceChildren(
-      h('button', { class: 'tree-title', 'aria-expanded': String(!this.folded), title: this.folded ? 'Show the scene panel' : 'Fold the scene panel', onclick: () => { this.folded = !this.folded; this.render(); } }, icon(this.folded ? 'chevron' : 'down', 12), 'Scene'),
+    patch(this.headEl,
+      h('h2', {}, h('button', { class: 'tree-title', 'aria-expanded': String(!this.folded), title: this.folded ? 'Show the scene panel' : 'Fold the scene panel', onclick: () => { this.folded = !this.folded; this.render(); } }, icon(this.folded ? 'chevron' : 'down', 12), 'Scene')),
       store.selection.filter(s => s.kind === 'object').length > 1 ? h('button', { class: 'node-btn on', title: 'Group selected objects (Ctrl+G)', 'aria-label': 'Group selected objects', onclick: () => guard(groupSelection) }, icon('folder', 14)) : '',
       h('button', { class: 'node-btn on', title: 'Search', 'aria-label': 'Search the scene', 'aria-expanded': String(!this.search.hidden), onclick: () => this.toggleSearch() }, icon('search', 14)));
-    clear(this.body); this.body.hidden = this.folded; if (this.folded) this.search.hidden = true;
-    const match = (n: string) => !q || n.toLowerCase().includes(q);
-    // agents
-    if (p.agents.length) this.body.append(h('div', { class: 'tree-group' }, 'Agents'));
-    for (const a of p.agents) this.agentRows(a, match, !!q);
+    this.body.hidden = this.folded; if (this.folded) this.search.hidden = true;
+    const match = (n: string) => !q || n.toLowerCase().includes(q), out: HTMLElement[] = [];
+    const tree = (name: string, rows: HTMLElement[], head = h('div', { class: 'tree-group' }, name)) => out.push(head, ...(rows.length ? [h('div', { role: 'tree', 'aria-label': name, 'aria-multiselectable': 'true', 'data-key': 'tree ' + name }, rows)] : []));
+    const agents = p.agents.flatMap(a => this.agentRows(a, match, !!q));
+    if (agents.length) tree('Agents', agents);
     // objects grouped by collection
     const cols = [...new Set([...p.objects.map(o => o.collection || 'Scene'), 'Lighting'])]; // Lighting is always listed: fixtures are made there
     for (const c of cols) {
@@ -72,51 +73,78 @@ export class Hierarchy {
         if (!this.collapsed.has(o.id) || q) for (const k of kids) walk(k, depth + 1);
       };
       roots.forEach(o => walk(o, 0));
-      if (c === 'Lighting' && (rows.length || !q)) this.body.append(this.lightingHead(), ...(rows.length ? rows : [h('div', { class: 'tree-hint' }, 'The scene is always lit. Add fixtures for extra light.')]));
-      else if (rows.length) this.body.append(h('div', { class: 'tree-group' }, c), ...rows);
+      if (c === 'Lighting' && !q) { tree(c, rows, this.lightingHead()); if (!rows.length) out.push(h('div', { class: 'tree-hint' }, 'The scene is always lit. Add fixtures for extra light.')); }
+      else if (rows.length) tree(c, rows);
     }
-    if (!p.objects.length && !p.agents.length) this.body.append(h('div', { class: 'empty' }, 'The scene is empty.', h('br'), 'Use Add below, or start from a template.'));
+    const none = q && !out.length ? `Nothing matches “${this.search.value.trim()}”.` : '';
+    if (none) out.push(h('div', { class: 'empty' }, none));
+    if (none && document.activeElement === this.search) say(none);
+    if (!p.objects.length && !p.agents.length && !q) out.push(h('div', { class: 'empty' }, 'The scene is empty.', h('br'), 'Use Add below, or start from a template.'));
+    patch(this.body, ...out);
+    const all = this.rows(); // one row is a Tab stop: the one last used, else the selected one
+    this.stop(all.find(r => r.dataset.key === this.at) ?? all.find(r => r.classList.contains('active')) ?? all[0]);
+  }
+  private rows() { return [...this.body.querySelectorAll<HTMLElement>('.node')]; }
+  private stop(row?: HTMLElement) {
+    for (const r of this.rows()) { r.tabIndex = r === row ? 0 : -1; for (const b of r.querySelectorAll<HTMLElement>('.node-btn')) b.tabIndex = r.tabIndex; }
+  }
+  /** The keys of a tree: up and down select the next row, right and left open and close or step in and out. */
+  private rowKey(e: KeyboardEvent, id: string) {
+    const row = e.currentTarget as HTMLElement;
+    if (e.target !== row || e.ctrlKey || e.altKey || e.metaKey) return;
+    const all = this.rows(), i = all.indexOf(row), level = (r?: HTMLElement) => +(r?.getAttribute('aria-level') ?? 0), open = row.getAttribute('aria-expanded');
+    const fold = () => row.querySelector<HTMLElement>('button.node-twist')!.click(), go = (r?: HTMLElement) => { if (r) { r.focus(); r.click(); } };
+    if (e.key === 'ArrowDown') go(all[i + 1]);
+    else if (e.key === 'ArrowUp') go(all[i - 1]);
+    else if (e.key === 'Home') go(all[0]);
+    else if (e.key === 'End') go(all.at(-1));
+    else if (e.key === 'ArrowRight') { if (open === 'false') fold(); else if (open) go(all[i + 1]); }
+    else if (e.key === 'ArrowLeft') { if (open === 'true') fold(); else go(all.slice(0, i).reverse().find(r => level(r) < level(row))); }
+    else if (e.key === 'Enter') row.click();
+    else if (e.key === 'F2') { this.renaming = id; this.render(); }
+    else return;
+    e.preventDefault(); e.stopPropagation();
   }
 
   private lightingHead() {
-    const add = h('button', { class: 'node-btn on', title: 'Add a light fixture', 'aria-label': 'Add a light fixture', onclick: () => popover(add, LIGHT_KINDS.map(([k, name]) => menuItem(name, () => { Ops.addLight(k); }, { icon: 'light' })), { label: 'Add a light fixture', right: true }) }, icon('plus', 14));
+    const add = h('button', { class: 'node-btn on', title: 'Add a light fixture', 'aria-label': 'Add a light fixture', onclick: (e: Event) => popover(e.currentTarget as HTMLElement, LIGHT_KINDS.map(([k, name]) => menuItem(name, () => { Ops.addLight(k); }, { icon: 'light' })), { label: 'Add a light fixture', right: true }) }, icon('plus', 14));
     return h('div', { class: 'tree-group with-btn' }, h('span', {}, 'Lighting'), add);
   }
 
   private row(sel: Sel, name: string, depth: number, opts: { icon?: string; mode?: ControlMode | null; hasKids?: boolean; key?: string; limb?: boolean; title?: string; visible?: boolean; locked?: boolean; onVis?: () => void; onLock?: () => void; drag?: boolean; meta?: string }) {
     const key = opts.key ?? sel.id, set = opts.limb ? this.limbs : this.collapsed, closed = set.has(key) !== !!opts.limb;
     const isSel = store.isSelected(sel.kind, sel.id), isAct = store.active?.id === sel.id;
-    const nameEl = this.renaming === sel.id ? this.renameInput(sel, name) : h('span', { class: 'node-name' }, name, opts.meta ? h('span', { style: 'color:var(--text-2);margin-left:6px;font-size:var(--fs-s)' }, opts.meta) : null);
-    const r = h('div', {
-      class: 'node' + (isSel ? ' sel' : '') + (isAct ? ' active' : '') + (opts.visible === false ? ' hidden-obj' : ''), role: 'treeitem', 'aria-selected': String(isSel), tabIndex: 0, title: opts.title,
+    const nameEl = this.renaming === sel.id ? this.renameInput(sel, name) : h('span', { class: 'node-name' }, name, opts.meta ? [' ', h('span', { style: 'color:var(--text-2);margin-left:3px;font-size:var(--fs-s)' }, opts.meta)] : null);
+    return h('div', {
+      class: 'node' + (isSel ? ' sel' : '') + (isAct ? ' active' : '') + (opts.visible === false ? ' hidden-obj' : ''), role: 'treeitem', 'aria-selected': String(isSel), 'aria-level': depth + 1, 'aria-expanded': opts.hasKids ? String(!closed) : undefined, 'aria-label': [name, opts.meta, opts.title].filter(Boolean).join(', '), 'data-key': sel.id, tabIndex: -1, title: opts.title,
       style: `padding-left:${6 + depth * 14}px`, draggable: opts.drag ? 'true' : undefined,
       onclick: (e: MouseEvent) => { store.select(sel, e.shiftKey || e.ctrlKey || e.metaKey); if (sel.kind === 'joint' || sel.kind === 'agent') store.check('agent'); if (sel.kind === 'object' && Ops.objectOf(sel.id)?.type === 'zone') store.check('objective'); },
-      ondblclick: () => { this.renaming = sel.id; this.render(); },
-      onkeydown: (e: KeyboardEvent) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter') store.select(sel); if (e.key === 'F2') { this.renaming = sel.id; this.render(); } },
+      ondblclick: (e: Event) => { if ((e.target as Element).closest('button')) return; this.renaming = sel.id; this.render(); }, // not two quick presses of its buttons
+      onfocusin: (e: Event) => { this.at = sel.id; this.stop(e.currentTarget as HTMLElement); },
+      onkeydown: (e: KeyboardEvent) => this.rowKey(e, sel.id),
       ondragstart: () => { this.drag = sel; },
-      ondragover: (e: DragEvent) => { if (this.drag && this.drag.id !== sel.id) { e.preventDefault(); r.classList.add('drop-target'); } },
-      ondragleave: () => r.classList.remove('drop-target'),
-      ondrop: (e: DragEvent) => { e.preventDefault(); e.stopPropagation(); r.classList.remove('drop-target'); if (this.drag) guard(() => Ops.setParent(this.drag!, sel)); this.drag = null; },
+      ondragover: (e: DragEvent) => { if (this.drag && this.drag.id !== sel.id) { e.preventDefault(); (e.currentTarget as HTMLElement).classList.add('drop-target'); } },
+      ondragleave: (e: Event) => (e.currentTarget as HTMLElement).classList.remove('drop-target'),
+      ondrop: (e: DragEvent) => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).classList.remove('drop-target'); if (this.drag) guard(() => Ops.setParent(this.drag!, sel)); this.drag = null; },
     },
-      opts.hasKids ? h('button', { class: 'node-twist', 'aria-label': closed ? 'Expand' : 'Collapse', onclick: (e: Event) => { e.stopPropagation(); set.has(key) ? set.delete(key) : set.add(key); this.render(); } }, icon(closed ? 'chevron' : 'down', 12)) : h('span', { class: 'node-twist' }),
+      opts.hasKids ? h('button', { class: 'node-twist', tabIndex: -1, 'data-key': 'fold', 'aria-label': closed ? 'Expand' : 'Collapse', onclick: (e: Event) => { e.stopPropagation(); set.has(key) ? set.delete(key) : set.add(key); this.render(); } }, icon(closed ? 'chevron' : 'down', 12)) : h('span', { class: 'node-twist' }),
       opts.mode !== undefined ? ctlDot(opts.mode) : opts.icon ? icon(opts.icon, 14) : null,
       nameEl,
-      opts.onVis ? h('button', { class: 'node-btn' + (opts.visible === false ? ' on' : ''), title: opts.visible === false ? 'Show' : 'Hide', 'aria-label': opts.visible === false ? 'Show' : 'Hide', onclick: (e: Event) => { e.stopPropagation(); opts.onVis!(); } }, icon(opts.visible === false ? 'eyeoff' : 'eye', 13)) : null,
-      opts.onLock ? h('button', { class: 'node-btn' + (opts.locked ? ' on' : ''), title: opts.locked ? 'Unlock' : 'Lock (prevents selection in the viewport and editing)', 'aria-label': opts.locked ? 'Unlock' : 'Lock', onclick: (e: Event) => { e.stopPropagation(); opts.onLock!(); } }, icon(opts.locked ? 'lock' : 'unlock', 13)) : null,
+      opts.onVis ? h('button', { class: 'node-btn' + (opts.visible === false ? ' on' : ''), 'data-key': 'eye', title: opts.visible === false ? 'Show' : 'Hide', 'aria-label': opts.visible === false ? 'Show' : 'Hide', onclick: (e: Event) => { e.stopPropagation(); opts.onVis!(); } }, icon(opts.visible === false ? 'eyeoff' : 'eye', 13)) : null,
+      opts.onLock ? h('button', { class: 'node-btn' + (opts.locked ? ' on' : ''), 'data-key': 'lock', title: opts.locked ? 'Unlock' : 'Lock (prevents selection in the viewport and editing)', 'aria-label': opts.locked ? 'Unlock' : 'Lock', onclick: (e: Event) => { e.stopPropagation(); opts.onLock!(); } }, icon(opts.locked ? 'lock' : 'unlock', 13)) : null,
     );
-    return r;
   }
 
   private renameInput(sel: Sel, name: string) {
     const inp = h('input', { type: 'text', value: name, 'aria-label': 'Rename' });
-    const done = (save: boolean) => {
+    const done = (f: EventTarget | null, save: boolean) => {
       if (this.renaming !== sel.id) return;
       this.renaming = null;
-      const v = inp.value.trim();
+      const v = (f as HTMLInputElement).value.trim();
       if (save && v && v !== name) guard(() => store.commit('Rename', () => rename(sel, v))); else this.render();
     };
-    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); });
-    inp.addEventListener('blur', () => done(true));
+    listen(inp, 'keydown', e => { const k = (e as KeyboardEvent).key; e.stopPropagation(); if (k === 'Enter' || k === 'Escape') { e.preventDefault(); done(e.currentTarget, k === 'Enter'); } });
+    listen(inp, 'blur', e => done(e.currentTarget, true));
     setTimeout(() => { inp.focus(); inp.select(); }, 0);
     return h('span', { class: 'node-name' }, inp);
   }
@@ -130,25 +158,26 @@ export class Hierarchy {
     });
   }
 
-  private agentRows(a: AgentDef, match: (n: string) => boolean, searching: boolean) {
-    const key = 'agent:' + a.id;
-    this.body.append(this.row({ kind: 'agent', id: a.id }, a.name, 0, {
+  private agentRows(a: AgentDef, match: (n: string) => boolean, searching: boolean): HTMLElement[] {
+    const key = 'agent:' + a.id, rows: HTMLElement[] = [];
+    const own = this.row({ kind: 'agent', id: a.id }, a.name, 0, {
       icon: 'skeleton', hasKids: true, key, visible: a.visible, locked: a.locked, meta: store.project.agents.length > 1 && store.project.training.agentId === a.id ? 'training target' : undefined,
       onVis: () => store.commit(a.visible ? 'Hide agent' : 'Show agent', () => { a.visible = !a.visible; }),
       onLock: () => store.commit(a.locked ? 'Unlock agent' : 'Lock agent', () => { a.locked = !a.locked; }),
-    }));
-    if (this.collapsed.has(key) && !searching) return;
+    });
+    if (this.collapsed.has(key) && !searching) return [own];
     const walk = (pid: string | null, depth: number) => {
       for (const j of a.joints.filter(x => x.parentId === pid)) {
         const kids = a.joints.some(x => x.parentId === j.id) || a.parts.some(x => x.jointId === j.id);
-        if (match(j.name) || !searching) this.body.append(this.row({ kind: 'joint', id: j.id, agentId: a.id }, j.name, depth, { mode: j.parentId ? j.controlMode : null, hasKids: kids, drag: true, limb: !!j.parentId, title: j.parentId ? `${j.kind} joint, ${j.controlMode === 'ai' ? 'AI' : j.controlMode === 'free' ? 'passive' : j.controlMode}` : 'root joint', meta: j.parentId ? undefined : 'root' }));
+        if (match(j.name) || !searching) rows.push(this.row({ kind: 'joint', id: j.id, agentId: a.id }, j.name, depth, { mode: j.parentId ? j.controlMode : null, hasKids: kids, drag: true, limb: !!j.parentId, title: j.parentId ? `${j.kind} joint, ${j.controlMode === 'ai' ? 'AI' : j.controlMode === 'free' ? 'passive' : j.controlMode}` : 'root joint', meta: j.parentId ? undefined : 'root' }));
         if (searching || (j.parentId ? this.limbs.has(j.id) : !this.collapsed.has(j.id))) {
-          for (const pt of a.parts.filter(x => x.jointId === j.id)) if (match(pt.name) || !searching) this.body.append(this.row({ kind: 'part', id: pt.id, agentId: a.id }, pt.name, depth + 1, { icon: 'cube' }));
+          for (const pt of a.parts.filter(x => x.jointId === j.id)) if (match(pt.name) || !searching) rows.push(this.row({ kind: 'part', id: pt.id, agentId: a.id }, pt.name, depth + 1, { icon: 'cube' }));
           walk(j.id, depth + 1);
         }
       }
     };
     walk(null, 1);
+    return rows.length || !searching || match(a.name) ? [own, ...rows] : [];
   }
 }
 

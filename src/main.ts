@@ -6,7 +6,9 @@ import { App } from './app/App';
 import { store } from './app/Store';
 import { templateById } from './templates/templates';
 import { CHECKLIST } from './app/ProjectManager';
-import { h, toast } from './ui/dom';
+import { h, messagePlaces, toast } from './ui/dom';
+
+messagePlaces();
 
 // a ResizeObserver whose callback changes layout makes the browser report this; it is a notice, not a failure
 window.addEventListener('error', e => !e.message?.startsWith('ResizeObserver loop') && toast(`Unexpected error: ${e.message}. Your work is kept in a recovery copy; consider saving.`, 'error', 8000));

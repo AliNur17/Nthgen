@@ -1,5 +1,5 @@
 // Command registry, keyboard shortcuts and the command palette (Ctrl+K / F3).
-import { h, icon, guard, holdKeys, keysHeld } from '../ui/dom';
+import { h, icon, guard, holdKeys, keysHeld, isTyping, watchTyping } from '../ui/dom';
 import { closeMenu } from '../ui/menu';
 import { store } from './Store';
 
@@ -20,14 +20,13 @@ export class Commands {
    *  - any other control reached with the keyboard: Ctrl, Alt and function keys and Escape; the rest belongs to the control
    *  - the 3D view, nothing at all, or a control clicked with the mouse: all of them (but Tab moves on from such a control, unless it is a tool) */
   bindKeyboard() {
-    let byKeys = false, typed: EventTarget | null = null; // the focus was moved with the keyboard; a field with typing that is not applied
+    let byKeys = false; // the focus was moved with the keyboard
+    watchTyping();
     window.addEventListener('pointerdown', () => { byKeys = false; }, true);
-    window.addEventListener('input', e => { typed = e.target; }, true);
-    for (const done of ['change', 'focusout']) window.addEventListener(done, () => { typed = null; }, true);
     window.addEventListener('keydown', e => {
       if (e.isComposing || e.getModifierState('AltGraph')) return; // writing a character
       const t = e.target instanceof HTMLElement ? e.target : document.body, combo = keyName(e);
-      if (this.press(combo, t, byKeys, typed === t)) e.preventDefault();
+      if (this.press(combo, t, byKeys, isTyping(t))) e.preventDefault();
       else if (/^(Shift\+)?(Tab|Enter|Space)$/.test(combo)) byKeys = true;
     });
   }

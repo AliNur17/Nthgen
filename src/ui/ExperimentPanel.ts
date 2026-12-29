@@ -1,5 +1,5 @@
 // Experiment mode side panel (sensors, actions, rewards, failure, physics) and the live test overlay.
-import { h, clear, section, btn, note, guard, selectField, numField, checkField, icon } from './dom';
+import { h, clear, section, btn, note, guard, selectField, numField, checkField, icon, listen, patch, say } from './dom';
 import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
 import { sensorCard, actionCard, rewardCard, SENSOR_HELP, ACTION_HELP, REWARD_HELP } from './Cards';
@@ -23,23 +23,21 @@ export class ExperimentPanel {
   private toggle(id: string) { this.open.has(id) ? this.open.delete(id) : this.open.add(id); this.render(); }
 
   render() {
-    const scroll = this.el.parentElement?.scrollTop ?? 0;
     this.shownKind = this.sim.kind;
-    clear(this.el);
     const p = store.project, a = Ops.currentAgent();
-    if (!a) { this.el.append(h('div', { class: 'empty' }, 'There is no agent yet. Create one in Rig mode (Joint tool) or start from a template.', h('br'), btn('Go to Rig mode', () => store.setMode('rig'), { cls: 'small' }))); return; }
+    if (!a) { patch(this.el, h('div', { class: 'empty' }, 'There is no agent yet. Create one in Rig mode (Joint tool) or start from a template.', h('br'), btn('Go to Rig mode', () => store.setMode('rig'), { cls: 'small' }))); return; }
     const shape = brainShape(a), issues = agentIssues(a);
     const addMenu = <T extends string>(label: string, help: Record<T, string>, add: (t: T) => void) => {
       const sel = h('select', { 'aria-label': label, style: 'width:auto;flex:1' }, h('option', { value: '' }, label), Object.keys(help).map(k => h('option', { value: k, title: help[k as T] }, Ops.prettyType(k))));
-      sel.addEventListener('change', () => { if (sel.value) guard(() => add(sel.value as T)); sel.value = ''; });
+      listen(sel, 'change', e => { const s = e.currentTarget as HTMLSelectElement, t = s.value as T; s.value = ''; if (t) guard(() => add(t)); });
       return sel;
     };
-    this.el.append(
+    patch(this.el,
       h('div', { class: 'pad' },
         p.agents.length > 1 ? selectField('Train agent', p.training.agentId ?? p.agents[0].id, p.agents.map(x => [x.id, x.name] as [string, string]), v => guard(() => store.commit('Training agent', () => { p.training.agentId = v; }))) : null,
         ...issues.map(i => note(i.text, i.level)),
         h('div', { class: 'btn-row' },
-          btn(this.sim.kind === 'preview' ? 'Restart preview' : 'Run preview', () => this.sim.preview('auto'), { icon: 'play', cls: 'primary', title: 'Simulate the agent with its current brain (or a random one) and watch sensors, actions and rewards live.' }),
+          btn(this.sim.kind === 'preview' ? 'Restart preview' : 'Run preview', () => this.sim.preview('auto'), { key: 'preview', icon: 'play', cls: 'primary', title: 'Simulate the agent with its current brain (or a random one) and watch sensors, actions and rewards live.' }),
           btn('Manual test', () => this.sim.preview('manual'), { icon: 'joint', title: 'Drive each action yourself with sliders to check the agent can physically do what you ask.' })),
         h('div', { style: 'color:var(--text-2)', title: 'The size of the agent’s brain' }, `${shape.inputs.length} inputs → ${a.brain.hidden.join('×') || 'direct'} → ${shape.outputs.length} outputs`)),
       section(`Sensors (${a.sensors.length})`, [
@@ -71,7 +69,6 @@ export class ExperimentPanel {
       ], { open: false }),
       section('World physics', this.insp.physicsFields(), { open: false }),
     );
-    requestAnimationFrame(() => { if (this.el.parentElement) this.el.parentElement.scrollTop = scroll; });
   }
 }
 
@@ -81,6 +78,7 @@ export class TestPanel {
   /** Large title over the scene: which brain is running and how it is doing. */
   readonly caption = h('div', { class: 'caption', hidden: true }, h('b'), h('span'));
   private built = '';
+  private said = '';
   private live = { sensors: h('div', { class: 'bars' }), actions: h('div', { class: 'bars' }), joints: h('div', { class: 'bars' }), breakdown: h('div', { class: 'breakdown' }) };
   private last = 0;
   constructor(private sim: SimController) {
@@ -91,12 +89,12 @@ export class TestPanel {
     const s = this.sim, sim = s.primary!;
     this.built = `${s.kind}|${s.brainLabel}|${sim.sensorLabels.length}|${sim.actionLabels.length}|${s.sims.length}`;
     const speed = h('select', { 'aria-label': 'Simulation speed', style: 'width:auto' }, [0.1, 0.25, 0.5, 1, 2, 4, 8].map(v => h('option', { value: String(v), selected: v === s.speed }, `${v}×`)));
-    speed.addEventListener('change', () => { s.speed = +speed.value; });
+    listen(speed, 'change', e => { s.speed = +(e.currentTarget as HTMLSelectElement).value; });
     const brainSel = h('select', { 'aria-label': 'Brain', style: 'width:auto' }, ([['auto', 'Best available'], ['random', 'Random brain'], ['saved', 'Saved brain'], ['champion', 'Training champion'], ['manual', 'Manual control']] as [BrainSource, string][]).map(([v, l]) => h('option', { value: v }, l)));
-    brainSel.addEventListener('change', () => s.preview(brainSel.value as BrainSource));
+    listen(brainSel, 'change', e => s.preview((e.currentTarget as HTMLSelectElement).value as BrainSource));
     const manual = s.brainLabel === 'Manual control';
-    clear(this.el);
-    this.el.append(
+    brainSel.value = manual ? 'manual' : s.brainLabel === 'Saved brain' ? 'saved' : s.brainLabel === 'Training champion' ? 'champion' : 'random';
+    patch(this.el,
       h('div', { class: 'panel-head' }, icon('play', 13), s.kind === 'watch' ? 'Watching' : 'Preview', h('span', { class: 'spacer' }),
         h('button', { class: 'node-btn on', title: 'Close (Esc)', 'aria-label': 'Close simulation', onclick: () => s.stop() }, icon('x', 13))),
       h('div', { style: 'padding:6px 10px;display:grid;gap:6px' },
@@ -114,15 +112,14 @@ export class TestPanel {
           section('Sensors', [this.live.sensors], { id: 'live.sensors', open: false, help: 'What the brain receives right now.' }),
           section('Joint angles', [this.live.joints], { id: 'live.joints', open: false })) : h('p', { class: 'sec-help', style: 'padding:0' }, 'Showing several agents at once. Watch a single agent to see its live sensors and rewards.'),
       ));
-    (brainSel as HTMLSelectElement).value = manual ? 'manual' : s.brainLabel === 'Saved brain' ? 'saved' : s.brainLabel === 'Training champion' ? 'champion' : 'random';
   }
 
   private manualSliders() {
     const s = this.sim, sim = s.primary!;
     return h('div', { style: 'display:grid;gap:2px' }, sim.actionLabels.map((l, i) => {
       const r = h('input', { type: 'range', min: '-1', max: '1', step: '0.01', value: String(s.manual[i] ?? 0), 'aria-label': l });
-      r.addEventListener('input', () => { s.manual[i] = +r.value; });
-      r.addEventListener('dblclick', () => { s.manual[i] = 0; r.value = '0'; });
+      listen(r, 'input', e => { s.manual[i] = +(e.currentTarget as HTMLInputElement).value; });
+      listen(r, 'dblclick', e => { s.manual[i] = 0; (e.currentTarget as HTMLInputElement).value = '0'; });
       return h('label', { class: 'field', style: 'grid-template-columns:110px 1fr' }, h('span', { class: 'field-label', title: l }, channelName(l, 'out')), r);
     }));
   }
@@ -138,8 +135,8 @@ export class TestPanel {
       const r = h('input', { type: 'range', min: String(j.minAngle), max: String(j.maxAngle), step: slider ? '0.005' : '1', value: String(s.manualJoints[j.id]?.[dof] ?? rest), 'aria-label': `${l} target` });
       const show = () => { const v = s.manualJoints[j.id]?.[dof]; r.value = String(v ?? rest); val.textContent = v === undefined ? 'free' : slider ? `${v.toFixed(2)} m` : `${v.toFixed(0)}°`; };
       // touching one axis takes over the whole joint; its other axes hold at the values their sliders show (rest)
-      r.addEventListener('input', () => { (s.manualJoints[j.id] ??= Array.from({ length: dofCount(j) }, () => rest))[dof] = +r.value; shows.forEach(f => f()); });
-      r.addEventListener('dblclick', () => { delete s.manualJoints[j.id]; r.value = String(rest); shows.forEach(f => f()); });
+      listen(r, 'input', e => { (s.manualJoints[j.id] ??= Array.from({ length: dofCount(j) }, () => rest))[dof] = +(e.currentTarget as HTMLInputElement).value; shows.forEach(f => f()); });
+      listen(r, 'dblclick', e => { delete s.manualJoints[j.id]; (e.currentTarget as HTMLInputElement).value = String(rest); shows.forEach(f => f()); });
       shows.push(show); show();
       return h('label', { class: 'field', style: 'grid-template-columns:110px 1fr auto' }, h('span', { class: 'field-label', title: l }, l), r, val);
     }));
@@ -161,11 +158,14 @@ export class TestPanel {
 
   update() {
     const s = this.sim;
-    if (!s.active || !s.primary) { this.el.style.display = 'none'; this.caption.hidden = true; this.built = ''; return; }
+    if (!s.active || !s.primary) { if (this.built) say('Preview closed'); this.el.style.display = 'none'; this.caption.hidden = true; this.built = this.said = ''; return; }
     this.el.style.display = ''; this.caption.hidden = false;
     const sim = s.primary;
     const key = `${s.kind}|${s.brainLabel}|${sim.sensorLabels.length}|${sim.actionLabels.length}|${s.sims.length}`;
-    if (key !== this.built) this.build();
+    if (key !== this.built) { this.build(); this.said = ''; }
+    // the title changes many times a second; screen readers hear the start, a pause and the first result
+    const state = s.paused ? 'paused' : 'running', news = !this.said.includes(state) || (this.said.includes('paused') !== s.paused) ? state : sim.done && s.sims.length === 1 && !this.said.includes('ended') ? `ended: ${sim.outcome}, reward ${sim.reward.toFixed(2)}` : '';
+    if (news) { say(`${s.brainLabel} ${news}`); this.said = (this.said.includes('ended') || news.startsWith('ended') ? 'ended ' : '') + state; }
     const now = performance.now();
     if (now - this.last < 80 && !s.paused) return; // ~12 Hz panel refresh keeps the viewport smooth
     this.last = now;

@@ -1,6 +1,6 @@
 // Save / Save As / Open / Rename / Duplicate / Delete / Export / Import / recovery / unsaved-change guard.
 import { store } from './Store';
-import { h, modal, toast, confirmDialog, promptDialog, btn, icon, guard, redraw } from '../ui/dom';
+import { h, modal, toast, confirmDialog, promptDialog, btn, icon, guard, patch } from '../ui/dom';
 import { saveProject, loadProject, deleteProject, listProjects, writeRecovery, leftRecoveries, dropRecovery, holdTab, ChangedElsewhere, downloadText, pickFile, type RecoveryCopy } from '../persistence/ProjectStorage';
 import { local, session } from '../util/storage';
 import { serialize, deserialize } from '../persistence/Serializer';
@@ -201,13 +201,13 @@ export class ProjectManager {
     const m = modal('Open project', [h('div', { class: 'btn-row', style: 'margin-bottom:10px' }, btn('Import file…', () => { m.close(); guard(() => this.importFile()); }, { icon: 'upload', cls: 'small' })), list], [{ label: 'Close' }], { wide: true });
     const refresh = async () => {
       const ps = await listProjects();
-      redraw(list, () => list.replaceChildren(...(ps.length ? ps.map(s => h('div', { class: 'proj-item' },
+      patch(list, ...(ps.length ? ps.map(s => h('div', { class: 'proj-item', 'data-key': s.id },
         icon('folder', 16),
         h('div', { class: 'nm', tabIndex: 0, role: 'button', onclick: () => open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') open(s.id); } }, h('strong', {}, s.name, s.id === store.project.id ? ' (open)' : ''), h('span', {}, `${s.template || 'custom'} · ${s.runs} saved run(s) · modified ${new Date(s.modified).toLocaleString()}`)),
         btn('', () => duplicate(s.id), { icon: 'copy', iconOnly: true, cls: 'small', title: 'Duplicate' }),
         btn('', () => exportOne(s.id), { icon: 'download', iconOnly: true, cls: 'small', title: 'Export' }),
         btn('', () => del(s.id, s.name), { icon: 'trash', iconOnly: true, cls: 'small danger', title: 'Delete' }),
-      )) : [h('div', { class: 'empty' }, 'No saved projects in this browser yet.')])));
+      )) : [h('div', { class: 'empty' }, 'No saved projects in this browser yet.')]));
     };
     const open = async (id: string) => {
       if (!(await this.confirmDiscard())) return;

@@ -134,8 +134,8 @@ export class Home {
         btn('Take the tour', this.startTour, { icon: 'help' }),
         store.project.agents.length || store.project.objects.length ? btn(`Continue “${store.project.meta.name}”`, () => store.setMode('build'), { icon: 'play' }) : null),
       h('div', { class: 'home-grid' },
-        h('div', {}, h('h3', {}, 'Start from a template'), h('div', { class: 'tpl-grid' }, TEMPLATES.map(t => h('button', { class: 'tpl', onclick: () => newProjectWizard(this.pm, t.id) }, templatePreview(t), h('span', { class: 'tpl-name' }, t.name), h('span', { style: 'color:var(--text-2)' }, `${t.difficulty} · ${t.learns}`))))),
-        h('div', {}, h('h3', {}, 'Recent projects'), recent)));
+        h('div', {}, h('h2', {}, 'Start from a template'), h('div', { class: 'tpl-grid' }, TEMPLATES.map(t => h('button', { class: 'tpl', onclick: () => newProjectWizard(this.pm, t.id) }, templatePreview(t), h('span', { class: 'tpl-name' }, t.name), h('span', { style: 'color:var(--text-2)' }, `${t.difficulty} · ${t.learns}`))))),
+        h('div', {}, h('h2', {}, 'Recent projects'), recent)));
     const list = await listProjects();
     recent.replaceChildren(...(list.length ? list.slice(0, 12).map(s => h('div', { class: 'proj-item' }, icon('folder', 16),
       h('div', { class: 'nm', role: 'button', tabIndex: 0, onclick: () => this.open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') this.open(s.id); } }, h('strong', {}, s.name), h('span', {}, `${s.template || 'custom'} · ${s.runs} run(s) · ${new Date(s.modified).toLocaleString()}`)))) : [h('div', { class: 'empty' }, 'No saved projects yet. Pick a template to begin.')]),

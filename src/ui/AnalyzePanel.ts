@@ -1,5 +1,5 @@
 // Analyze mode: dashboard over the live session or saved runs, run comparison, and the brain viewer/editor.
-import { h, btn, guard, toast, confirmDialog, promptDialog, note, numField, redraw } from './dom';
+import { h, btn, guard, toast, confirmDialog, promptDialog, note, numField, listen, patch } from './dom';
 import { store } from '../app/Store';
 import { lineChart, barChart, DASH } from './Charts';
 import { barScale, binRanges, channelName } from './chartMath';
@@ -42,7 +42,7 @@ export class AnalyzePanel {
     // built off-page and swapped in one step: emptying the panel first collapses it and resets its scroll position
     const scroll = this.el.scrollTop, out = document.createDocumentFragment();
     this.build(out);
-    redraw(this.el, () => this.el.replaceChildren(out));
+    patch(this.el, ...out.childNodes);
     if (this.el.scrollTop !== scroll) this.el.scrollTop = scroll; // only when clamped: setting it cancels a scroll in progress
   }
 
@@ -50,11 +50,11 @@ export class AnalyzePanel {
     const p = store.project, cur = this.current(), stats = cur.stats;
     const srcSel = h('select', { 'aria-label': 'Data source' }, h('option', { value: 'session' }, `Current session (${this.tc.session.stats.length} gen)`), p.runs.map(r => h('option', { value: r.id }, `${r.name} (${r.stats.length} gen)`)));
     srcSel.value = this.source;
-    srcSel.addEventListener('change', () => { this.source = srcSel.value; this.gen = -1; this.render(); });
+    listen(srcSel, 'change', e => { this.source = (e.currentTarget as HTMLSelectElement).value; this.gen = -1; this.render(); });
     const gi = this.gen < 0 || this.gen >= stats.length ? stats.length - 1 : this.gen;
     const g = stats[gi];
     const slider = h('input', { type: 'range', min: '0', max: String(Math.max(0, stats.length - 1)), value: String(Math.max(0, gi)), 'aria-label': 'Generation', style: 'width:220px' });
-    slider.addEventListener('input', () => { this.gen = +slider.value === stats.length - 1 ? -1 : +slider.value; this.render(); });
+    listen(slider, 'input', e => { const g = +(e.currentTarget as HTMLInputElement).value; this.gen = g === stats.length - 1 ? -1 : g; this.render(); });
     const agent = p.agents.find(a => a.id === p.training.agentId) ?? p.agents[0];
     const shape = agent ? brainShape(agent) : null;
     out.append(h('div', { class: 'analyze-head' },
@@ -97,7 +97,7 @@ export class AnalyzePanel {
 
   private compareChart() {
     const runs = store.project.runs.filter(r => this.compare.has(r.id));
-    if (runs.length < 1) return h('div', { class: 'panel short' }, h('div', { class: 'chart-title' }, h('h4', {}, 'Compare runs')), h('p', { class: 'sec-help', style: 'padding:0' }, 'Tick two or more saved runs below to overlay their best fitness.'));
+    if (runs.length < 1) return h('div', { class: 'panel short' }, h('div', { class: 'chart-title' }, h('h2', {}, 'Compare runs')), h('p', { class: 'sec-help', style: 'padding:0' }, 'Tick two or more saved runs below to overlay their best fitness.'));
     // color follows the run's position in the project's run list, so toggling others never repaints it
     const all = store.project.runs;
     return h('div', { class: 'panel span2' }, lineChart('Best fitness: run comparison', runs.slice(0, 6).map(r => ({ name: r.name, values: r.stats.map(s => s.best), slot: all.indexOf(r) % 6, dash: DASH[all.indexOf(r) % 6] })), { xLabel: 'Generation', height: 180 }),
@@ -106,13 +106,13 @@ export class AnalyzePanel {
 
   private runsPanel() {
     const runs = store.project.runs;
-    return h('div', { class: 'panel span2' }, h('div', { class: 'chart-title' }, h('h4', {}, `Saved runs (${runs.length})`)),
+    return h('div', { class: 'panel span2' }, h('div', { class: 'chart-title' }, h('h2', {}, `Saved runs (${runs.length})`)),
       !runs.length ? h('p', { class: 'sec-help', style: 'padding:0' }, 'Use “Save run…” in Train mode to keep a run for comparison.') : null,
       h('div', { class: 'proj-list' }, runs.map(r => {
         const cb = h('input', { type: 'checkbox', checked: this.compare.has(r.id), 'aria-label': `Compare ${r.name}` });
-        cb.addEventListener('change', () => { cb.checked ? this.compare.add(r.id) : this.compare.delete(r.id); this.render(); });
+        listen(cb, 'change', e => { (e.currentTarget as HTMLInputElement).checked ? this.compare.add(r.id) : this.compare.delete(r.id); this.render(); });
         const best = r.stats.length ? Math.max(...r.stats.map(s => s.best)) : 0;
-        return h('div', { class: 'proj-item' }, cb,
+        return h('div', { class: 'proj-item', 'data-key': r.id }, cb,
           h('div', { class: 'nm', onclick: () => { this.source = r.id; this.gen = -1; this.render(); } }, h('strong', {}, r.name), h('span', {}, `${r.algorithm.toUpperCase()} · ${r.stats.length} generations · best ${best.toFixed(2)} · pop ${r.config.populationSize} · ${new Date(r.created).toLocaleString()}`)),
           btn('', async () => { const n = await promptDialog('Rename run', 'Name', r.name); if (n) store.commit('Rename run', () => { r.name = n; }); }, { icon: 'edit', iconOnly: true, cls: 'small', title: 'Rename' }),
           btn('', () => guard(() => this.loadChampion(r)), { icon: 'brain', iconOnly: true, cls: 'small', title: 'Load this run’s champion into the agent' }),
@@ -146,7 +146,7 @@ class NNView {
     const chosen = srcs.find(s => s[1]) ?? srcs[0];
     const key = chosen[0] + (chosen[1] ? chosen[1].conns.length + ':' + chosen[1].nodes.length + ':' + chosen[1].conns.reduce((a, c) => a + c.w, 0).toFixed(4) : '');
     if (key !== this.sourceKey && !this.dirty) { this.sourceKey = key; this.edited = chosen[1] ? cloneGenome(chosen[1]) : null; this.selConn = -1; }
-    const wrap = h('div', {}, h('div', { class: 'chart-title' }, h('h4', {}, 'Brain'), h('span', { class: 'legend' }, h('span', {}, h('i', { style: 'background:var(--chart-1)' }), 'positive weight'), h('span', {}, h('i', { style: 'background:var(--neg)' }), 'negative weight'), h('span', {}, 'dashed = disabled'))));
+    const wrap = h('div', {}, h('div', { class: 'chart-title' }, h('h2', {}, 'Brain'), h('span', { class: 'legend' }, h('span', {}, h('i', { style: 'background:var(--chart-1)' }), 'positive weight'), h('span', {}, h('i', { style: 'background:var(--neg)' }), 'negative weight'), h('span', {}, 'dashed = disabled'))));
     const g = this.edited;
     if (!g) { wrap.append(h('p', { class: 'sec-help', style: 'padding:0' }, 'No brain to show yet: train a generation or save a brain into the agent.')); return wrap; }
     wrap.append(h('p', { class: 'sec-help', style: 'padding:0 0 6px' }, `${this.dirty ? 'Edited copy of ' : ''}${chosen[0]}: ${g.nodes.length} neurons, ${g.conns.filter(c => c.on).length}/${g.conns.length} active connections. Click a connection to inspect, disable or re-weight it. Edits change the real brain once saved.`));

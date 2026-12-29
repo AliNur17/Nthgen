@@ -5,7 +5,7 @@ import { Commands, type Command } from './Commands';
 import { ProjectManager, CHECKLIST } from './ProjectManager';
 import { SimController } from './SimController';
 import * as Ops from './Ops';
-import { h, clear, btn, icon, modal, toast, guard, checkField, selectField, numField, openSection, numInput } from '../ui/dom';
+import { h, btn, icon, modal, toast, guard, checkField, selectField, numField, openSection, numInput, listen, patch, say } from '../ui/dom';
 import { menuItem, menuSep, popover, closeMenu } from '../ui/menu';
 import { Viewport, type DrawPlane, type Shading, type ViewName } from '../editor/Viewport';
 import { AxisBall } from '../editor/AxisBall';
@@ -46,7 +46,9 @@ export class App {
   private side = h('div', { id: 'side', role: 'complementary', 'aria-label': 'Properties' });
   private vpWrap = h('div', { id: 'viewport-wrap' });
   private options = h('div', { class: 'tool-options', role: 'toolbar', 'aria-label': 'Tool options' });
-  private guide = h('div', { class: 'guide', role: 'status', 'aria-live': 'polite' });
+  private guide = h('div', { class: 'guide' });
+  private guideSaid = '';
+  private point = [0, 1, 2].map(i => h('input', { type: 'number', step: '0.25', value: '0', 'aria-label': 'XYZ'[i] + ' coordinate', title: 'XYZ'[i] })); // kept, so that typed coordinates survive a redraw
   private alerts = h('div', { class: 'alerts' });
   private stats = h('div', { class: 'menu-stats' });
   private bottom = h('div', { id: 'bottom' });
@@ -143,19 +145,17 @@ export class App {
     const showMode = !!modePanel && (this.sideTab === 'mode' || !sel), key = `${m}|${showMode}|${sel}`;
     if (key === this.sideShown && !force) return; // the panels redraw themselves
     this.sideShown = key;
-    clear(this.side);
     this.side.hidden = !modePanel && !sel;
-    if (modePanel && sel) {
-      const tab = (id: 'inspector' | 'mode', label: string) => { const on = showMode === (id === 'mode'); return h('button', { class: 'side-tab' + (on ? ' on' : ''), role: 'tab', 'aria-selected': String(on), onclick: () => { this.sideTab = id; this.layoutSide(); } }, label); };
-      this.side.append(h('div', { class: 'side-tabs', role: 'tablist' }, tab('mode', m === 'experiment' ? 'Experiment' : 'Training'), tab('inspector', 'Selection')));
-    }
-    if (showMode) { this.side.append(modePanel!.el); modePanel!.render(); }
-    else if (sel) { this.side.append(this.inspector.el); this.inspector.render(); }
+    const tab = (id: 'inspector' | 'mode', label: string) => { const on = showMode === (id === 'mode'); return h('button', { class: 'side-tab' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { this.sideTab = id; this.layoutSide(); } }, label); };
+    const panel = showMode ? modePanel : sel ? this.inspector : null;
+    patch(this.side, modePanel && sel ? h('div', { class: 'side-tabs', role: 'group', 'aria-label': 'Side panel' }, tab('mode', m === 'experiment' ? 'Experiment' : 'Training'), tab('inspector', 'Selection')) : null, panel?.el);
+    panel?.render();
   }
 
   // ---------------- top bar ----------------
   private nameEl = h('button', { class: 'proj-name', title: 'Project menu', 'aria-haspopup': 'true', 'aria-expanded': 'false' });
-  private modesEl = h('div', { class: 'modes', role: 'tablist', 'aria-label': 'Modes' });
+  private modesEl = h('nav', { class: 'modes', 'aria-label': 'Modes' });
+  private titleEl = h('h1', { class: 'sr-only' }); // Home has a visible one
   private undoBtn!: HTMLButtonElement; private redoBtn!: HTMLButtonElement; private saveBtn!: HTMLButtonElement; private playBtn!: HTMLButtonElement;
   private trainPill = h('button', { class: 'train-pill', hidden: true, onclick: () => store.setMode('train') });
   private topBar() {
@@ -170,8 +170,8 @@ export class App {
     this.playBtn = btn('', run('sim.play'), { icon: 'play', iconOnly: true, title: 'Play / pause', shortcut: 'Space' });
     const more: HTMLButtonElement = btn('', () => popover(more, [
       cmd('Find a command…', 'app.palette', 'cmd'), cmd('Preferences…', 'app.prefs', 'gear'), menuSep(), cmd('Help & shortcuts', 'app.help', 'help'), cmd('Take the tour', 'app.tour')], { label: 'More', right: true }), { icon: 'dots', iconOnly: true, cls: 'ghost', title: 'Commands, preferences and help' });
-    for (const [m, label] of MODES) if (m !== 'project') this.modesEl.append(h('button', { role: 'tab', 'data-mode': m, title: modeTip(m), onclick: () => store.setMode(m) }, label));
-    return h('div', { id: 'topbar', role: 'banner' },
+    for (const [m, label] of MODES) if (m !== 'project') this.modesEl.append(h('button', { 'data-mode': m, title: modeTip(m), onclick: () => store.setMode(m) }, label));
+    return h('div', { id: 'topbar', role: 'banner' }, this.titleEl,
       h('div', { class: 'top-group' }, h('button', { class: 'brand', 'data-mode': 'project', title: modeTip('project'), 'aria-label': 'Home', onclick: () => store.setMode('project') }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' })), this.nameEl, this.undoBtn, this.redoBtn, this.saveBtn),
       this.modesEl, h('div', { class: 'top-group end' }, this.trainPill, this.playBtn, more));
   }
@@ -179,7 +179,8 @@ export class App {
     const p = store.project, live = (this.sim.active && !this.sim.paused) || !!store.playing;
     this.nameEl.replaceChildren(h('span', {}, p.meta.name), icon('down', 12));
     document.title = store.mode === 'project' ? 'Nthgen Lab' : `${p.meta.name} · Nthgen Lab`;
-    this.modesEl.querySelectorAll('button').forEach(b => { const on = b.dataset.mode === store.mode; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); });
+    this.modesEl.querySelectorAll('button').forEach(b => { const on = b.dataset.mode === store.mode; b.classList.toggle('active', on); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
+    this.titleEl.hidden = store.mode === 'project'; this.titleEl.textContent = `${p.meta.name}, ${MODES.find(x => x[0] === store.mode)![1]}`;
     this.saveBtn.hidden = !store.dirty;
     this.undoBtn.disabled = !store.canUndo(); this.undoBtn.title = store.canUndo() ? `Undo ${store.undoLabel()} (Ctrl+Z)` : 'Nothing to undo';
     this.redoBtn.disabled = !store.canRedo(); this.redoBtn.title = store.canRedo() ? `Redo ${store.redoLabel()} (Ctrl+Y)` : 'Nothing to redo';
@@ -197,18 +198,17 @@ export class App {
   /** Settings of the current drawing tool, above the dock; nothing for the other tools. */
   private renderOptions() {
     const t = this.tools, out: (Node | string)[] = [];
-    const sel = <T extends string>(label: string, value: T, opts: [T, string][], on: (v: T) => void, title = label) => { const s = h('select', { 'aria-label': label, title }, opts.map(([v, l]) => h('option', { value: v, selected: v === value }, l))); s.addEventListener('change', () => on(s.value as T)); return s; };
+    const sel = <T extends string>(label: string, value: T, opts: [T, string][], on: (v: T) => void, title = label) => { const s = h('select', { 'aria-label': label, title }, opts.map(([v, l]) => h('option', { value: v, selected: v === value }, l))); listen(s, 'change', e => on((e.currentTarget as HTMLSelectElement).value as T)); return s; };
     if (t.tool === 'objective') out.push(h('span', { class: 'lbl' }, 'Role'), sel<ZoneRole>('Objective role', t.objectiveRole, [['goal', 'Goal'], ['hazard', 'Hazard'], ['reward', 'Reward zone'], ['penalty', 'Penalty zone'], ['boundary', 'Boundary'], ['finish', 'Finish line'], ['spawn', 'Spawn area'], ['path', 'Path']], v => { t.objectiveRole = v; this.refreshChrome(); }));
     if (t.isDrawing) {
       out.push(h('span', { class: 'lbl' }, 'Plane'), sel<DrawPlane>('Drawing plane', t.plane, [['ground', 'Ground'], ['top', 'Top (XZ at height)'], ['front', 'Front (XY)'], ['side', 'Side (ZY)'], ['camera', 'Camera-facing']], v => { t.plane = v; this.refreshChrome(); }, 'Plane that clicks are projected onto'));
       if (t.plane !== 'ground' && t.plane !== 'camera') { out.push(numInput('Plane offset', t.planeLevel, v => { t.planeLevel = v; }, { step: 0.25, title: 'Plane offset along its normal' })); }
-      const xyz = [0, 0, 0].map((_, i) => h('input', { type: 'number', step: '0.25', value: '0', 'aria-label': 'XYZ'[i] + ' coordinate', title: 'XYZ'[i] }));
-      out.push(h('span', { class: 'lbl' }, 'Point'), ...xyz,
-        btn('Add', () => guard(() => { const v = xyz.map(x => parseFloat(x.value)); if (v.some(x => !Number.isFinite(x))) throw new Error('Enter numbers for X, Y and Z.'); t.addTypedPoint(v as Vec3); }), { cls: 'small', title: 'Add a point at exact coordinates' }));
+      out.push(h('span', { class: 'lbl' }, 'Point'), ...this.point,
+        btn('Add', () => guard(() => { const v = this.point.map(x => parseFloat(x.value)); if (v.some(x => !Number.isFinite(x))) throw new Error('Enter numbers for X, Y and Z.'); t.addTypedPoint(v as Vec3); }), { cls: 'small', title: 'Add a point at exact coordinates' }));
       if (t.draft.length) out.push(btn('Finish', () => guard(() => t.finishDraft(false)), { cls: 'small primary', shortcut: 'Enter' }), btn('Close loop', () => guard(() => t.finishDraft(true)), { cls: 'small', shortcut: 'Shift+Enter' }), btn('Cancel', () => t.cancelDraft(), { cls: 'small', shortcut: 'Esc' }));
     }
     if (!out.length && !this.options.hidden) this.options.hidden = true;
-    if (out.length) { this.options.hidden = false; this.options.replaceChildren(...out); }
+    if (out.length) { this.options.hidden = false; patch(this.options, ...out); }
   }
 
   private viewMenu() {
@@ -282,7 +282,8 @@ export class App {
     }
     this.guide.className = 'guide' + (error ? ' error' : '');
     this.guide.hidden = !text;
-    this.guide.replaceChildren(error ? icon('warn', 16) : progress ?? '', h('span', { class: 'guide-text' }, text), action ?? '',
+    if (text && text !== this.guideSaid) say(this.guideSaid = text); // only when it is new: this is drawn again after every change
+    patch(this.guide, error ? icon('warn', 16) : progress ?? '', h('span', { class: 'guide-text' }, text), action ?? '',
       action ? h('button', { class: 'node-btn on', title: 'Hide these hints', 'aria-label': 'Hide these hints', onclick: () => { this.stepsHidden = true; this.renderGuide(); } }, icon('x', 12)) : '');
   }
 
@@ -292,7 +293,7 @@ export class App {
     const joints = p.agents.reduce((n, x) => n + x.joints.length, 0), fps = Math.round(this.vp.fps), n = (c: number, w: string) => `${c} ${w}${c === 1 ? '' : 's'}`;
     this.stats.textContent = `${fps} fps · ${n(p.objects.length, 'object')} · ${n(p.agents.length, 'agent')} · ${n(joints, 'joint')}`;
     const slow = fps < 25 && (this.sim.sims.length > 4 || this.vp.particles.total > 5000);
-    this.alerts.replaceChildren(
+    patch(this.alerts,
       slow ? h('span', { class: 'alert', title: 'Fewer agents or particles will help.' }, icon('warn', 14), `${fps} fps`) : '',
       issues.length ? h('button', { class: 'alert', title: issues.map(i => i.text).join('\n'), 'aria-label': `${n(issues.length, 'issue')} with the agent`, onclick: () => { if (a) store.select({ kind: 'agent', id: a.id }); } }, icon('warn', 14), String(issues.length)) : '');
     const busy = s.state === 'running' || s.state === 'paused';
