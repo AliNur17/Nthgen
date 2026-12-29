@@ -1,6 +1,7 @@
 // CPU particles rendered as one THREE.Points per emitter. Emitters run continuously ('always'),
 // inside their time range ('timeline'), or burst on simulation events.
 import * as THREE from 'three';
+import { emitterDefaults } from '../model/defaults';
 import type { EmitterProps, ParticlePreset, SceneObject, Vec3 } from '../model/types';
 
 export const PARTICLE_PRESETS: Record<ParticlePreset, Partial<EmitterProps>> = {
@@ -14,6 +15,12 @@ export const PARTICLE_PRESETS: Record<ParticlePreset, Partial<EmitterProps>> = {
   trail: { rate: 60, burst: 10, speed: 0.05, spread: 10, gravity: 0, drag: 3, lifespan: 1.0, size: 0.08, sizeEnd: 0.0, color: '#4c9aff', colorEnd: '#b18cff', blend: 'additive', collide: false },
   debris: { rate: 20, burst: 35, speed: 3, spread: 60, gravity: -9.8, drag: 0.1, lifespan: 2, size: 0.09, sizeEnd: 0.09, color: '#7d7466', colorEnd: '#4a453d', blend: 'normal', collide: true },
 };
+
+/** The values an emitter gets from a preset. What a preset does not name has its usual value, not the one of the preset before. */
+export function presetValues(preset: ParticlePreset): Partial<EmitterProps> {
+  const looks = new Set(Object.values(PARTICLE_PRESETS).flatMap(x => Object.keys(x)));
+  return { ...Object.fromEntries(Object.entries(emitterDefaults()).filter(([k]) => looks.has(k))), ...PARTICLE_PRESETS[preset], preset };
+}
 
 const VERT = `attribute float size; attribute vec4 rgba; varying vec4 vC; uniform float scale;
 void main(){ vC = rgba; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = size * scale / max(0.1, -mv.z); gl_Position = projectionMatrix * mv; }`;
@@ -32,12 +39,13 @@ export class ParticleField {
   /** Rebuild pools to match the project's emitters (keeps live particles of unchanged emitters). */
   sync(emitters: SceneObject[]) {
     const ids = new Set(emitters.map(e => e.id));
-    for (const [id, p] of this.pools) if (!ids.has(id)) { this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); this.pools.delete(id); }
+    const drop = (id: string, p: Pool) => { this.scene.remove(p.pts); p.pts.geometry.dispose(); (p.pts.material as THREE.Material).dispose(); this.pools.delete(id); this.total -= p.alive; }; // its particles make room for others
+    for (const [id, p] of this.pools) if (!ids.has(id)) drop(id, p);
     for (const e of emitters) {
       const ex = this.pools.get(e.id);
       const max = Math.max(1, Math.min(20000, e.emitter!.maxParticles | 0));
       if (ex && ex.pos.length === max * 3 && (ex.pts.material as THREE.ShaderMaterial).blending === blendOf(e.emitter!)) { ex.def = e; continue; }
-      if (ex) { this.scene.remove(ex.pts); ex.pts.geometry.dispose(); (ex.pts.material as THREE.Material).dispose(); }
+      if (ex) drop(e.id, ex);
       const g = new THREE.BufferGeometry();
       const pos = new Float32Array(max * 3), size = new Float32Array(max), rgba = new Float32Array(max * 4);
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));

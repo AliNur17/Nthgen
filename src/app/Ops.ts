@@ -11,7 +11,7 @@ import { quat, v3 } from '../util/math';
 import { copyBranch, freePlace, moveUnder, releaseChildren, tops } from '../scene/Tree';
 import type { ImportedPart } from '../persistence/ModelImport';
 import { emitterDefaults } from '../model/defaults';
-import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
+import { PARTICLE_PRESETS, presetValues } from '../particles/ParticleSystem';
 
 const p = () => store.project;
 export const agentOf = (id?: string | null) => (id ? p().agents.find(a => a.id === id) ?? null : null);
@@ -261,7 +261,7 @@ export function addReward(type: RewardRule['type'] = 'velocity', value = 1) {
 }
 
 export function applyPreset(o: SceneObject, preset: keyof typeof PARTICLE_PRESETS) {
-  store.commit('Apply particle preset', () => { o.emitter = { ...emitterDefaults(), ...o.emitter!, ...PARTICLE_PRESETS[preset], preset }; });
+  store.commit('Apply particle preset', () => { o.emitter = { ...emitterDefaults(), ...o.emitter!, ...presetValues(preset) }; });
 }
 
 export const prettyType = (t: string) => t.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
