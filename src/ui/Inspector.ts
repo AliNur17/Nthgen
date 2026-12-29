@@ -14,6 +14,7 @@ import { agentIssues, brainShape, dofCount, dofUnit, jointPose, undrivenDofs } f
 import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 import { quat } from '../util/math';
 import { ctlDot } from './Hierarchy';
+import { zoneIcon } from '../editor/Labels';
 import type { SimController } from '../app/SimController';
 import type { Viewport } from '../editor/Viewport';
 
@@ -159,7 +160,7 @@ export class Inspector {
     ]);
   }
   private object(o: SceneObject): Node[] {
-    const out: Node[] = [this.head(o.type === 'zone' ? 'flag' : o.type === 'emitter' ? 'particles' : o.type === 'light' ? 'light' : o.type === 'camera' ? 'camera' : 'cube', o.type === 'zone' ? `${o.zone!.role} zone` : o.type, o.name, v => upd('Rename', () => { o.name = v; }))];
+    const out: Node[] = [this.head(o.zone ? zoneIcon[o.zone.role] : o.type === 'emitter' ? 'particles' : o.type === 'light' ? 'light' : o.type === 'camera' ? 'camera' : 'cube', o.type === 'zone' ? `${o.zone!.role} zone` : o.type, o.name, v => upd('Rename', () => { o.name = v; }))];
     if (o.type === 'zone') out.push(this.zone(o));
     out.push(this.transform(o));
     if (o.type === 'mesh') out.push(this.geometry(o), this.appearance(o), this.physics(o));

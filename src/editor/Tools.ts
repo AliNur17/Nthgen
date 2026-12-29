@@ -5,11 +5,12 @@ import type { Viewport, DrawPlane } from './Viewport';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
 import type { MeshData, SceneObject, Vec3, ZoneRole } from '../model/types';
-import { h, guard, toast, choiceDialog } from '../ui/dom';
+import { h, guard, say, toast, choiceDialog } from '../ui/dom';
+import { change, degrees as inDegrees, meters, times } from './Labels';
 import { simplifyStroke, centroid, edges as meshEdges } from '../geometry/MeshData';
 import { forwardKinematics, jointById, toBodySpace } from '../skeleton/Skeleton';
 import { jointPose } from '../agents/AgentIO';
-import { evenScale, quat, v3 } from '../util/math';
+import { DEG, evenScale, quat, v3 } from '../util/math';
 import { follow, toParent, worldTransform, type WorldTf } from '../scene/SceneUtil';
 
 export type ToolId = 'select' | 'boxselect' | 'move' | 'rotate' | 'scale' | 'measure' | 'points' | 'lines' | 'polygon' | 'freehand' | 'objective' | 'joint';
@@ -24,7 +25,6 @@ export class Tools {
   private down: { x: number; y: number; world: Vec3 | null } | null = null;
   private boxEl: HTMLElement | null = null;
   private measurePts: Vec3[] = [];
-  private measureEl: HTMLElement | null = null;
   private gizmoStart: Drag | null = null;
   private orbiting = false;
   private press: { x: number; y: number; button: number; rotates: boolean } | null = null;
@@ -76,7 +76,7 @@ export class Tools {
   setTool(t: ToolId) {
     if (this.tool === t) return;
     if (this.isDrawing && this.draft.length) this.cancelDraft();
-    this.tool = t; this.measurePts = []; this.measureEl?.remove(); this.measureEl = null; this.drawPreview();
+    this.tool = t; this.measurePts = []; this.drawPreview();
     this.attachGizmo(); this.onChange(); store.emit('tool');
   }
   /** Tools whose click selects, so a double-click is free to focus. */
@@ -144,7 +144,7 @@ export class Tools {
       case 'measure': {
         const p = this.vp.surfacePoint(e); if (!p) return;
         if (this.measurePts.length >= 2) this.measurePts = [];
-        this.measurePts.push(p); this.drawPreview(); return;
+        this.measurePts.push(p); this.drawPreview(); if (this.measurePts.length === 2) say(this.measured()); return;
       }
       case 'points': case 'lines': case 'polygon': {
         const p = this.planeHit(e); if (!p) return;
@@ -246,16 +246,14 @@ export class Tools {
     if (this.measurePts.length) {
       const v = this.measurePts.map(p => new THREE.Vector3(...p));
       g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(v), new THREE.PointsMaterial({ color: 0xe9edf2, size: 8, sizeAttenuation: false, depthTest: false })));
-      this.measureEl?.remove(); this.measureEl = null;
-      if (v.length === 2) {
-        g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color: 0xe9edf2, depthTest: false })));
-        const mid = v[0].clone().add(v[1]).multiplyScalar(0.5), s = this.vp.toScreen(mid.toArray() as Vec3), d = v[0].distanceTo(v[1]);
-        this.measureEl = this.vp.host.appendChild(h('div', { class: 'measure-label', style: `left:${s.x}px;top:${s.y}px` }, `${d.toFixed(3)} m  (Δx ${(v[1].x - v[0].x).toFixed(2)}, Δy ${(v[1].y - v[0].y).toFixed(2)}, Δz ${(v[1].z - v[0].z).toFixed(2)})`));
-      }
+      if (v.length === 2) g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color: 0xe9edf2, depthTest: false })));
     }
+    const [a, b] = this.measurePts;
+    this.vp.labels.set('measure', b ? [{ at: v3.mul(v3.add(a, b), 0.5), text: this.measured(), rank: 3 }] : []);
     g.renderOrder = 40;
     this.previewObj = g; this.vp.drawLayer.add(g);
   }
+  private measured() { const [a, b] = this.measurePts, d = v3.sub(b, a); return `${meters(Math.hypot(...d))}  (${change(d, '', 2) || 'same place'})`; }
   private drawRect(a: Vec3, b: Vec3) {
     this.drawPreview();
     const pts = [[a[0], 0.02, a[2]], [b[0], 0.02, a[2]], [b[0], 0.02, b[2]], [a[0], 0.02, b[2]], [a[0], 0.02, a[2]]].map(p => new THREE.Vector3(...(p as Vec3)));
@@ -410,10 +408,20 @@ export class Tools {
       const from = gs.from.s, f = evenScale(Math.max(...from.map(Math.abs)), proxy.scale.x / from[0], this.snapStep);
       proxy.scale.set(...from).multiplyScalar(f);
     }
+    this.vp.labels.set('drag', [{ at: () => proxy.position.toArray() as Vec3, text: this.dragged(gs.from), rank: 4, shift: [0, 34] }]);
     if (gs.kind === 'mesh') { this.applyMeshDelta(gs, false); return; }
     if (gs.kind === 'pivot') { const t = s && this.pivotFrame(s); if (t) { t.j.pivot = toBodySpace(t.pj, t.par, proxy.position.toArray() as Vec3); this.vp.sync(); } return; }
     const to = tfOf(proxy);
     for (const d of gs.items) if (d.node) { const w = follow(gs.from, to, d.from); d.node.position.set(...w.p); d.node.quaternion.set(...w.q); d.node.scale.set(...w.s); }
+  }
+
+  /** How far the drag has gone, in the units of the panel. */
+  private dragged(from: WorldTf) {
+    const to = tfOf(this.vp.gizmoProxy), z = this.vp.gizmo as unknown as { axis: string | null; mode: string; rotationAngle: number };
+    if (z.mode === 'rotate') return `${z.axis?.length === 1 ? z.axis + ' ' : ''}${inDegrees(z.rotationAngle / DEG)}`;
+    if (z.mode === 'translate') return change(v3.sub(to.p, from.p), ' m') || '0 m';
+    const k = to.s.map((v, i) => +(v / from.s[i]).toFixed(3));
+    return k[0] === k[1] && k[1] === k[2] ? times(k[0]) : k.map((v, i) => (v === 1 ? '' : `${'XYZ'[i]} ${times(v)}`)).filter(Boolean).join('  ');
   }
 
   private applyMeshDelta(gs: MeshDrag, commit: boolean) {
@@ -432,7 +440,7 @@ export class Tools {
   }
 
   private gizmoEnd() {
-    const gs = this.gizmoStart; this.gizmoStart = null; if (!gs) return;
+    const gs = this.gizmoStart; this.gizmoStart = null; this.vp.labels.set('drag', []); if (!gs) return;
     const s = store.active, to = tfOf(this.vp.gizmoProxy), moved = differ(gs.from.p, to.p), turned = differ(gs.from.q, to.q), sized = differ(gs.from.s, to.s), any = moved || turned || sized;
     if (gs.kind === 'mesh') { if (any) this.applyMeshDelta(gs, true); }
     else if (gs.kind === 'pivot') {

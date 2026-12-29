@@ -8,6 +8,7 @@ import { AgentVisual } from './AgentVisual';
 import { builtInLight, MAX_SPOT_SHADOWS } from '../model/defaults';
 import { GroundTrail, creases, ctlColor, disposeTree, edgeGeometry, groundMaterial, isClosed, lightFixture, meshGeometry, shell, solidGray, sunLight, v3t, zoneBorder, zoneGeometry, type Look } from './threeUtil';
 import { layersFor, shows, type Layers } from './layers';
+import { Labels, degrees, meters, zoneIcon, type Label } from './Labels';
 import { forwardKinematics, jointById, jointFault, objectCenter, ordered } from '../skeleton/Skeleton';
 import { findTrack, trackValue } from '../animation/Timeline';
 import { Outline, type Outlined } from './Outline';
@@ -47,6 +48,8 @@ export class Viewport {
   private agentRoot = new THREE.Group();
   private overlayRoot = new THREE.Group();
   private outline = new Outline();
+  /** Text attached to points in the scene. */
+  readonly labels = new Labels();
   private simRoot = new THREE.Group();
   private editRoot = new THREE.Group();
   private objCache = new Map<string, { hash: string; obj: THREE.Object3D }>();
@@ -77,7 +80,7 @@ export class Viewport {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.tabIndex = 0;
     this.renderer.domElement.setAttribute('aria-label', '3D viewport. Drag to orbit, right-drag to pan, wheel to zoom, right-click for a menu.');
-    host.appendChild(this.renderer.domElement);
+    host.append(this.renderer.domElement, this.labels.el);
     this.scene.background = new THREE.Color(); this.scene.fog = new THREE.Fog(0, 40, 120); // colors: readColors
     this.overlays = layersFor(store.mode, store.prefs.layers);
     this.persp = new THREE.PerspectiveCamera(50, 1, 0.02, 500);
@@ -236,6 +239,10 @@ export class Viewport {
     const h = this.host.clientHeight || 1;
     if (this.isOrtho) return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / h;
     return (2 * Math.max(0.02, at.clone().applyMatrix4(this.persp.matrixWorldInverse).z * -1) * Math.tan((this.persp.fov * DEG) / 2)) / h;
+  }
+  private placeLabels() {
+    const width = this.host.clientWidth, height = this.host.clientHeight, v = new THREE.Vector3();
+    this.labels.place({ width, height }, p => { const far = v.set(...p).distanceTo(this.camera.position); v.project(this.camera); return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height, behind: v.z > 1, far }; });
   }
   private sizeMarkers() {
     this.camera.updateMatrixWorld(); // also sets its inverse
@@ -445,6 +452,8 @@ export class Viewport {
     disposeTree(this.overlayRoot); this.overlayRoot.clear();
     this.grid.visible = !!this.overlays.grid;
     const p = this.store.project;
+    this.labels.set('zones', this.overlays.names ? p.objects.filter(o => o.zone && o.visible).map(o => this.zoneLabel(o)) : []);
+    const limits: Label[] = [];
     // Rig mode: every mesh object shows its centre-of-mass node, the point a body built from it is jointed at
     if (this.store.mode === 'rig' && this.overlays.skeleton === true && !this.sims.length) for (const o of p.objects) {
       if (o.type !== 'mesh' || !o.visible || !o.mesh?.F.length) continue;
@@ -472,13 +481,16 @@ export class Viewport {
           const line = (pts: THREE.Vector3[]) => { const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: strong ? 1 : 0.45 })); ln.renderOrder = 21; this.overlayRoot.add(ln); };
           if (j.kind === 'slider') { // travel range along the axis
             const ax = quat.rotate(par.q, v3.norm(j.axis)), zero = v3.sub(f.p, v3.mul(ax, j.restAngle));
-            line([v3t(v3.add(zero, v3.mul(ax, j.minAngle))), v3t(v3.add(zero, v3.mul(ax, j.maxAngle)))]);
+            const ends = [j.minAngle, j.maxAngle].map(v => v3.add(zero, v3.mul(ax, v)));
+            line(ends.map(v3t));
+            if (selJ.includes(j.id)) limits.push({ at: ends[0], text: meters(j.minAngle), rank: 2 }, { at: ends[1], text: meters(j.maxAngle), rank: 2 });
             if (selJ.includes(j.id)) this.overlayRoot.add(new THREE.ArrowHelper(v3t(ax), v3t(f.p), 0.25, 0xffffff, 0.05, 0.03));
             continue;
           }
           // arcs of the allowed range around the pivot (one per axis; three for a ball joint)
           const pivot = v3t(v3.add(par.p, quat.rotate(par.q, v3.sub(j.pivot ?? j.position, pj.position)))), rest = j.kind === 'ball' ? 0 : j.restAngle;
           const kid = a.joints.find(c => c.parentId === j.id);
+          if (selJ.includes(j.id)) { const now = trackValue(p.animation, `joint:${a.id}:${j.id}:angle`, this.store.frame); limits.push({ at: pivot.toArray() as Vec3, text: j.kind === 'ball' ? `${degrees(j.minAngle)} to ${degrees(j.maxAngle)}` : `at ${degrees(now?.[0] ?? j.restAngle)}`, rank: 1, shift: [0, -26] }); }
           for (const a0 of j.kind === 'ball' ? ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as Vec3[]) : [v3.norm(j.axis)]) {
             const axis = v3t(quat.rotate(par.q, a0));
             let ref = v3t(f.p).sub(pivot);
@@ -488,6 +500,7 @@ export class Viewport {
             const pts: THREE.Vector3[] = [pivot.clone()];
             const lo = Math.max(-180, j.minAngle - rest), hi = Math.min(180, j.maxAngle - rest);
             for (let k = 0; k <= 24; k++) { const ang = (lo + ((hi - lo) * k) / 24) * DEG; pts.push(pivot.clone().add(ref.clone().applyAxisAngle(axis, ang))); }
+            if (selJ.includes(j.id) && j.kind !== 'ball') { const out = (q: THREE.Vector3) => q.clone().sub(pivot).multiplyScalar(1.3).add(pivot).toArray() as Vec3; limits.push({ at: out(pts[1]), text: degrees(j.minAngle), rank: 2, shift: [0, 0] }, { at: out(pts[pts.length - 1]), text: degrees(j.maxAngle), rank: 2, shift: [0, 0] }); }
             pts.push(pivot.clone());
             line(pts);
             if (hi - lo > 0 && hi - lo < 355) { // the allowed swing as a filled wedge; a joint that spins freely has none
@@ -521,6 +534,14 @@ export class Viewport {
         }
       }
     }
+    this.labels.set('limits', limits);
+  }
+  /** Its name, above the middle of its top. */
+  private zoneLabel(o: SceneObject): Label {
+    const node = this.objCache.get(o.id)?.obj, at = new THREE.Vector3(...worldTransform(this.store.project, o).p);
+    if (node) { const b = new THREE.Box3().setFromObject(node); if (!b.isEmpty()) { b.getCenter(at); at.y = b.max.y; } }
+    const from = (node?.position ?? at).clone(), up = at.sub(from); // it may move during a run or on the timeline
+    return { at: () => (node?.position ?? from).clone().add(up).toArray() as Vec3, text: o.name, icon: zoneIcon[o.zone!.role], rank: 0 };
   }
 
   updateSelection() {
@@ -721,6 +742,7 @@ export class Viewport {
     this.sizeMarkers();
     this.outline.prepare(this.renderer, this.camera);
     this.renderer.render(this.scene, this.camera);
+    this.placeLabels();
     const more = moving || this.again;
     if (!more) this.stopDamping(); // too slow to see, but it would add up to a small jump at the next frame
     this.drawing = false;

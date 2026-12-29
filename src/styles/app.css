@@ -206,7 +206,8 @@ body:has(.caption:not([hidden])) .toasts { top: 124px; }
 .axis-knob:hover { filter: brightness(1.25); }
 .axis-arm { position: absolute; left: 0; top: -1px; width: 1px; height: 2px; transform-origin: 0 50%; opacity: .75; }
 .box-select { position: absolute; border: 1px dashed var(--select); background: rgba(240, 140, 46, .08); pointer-events: none; }
-.measure-label { position: absolute; background: #0b0d10; border: 1px solid var(--line-field); color: var(--text-0); padding: 1px 6px; border-radius: 3px; font: var(--fs-s) var(--mono); transform: translate(-50%, -140%); pointer-events: none; }
+.view-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.view-label { position: absolute; left: 0; top: 0; visibility: hidden; display: flex; align-items: center; gap: 4px; white-space: pre; background: var(--bg-0); border: 1px solid var(--line-field); color: var(--text-0); padding: 1px 6px; border-radius: 3px; font: var(--fs-s) var(--mono); }
 .test-panel { flex: 0 3 auto; min-height: 200px; overflow-y: auto; margin-top: auto; }
 .test-panel .panel-head { position: sticky; top: 0; background: var(--bg-1); z-index: 1; }
 .test-panel .section { border: 0; border-top: 1px solid var(--line); } .test-panel .sec-head { padding: 6px 0; } .test-panel .sec-body { margin: 0 0 6px; } .test-panel .section > .help-text { padding: 0 0 6px; }

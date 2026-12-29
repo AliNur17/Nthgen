@@ -211,7 +211,7 @@ export class App {
     const check = (label: string, on: boolean, set: (v: boolean) => void) => { const cb = h('input', { type: 'checkbox', checked: on }); cb.addEventListener('change', () => set(cb.checked)); return h('label', { class: 'menu-item' }, cb, h('span', {}, label)); };
     const size = numInput('Grid size', pr.gridSize, v => { pr.gridSize = v; store.savePrefs(); }, { step: 0.05, min: 0.01, title: 'Grid snap size (m)' });
     const shade = ([['material', 'Material'], ['solid', 'Solid'], ['wire', 'Wire']] as [Shading, string][]).map(([v, l]) => { const b: HTMLButtonElement = h('button', { class: vp.shading === v ? 'active' : '', onclick: () => { vp.shading = v; vp.sync(); shade.forEach(x => x.classList.toggle('active', x === b)); } }, l); return b; });
-    const own = pr.layers[store.mode], layers: [LayerId, string][] = [['grid', 'Grid'], ['axes', 'Axes'], ['edges', 'Edges'], ['skeleton', 'Skeleton'], ['limits', 'Joint limits'], ['collision', 'Collision'], ['sensors', 'Sensor rays'], ['rewards', 'Targets'], ['particles', 'Particles'], ['paths', 'Trails']];
+    const own = pr.layers[store.mode], layers: [LayerId, string][] = [['grid', 'Grid'], ['axes', 'Axes'], ['edges', 'Edges'], ['skeleton', 'Skeleton'], ['limits', 'Joint limits'], ['collision', 'Collision'], ['sensors', 'Sensor rays'], ['rewards', 'Targets'], ['particles', 'Particles'], ['paths', 'Trails'], ['names', 'Zone names']];
     return [
       h('div', { class: 'menu-split' }, check('Snap to grid', pr.snap, v => { pr.snap = v; store.savePrefs(); }), h('span', { class: 'with-unit' }, size, h('span', { class: 'unit' }, 'm'))),
       check('Orthographic', vp.isOrtho, v => { vp.setOrtho(v); }),

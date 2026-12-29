@@ -7,7 +7,7 @@ export type Layer = boolean | 'auto';
 const BASE = {
   grid: true as Layer, axes: true as Layer,
   edges: 'auto' as Layer, // auto: in the Solid view
-  skeleton: 'auto' as Layer, limits: 'auto' as Layer, collision: false as Layer, sensors: 'auto' as Layer, rewards: 'auto' as Layer, particles: true as Layer, paths: true as Layer,
+  skeleton: 'auto' as Layer, limits: 'auto' as Layer, collision: false as Layer, sensors: 'auto' as Layer, rewards: 'auto' as Layer, particles: true as Layer, paths: true as Layer, names: true as Layer,
 };
 export type LayerId = keyof typeof BASE;
 export type Layers = Record<LayerId, Layer>;

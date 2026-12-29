@@ -4,6 +4,7 @@ import { menuItem, popover } from './menu';
 import { LIGHT_KINDS } from '../model/defaults';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
+import { zoneIcon } from '../editor/Labels';
 import { jointFault } from '../skeleton/Skeleton';
 import type { AgentDef, ControlMode, SceneObject } from '../model/types';
 import { ctlColor, CTL_LETTER } from '../editor/threeUtil';
@@ -165,7 +166,7 @@ export class Hierarchy {
   private objRow(o: SceneObject, depth: number, hasKids: boolean) {
     const role = o.zone && !o.name.toLowerCase().includes(o.zone.role) ? o.zone.role : undefined;
     return this.row({ kind: 'object', id: o.id }, o.name, depth, {
-      icon: typeIcon[o.type], hasKids, visible: o.visible, locked: o.locked, drag: true, meta: role,
+      icon: o.zone ? zoneIcon[o.zone.role] : typeIcon[o.type], hasKids, visible: o.visible, locked: o.locked, drag: true, meta: role,
       onVis: () => store.commit(o.visible ? 'Hide' : 'Show', () => { o.visible = !o.visible; }),
       onLock: () => store.commit(o.locked ? 'Unlock' : 'Lock', () => { o.locked = !o.locked; }),
     });
