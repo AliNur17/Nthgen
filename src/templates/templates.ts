@@ -13,13 +13,14 @@ import { quadrupedWalker } from './quadruped';
 import { rampFlip } from './ramp-flip';
 import { reacher } from './reacher';
 import { sandstorm } from './sandstorm';
+import { strategyBoard } from './strategy-board';
 
 export type { TemplateInfo };
 
 export const TEMPLATES: TemplateInfo[] = [
   // 1 pick-and-lift.ts
   // 2 rough-climb.ts
-  // 3 strategy-board.ts
+  strategyBoard,
   cityWind, sandstorm,
   rampFlip,
   blank, quadrupedWalker, bipedWalker, flapper, carNavigation, reacher, balancer, obstacles, customGoal,
