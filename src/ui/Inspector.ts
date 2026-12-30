@@ -14,6 +14,8 @@ import { ops as meshOps, MAX_SPIN, meshParams, setSelectMode, toggleEditMode } f
 import { sensorCard, actionCard, rewardCard, issueNotes } from './Cards';
 import { setupIssues } from '../agents/Setup';
 import { brainShape, dofCount, dofUnit, jointPose, renameIn, undrivenDofs } from '../agents/AgentIO';
+import { airFields, worldAirFields } from './AirFields';
+import { agentPlayFields, objectPlayFields } from './PlayFields';
 import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 import { quat } from '../util/math';
 import { ctlDot } from './Hierarchy';
@@ -96,6 +98,7 @@ export class Inspector {
       numField('Solver iterations', s.solverIterations, v => upd('Solver iterations', () => { s.solverIterations = v; }), { min: LIMITS.solver[0], max: LIMITS.solver[1], int: true, help: 'More iterations make joints stiffer and contacts more stable, at a cost.' }),
       checkField('Ground plane', s.ground, v => upd('Ground', () => { s.ground = v; })),
       numField('Ground friction', s.groundFriction, v => upd('Ground friction', () => { s.groundFriction = v; }), { min: 0, step: 0.05 }),
+      ...worldAirFields(),
     ];
   }
 
@@ -195,7 +198,7 @@ export class Inspector {
     if (o.type === 'emitter') out.push(this.emitter(o));
     if (o.type === 'light' && o.light) out.push(this.light(o));
     if (o.type === 'camera') out.push(section('Camera', [btn('Look through this camera', () => { const n = this.vp.objectNode(o.id); if (n) { this.vp.setOrtho(false); this.vp.camera.position.copy(n.position); const d = new (n.quaternion.constructor as any)(); void d; const fwd = n.getWorldDirection(n.position.clone()).negate(); this.vp.controls.target.copy(n.position.clone().add(fwd.multiplyScalar(5))); this.vp.controls.update(); } }, { icon: 'camera' })]));
-    out.push(this.animation([o]), this.identity([o]));
+    out.push(...objectPlayFields(o), this.animation([o]), this.identity([o]));
     return out;
   }
 
@@ -262,14 +265,15 @@ export class Inspector {
 
   private zone(o: SceneObject) {
     const z = o.zone!;
-    const roleHelp: Record<string, string> = { goal: 'Agents earn the value once on entering. Can end the episode with success.', hazard: 'Touching it with any body applies the (negative) value. Can end the episode with failure.', reward: 'Applies the value every second an agent is inside.', penalty: 'Applies the (negative) value every second an agent is inside.', spawn: 'Marks a spawn area (informational).', boundary: 'Leaving it applies the value once and can end the episode.', path: 'Rewards progress along the line while within its width.', finish: 'Like a goal: crossing it completes the task.' };
+    const roleHelp: Record<string, string> = { goal: 'Agents earn the value once on entering. Can end the episode with success.', hazard: 'Touching it with any body applies the (negative) value. Can end the episode with failure.', reward: 'Applies the value every second an agent is inside.', penalty: 'Applies the (negative) value every second an agent is inside.', spawn: 'Marks a spawn area (informational).', boundary: 'Leaving it applies the value once and can end the episode.', path: 'Rewards progress along the line while within its width.', air: 'Inside it, this air takes the place of the air around. It pays nothing.', finish: 'Like a goal: crossing it completes the task.' };
     const agent = store.project.agents.find(a => a.id === store.project.training.agentId) ?? store.project.agents[0];
     const emitters = store.project.objects.filter(e => e.emitter?.attach.kind === 'zone' && e.emitter.attach.id === o.id);
     return section('Objective', [
       h('div', { class: 'sec-help', style: 'padding:0 0 6px' }, roleHelp[z.role]),
-      selectField('Role', z.role, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish'], v => upd('Zone role', () => setRole(o, v))),
+      selectField('Role', z.role, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish', 'air'], v => upd('Zone role', () => setRole(o, v))),
       selectField('Shape', z.shape, [['box', 'Box'], ['sphere', 'Sphere'], ['polygon', 'Drawn polygon'], ['polyline', 'Drawn path']], v => upd('Zone shape', () => { z.shape = v; }), { disabled: (z.shape === 'polygon' || z.shape === 'polyline') && !z.points.length }),
-      numField('Value', z.value, v => upd('Zone value', () => { z.value = v; }), { step: 0.5, help: 'Reward (+) or penalty (−) applied automatically when an agent triggers this zone.' }),
+      ...(z.air && z.role === 'air' ? airFields(z.air) : []),
+      z.role === 'air' ? null : numField('Value', z.value, v => upd('Zone value', () => { z.value = v; }), { step: 0.5, help: 'Reward (+) or penalty (−) applied automatically when an agent triggers this zone.' }),
       ['goal', 'hazard', 'finish', 'path'].includes(z.role) ? checkField('Ends episode', z.endEpisode, v => upd('Ends episode', () => { z.endEpisode = v; })) : null,
       agent && ['goal', 'finish', 'reward', 'penalty'].includes(z.role) ? selectField('Body that counts', z.body ?? '', [['', 'Root body'], ['any', 'Any body'], ...agent.joints.filter(j => j.parentId).map(j => [j.id, j.name] as [string, string])], v => upd('Body that counts', () => { z.body = v || null; }), { help: 'The zone is reached when the center of this body is inside it.' }) : null,
       z.shape === 'polygon' ? numField('Height', z.height, v => upd('Zone height', () => { z.height = v; }), { min: 0, step: 0.1, unit: 'm' }) : null,
@@ -345,6 +349,7 @@ export class Inspector {
           a.savedBrain ? btn('Export brain', () => exportBrain(a.savedBrain!, { name: a.savedBrain!.name ?? `${a.name} brain`, agent: a.name, simulation: a.savedBrain!.simulation }), { cls: 'small', icon: 'download', title: 'Save this brain as a file, for the same body in another project' }) : null,
           a.savedBrain ? btn('Discard saved brain', () => upd('Discard brain', () => { a.savedBrain = null; }), { cls: 'small danger' }) : null),
       ], { open: false }),
+      ...agentPlayFields(a),
       section('Failure conditions', [
         numField('Fall height', a.failure.fallHeight, v => upd('Fall height', () => { a.failure.fallHeight = v; }), { min: 0, step: 0.05, unit: 'm', help: 'The episode fails (“Fell over”) if the root body drops below this height. 0 = off.' }),
         numField('Max tilt', a.failure.maxTilt, v => upd('Max tilt', () => { a.failure.maxTilt = v; }), { min: 0, max: 180, step: 5, unit: '°', help: 'Fails if the measured body tilts further than this from upright. 0 = off.' }),

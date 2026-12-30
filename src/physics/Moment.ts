@@ -23,7 +23,7 @@ export interface Pose { p: Vec3; q: Quat }
 export interface Moment {
   t: number; reward: number; breakdown: Record<string, number>; outcome: string;
   sensors: number[]; actions: number[]; /** One value per axis of every joint, as jointDofs lists them. */ joints: number[];
-  root: Vec3; bodies: Map<string, Pose>; env: Map<string, Pose>; marks: Mark[];
+  root: Vec3; /** Of every agent that takes part, by joint. */ bodies: Map<string, Pose>; env: Map<string, Pose>; /** Objects and agents that were taken out of the scene. */ gone: string[]; marks: Mark[];
 }
 
 const num = (v: number, digits = 2) => { const r = +v.toFixed(digits); return (r < 0 ? '−' : '') + Math.abs(r).toFixed(digits); };
@@ -122,6 +122,7 @@ export function sensorMarks(sim: Sim, s: SensorDef): Mark[] {
     case 'boundaryProximity': return lineTo(of, p, boundary(sim, p), true, d => `${num(d)} m to the edge`, 'no boundary');
     case 'timeRemaining': { const left = clamp(1 - sim.t / sim.T, 0, 1); return left > 1e-6 ? arc(of, root, up, [SIZE, 0, 0], 0, left * 2 * Math.PI, { on: true, quiet: true }).map((m, i) => (i ? m : { ...m, text: `${num(sim.T - sim.t, 1)} s left` })) : [{ of, from: root, text: '0.0 s left', quiet: true }]; }
     case 'clock': { const ph = (2 * Math.PI * sim.t) / Math.max(0.05, s.range); return [...arc(of, root, up, [SIZE, 0, 0], 0, 2 * Math.PI, { quiet: true }), { of, from: root, to: at(root, up, [SIZE, 0, 0], ph), arrow: true, on: true, quiet: true, text: `wave ${num(Math.sin(ph))}` }]; }
+    default: return [];
   }
 }
 
@@ -154,7 +155,7 @@ export function momentOf(sim: Sim, before?: Moment | null): Moment {
   return {
     t: sim.t, reward: sim.reward, breakdown: { ...sim.breakdown }, outcome: sim.outcome,
     sensors: [...sim.sensorValues], actions: [...sim.actionValues], joints: jointDofs(sim.agent.joints.filter(j => j.parentId)).map(({ j, dof }) => sim.jointAngle(j.id, dof)),
-    root: sim.rootPos(), bodies: sim.transforms(), env: sim.envTransforms(),
+    root: sim.rootPos(), bodies: sim.transforms(), env: sim.envTransforms(), gone: [...sim.gone],
     marks: [...sim.agent.sensors.filter(s => s.enabled).flatMap(s => sensorMarks(sim, s)), ...sim.project.rewards.filter(r => r.enabled).flatMap(r => ruleMarks(sim, r, rate(r.id)))],
   };
 }

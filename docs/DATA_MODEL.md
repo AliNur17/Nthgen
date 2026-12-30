@@ -6,7 +6,7 @@ Every project is **one plain JSON document** (no classes, no cycles). The editor
 
 ## Versioning and migration
 
-- `schemaVersion` (currently `2`, constant `SCHEMA_VERSION`).
+- `schemaVersion` (currently `3`, constant `SCHEMA_VERSION`).
 - `migrate(raw)` runs every step in `MIGRATIONS` from the file's version up to the current one. Version 0 → 1 moved reward rules from `training.rewards` to the top-level `rewards`. Version 1 → 2 added joint `kind` and `pivot` and action `dof`; version 1 joints load as hinges pivoting at their node, and actions as axis 0.
 - After migrating, `normalize` fills every missing field from defaults (`fill(defaults, value)`), so files written by older builds, or edited by hand, load with sensible values instead of crashing.
 - Files from a **newer** version are rejected with "unsupported project version" rather than half-loaded.
@@ -88,3 +88,37 @@ Sensors produce brain inputs (`sensorChannels` in `src/agents/AgentIO.ts` lists 
 - Recovery copy of unsaved work: localStorage `nthgen.recovery`. It is offered on next start if newer than the stored project.
 - Preferences: localStorage `nthgen.prefs`. Last opened project: `nthgen.last`.
 - Export/import: the same JSON as a `.nthgen.json` file. An import always gets a new id, so it never overwrites a stored project.
+
+## Version 3: optional fields
+
+All of these may be missing, and then everything works as it did before they existed. The simulation must not draw a random number, add a body or take another path for a project that has none of them.
+
+**References.** `Ref` = id of an object, zone or agent, or `team:Name` (every object and agent with that `team`). Where a body is asked for, also a joint id of the agent the rule or sensor belongs to. A target that was taken out of the scene counts as missing. For a team, the target is its nearest member still there.
+
+**Agents in one run.** The run has one scored agent (`training.agentId`, else the first). Every other agent with `joins` takes part in its world: `'brain'` uses its `savedBrain` (if that is missing or does not fit: still), `'formulas'` the `formula` of its actions, `'still'` the default of its actions. Keyframed joints move in all three. Agents push each other; the bodies of one agent still pass through each other. The others are never scored and never fail or end the attempt. They count for raycasts, ground contact, `collision` and `collisionCount` as objects do.
+
+**Formulas of actions.** `ActionDef.formula` gives the raw output (−1…1, clamped), before `invert`, `min`, `max`, `scale` and `smoothing`. Names: the labels of the agent's own enabled sensor values with `_` for everything that is no letter or digit (`sensorVars` in `AgentIO.ts`; "Front eye[2]" → `Front_eye_2`), and `t`. A run of the scored agent without a brain uses them too, so that a script can be tried on its own.
+
+**`contact` rule.** `jointId` = who touches (Ref; null = any body of the scored agent), `targetId` = what is touched (Ref; null = any object or agent, not the floor). Pays `value` × `worth` of the touched thing (missing: 1) each time a touch begins (with the same quarter second of rest as `collisionCount`). `take` then removes what was touched: its bodies are disabled, it goes into `Sim.gone`, it is no longer drawn, sensed or a target. The scored agent itself is never removed.
+
+**`condition` rule.** Pays `value` once, as soon as `formula` has been above 0 for `hold` seconds in a row.
+
+**`after`.** The rule (of any type) counts only once the named `condition` or `contact` rule has been met. A condition starts to measure its `hold` only then. Rules are worked out in the order of the list, so a chain of stages can be met one per step.
+
+**`ends`.** Being met ends the attempt: `'success'` like a goal zone (also pays `completionTime`), `'failure'` like a hazard.
+
+**`change`.** A formula rule pays `value` × (result now − result one step before). Its first step, and the first one after `after` is met, pays nothing.
+
+**Formula names of rules**, besides the old ones: `RULE_VARS` in `Expr.ts`. They are about the rule's `jointId` (null = root body; for `touch`: any body) and `targetId`. Worked out only for formulas that name them.
+
+**`vary`.** At the start of an attempt an object or zone gets a random shift (± `move` per axis), a turn about the vertical (± `turn` degrees), mass and friction × (1 ± share). Children go with their parent. The numbers come from their own generator, made from the seed of the attempt, so nothing else changes. Same seed, same conditions.
+
+**New conditions in training.** `training.randomizeSpawn` = every generation gets a new seed, for everything random: start, `vary`, gusts, noise. `training.attempts` = n: every brain is tried n times, with the seeds `seed + k·104729`; its score is the mean, it succeeds if more than half of its attempts do, and all brains of a generation meet the same n conditions.
+
+**Air.** `settings.air` everywhere, `zone.air` (role `air`) inside a zone, instead. `wind` steady, `gust` along the wind with `period`, `turbulence` in every direction, both different at places `scale` meters apart; a pure function of place, time and the seed of the attempt. The air pushes every moving body by its size, and parts with `aero` by their plate. `dust` 0…1 ends rays early, adds noise to sensors that look at a distance, slows bodies a little more, and hazes the view. A zone does not know about walls: shelter is made with a zone of still air.
+
+**Thruster** = the action type `thrust`. `maxForce` N at output 1 (missing: the agent's weight), `reaction` N·m per newton about the push axis.
+
+**Sensors.** `angularVelocity`: own axes, rad/s ÷ `range`. `relativePosition`: vector from the body to the target in the body's own axes ÷ `range`; when it is longer than 1 it is shortened to 1, keeping its direction; zeros without a target. `touch`: 1 while the body (null = any) touches `targetId` (null = anything). `airflow`: air velocity minus the body's own, in its own axes, ÷ `range`. With `normalize` off all of them give plain units. `velocity` with `local`: own axes, ÷ `range`.
+
+**Shapes.** `terrain`: rough ground, `size` = extent and greatest height, `segments` = squares along each side, `seed` = which one. `rock`: an irregular stone inside `size`, few enough corners for a convex collider, `seed` = which one.

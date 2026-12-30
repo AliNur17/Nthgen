@@ -192,6 +192,8 @@ export function zoneGeometry(o: SceneObject): THREE.BufferGeometry {
   return new THREE.BoxGeometry(1, 1, 1);
 }
 
+/** The ball around a box. */
+export const sphere = (b: THREE.Box3) => ({ c: b.getCenter(new THREE.Vector3()).toArray() as Vec3, r: b.getSize(new THREE.Vector3()).length() / 2 });
 export function disposeTree(o: THREE.Object3D) {
   o.traverse(c => {
     if (c instanceof THREE.Light) c.dispose(); // frees its shadow map

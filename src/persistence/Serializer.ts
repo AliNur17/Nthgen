@@ -11,6 +11,8 @@ const MIGRATIONS: Record<number, (p: Record<string, unknown>) => Record<string, 
   0: p => { const t = (p.training ?? {}) as Record<string, unknown>; return { ...p, rewards: p.rewards ?? t.rewards ?? [], schemaVersion: 1 }; },
   // 1 → 2: joint kinds (ball, slider), joint pivots and per-axis actions. Older joints are hinges pivoting at their node; normalize fills the fields.
   1: p => ({ ...p, schemaVersion: 2 }),
+  // 2 → 3: only new optional fields and kinds. The number went up so that an app that does not know them says so instead of leaving them out.
+  2: p => ({ ...p, schemaVersion: 3 }),
 };
 
 /** Bring a project up to date. What had to be repaired is added to `repairs`, in words. */

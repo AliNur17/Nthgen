@@ -11,6 +11,7 @@ import { compileExpr } from '../rewards/Expr';
 import { Network, type Genome } from '../training/NeuralNetwork';
 import { leafJoints, sensorChannels, controllable, dofCount, jointDofs } from '../agents/AgentIO';
 import { triangulate } from '../geometry/MeshData';
+import { airField, pushAir, sight, type AirField } from './Air';
 
 let ready: Promise<void> | null = null;
 /** Goes up whenever a change makes the same brain score differently, so that saved runs say which scores can be compared. */
@@ -58,6 +59,11 @@ export class Sim {
   readonly envColliders: { o: SceneObject; c: RAPIER.Collider }[] = [];
   private kinematic: { o: SceneObject; b: RAPIER.RigidBody }[] = [];
   readonly zones: ZoneRt[] = [];
+  /** The other agents that take part. They act and sense in this world, but nothing they do is scored here. */
+  readonly others: Sim[] = [];
+  /** Ids of objects and agents that were taken out of the scene. */
+  readonly gone = new Set<string>();
+  readonly air: AirField | null;
   private boxFloor: RAPIER.Collider | null = null; // the finite floor, until extendFloor replaces its shape
   private eq = new RAPIER.EventQueue(true);
   private r: Rng;
@@ -99,7 +105,9 @@ export class Sim {
     // walking and flying templates stay within about 6. Training takes about half as long again; more iterations or
     // smaller steps cost more for the same hold.
     this.world.integrationParameters.numInternalPgsIterations = 24;
+    const seed = opts.seed ?? project.settings.seed;
     this.buildEnvironment();
+    this.air = airField(project, this.zones, seed);
     const j = opts.jitter ?? a.spawn.jitter;
     this.spawnP = [a.spawn.p[0] + (j ? this.r.range(-j, j) : 0), a.spawn.p[1], a.spawn.p[2] + (j ? this.r.range(-j, j) : 0)];
     this.buildAgent(j ? this.r.range(-j, j) * 20 : 0);
@@ -126,9 +134,9 @@ export class Sim {
       this.colliderOwner.set(c.handle, { kind: 'ground', id: 'ground' }); this.boxFloor = c;
     }
     for (const o of p.objects) {
-      if (o.type === 'zone' && o.zone) { this.zones.push({ o, tf: worldTransform(p, o), inside: false, touched: false, done: false }); continue; }
+      if (o.type === 'zone' && o.zone) { this.zones.push({ o, tf: this.tfOf(o), inside: false, touched: false, done: false }); continue; }
       if (o.type !== 'mesh' || !o.mesh || o.physics.body === 'none' || o.physics.collider === 'none' || !isShown(p, o)) continue;
-      const tf = worldTransform(p, o), ph = o.physics;
+      const tf = this.tfOf(o), ph = o.physics;
       const desc = ph.body === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic() : ph.body === 'kinematic' ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.fixed();
       desc.setTranslation(...tf.p).setRotation({ x: tf.q[0], y: tf.q[1], z: tf.q[2], w: tf.q[3] }).setLinearDamping(ph.damping).setAngularDamping(ph.damping);
       const b = this.world.createRigidBody(desc);
@@ -364,6 +372,8 @@ export class Sim {
     }
     return hit;
   }
+  /** Where an object starts in this attempt, or would stand with another transform of its own. */
+  private tfOf(o: SceneObject, own?: { p: Vec3; r: Vec3 }): WorldTf { return worldTransform(this.project, o, own); }
   private zoneActive(o: SceneObject) {
     if (!rangeActive(this.project, o.rangeId, this.frame())) return false;
     const tv = trackValue(this.project.animation, `obj:${o.id}:active`, this.frame());
@@ -372,7 +382,7 @@ export class Sim {
   /** The middle of a scene object as it is now: a moving one where physics has it. */
   private placeOf(o: SceneObject): Vec3 {
     let at = this.places.get(o.id);
-    if (!at) this.places.set(o.id, (at = { tf: worldTransform(this.project, o), mid: o.type === 'mesh' && o.mesh?.V.length ? boundsOf(o.mesh.V).center : [0, 0, 0] }));
+    if (!at) this.places.set(o.id, (at = { tf: this.tfOf(o), mid: o.type === 'mesh' && o.mesh?.V.length ? boundsOf(o.mesh.V).center : [0, 0, 0] }));
     if (o.zone) return zoneCenter(o.zone, at.tf);
     const b = this.envBodies.get(o.id); if (!b) return toWorld(at.tf, at.mid);
     const t = b.translation(), r = b.rotation();
@@ -466,8 +476,8 @@ export class Sim {
       const ang = n === 1 ? 0 : (-s.angle / 2 + (s.angle * i) / (n - 1)) * DEG;
       const d = v3.norm(quat.rotate(q, quat.rotate(quat.axisAngle([0, 1, 0], ang), s.direction)));
       const hit = this.world.castRay(new RAPIER.Ray(vec(o), vec(d)), s.range, true, undefined, undefined, undefined, undefined, c => !this.agentColliders.has(c.handle));
-      const toi = hit ? hit.timeOfImpact : s.range;
-      if (s.debug) this.rays.push({ sensor: s.id, from: o, to: v3.add(o, v3.mul(d, toi)), hit: !!hit });
+      const solid = hit ? hit.timeOfImpact : s.range, toi = this.air ? sight(this.air, o, d, solid, this.t, this.r) : solid;
+      if (s.debug) this.rays.push({ sensor: s.id, from: o, to: v3.add(o, v3.mul(d, toi)), hit: !!hit || toi < solid });
       out.push(s.normalize ? 1 - toi / s.range : toi);
     }
     return out;
@@ -488,13 +498,50 @@ export class Sim {
 
   step() {
     if (this.done) return;
-    const a = this.agent, frame = this.frame();
-    this.events = []; this.thrusts = [];
+    const frame = this.frame();
+    this.events = [];
+    if (!this.act(frame)) return this.finish('Invalid action', false);
+    // kinematic environment animation
+    for (const { o, b } of this.kinematic) {
+      const pv = trackValue(this.project.animation, `obj:${o.id}:position`, frame), rv = trackValue(this.project.animation, `obj:${o.id}:rotation`, frame);
+      if (pv || rv) {
+        const tf = this.tfOf(o, { p: (pv as Vec3) ?? o.transform.p, r: (rv as Vec3) ?? o.transform.r });
+        b.setNextKinematicTranslation(vec(tf.p)); b.setNextKinematicRotation(qrot(tf.q));
+      }
+    }
+    for (const { o, c } of this.envColliders) if (o.rangeId || this.project.animation.tracks.some(t => t.target === `obj:${o.id}:active`)) c.setEnabled(this.zoneActive(o));
+    this.applyAero();
+    if (this.air) pushAir(this, this.air);
+    this.extendFloor();
+    this.world.step(this.eq);
+    this.eq.drainCollisionEvents((h1, h2, started) => {
+      const A = this.colliderOwner.get(h1), B = this.colliderOwner.get(h2);
+      if (!A || !B) return;
+      const ag = A.kind === 'agent' ? A : B.kind === 'agent' ? B : null, other = ag === A ? B : A;
+      if (!ag || other.kind !== 'env') return;
+      const count = (m: Map<string, number>, k: string) => { const n = Math.max(0, (m.get(k) ?? 0) + (started ? 1 : -1)); m.set(k, n); return n; };
+      count(this.objectPairs, other.id);
+      if (count(this.bodyPairs, ag.id + '|' + other.id) === 1 && started) this.events.push({ kind: 'collision', p: this.bodyPos(ag.id), targetId: other.id, jointId: ag.id });
+    });
+    // one bump per object, however many bodies touch it
+    for (const [id, n] of this.objectPairs) if (this.begins('bump ' + id, n > 0)) { this.collisions++; this.addReward('collisionCount', 1); }
+    this.t += this.dt; this.steps++;
+    this.readSensors();
+    this.evaluateZonesAndRewards(frame);
+    for (const id of this.bodies.keys()) { const pp = this.bodyPos(id), vv = this.bodyVel(id); if (pp.some(x => !Number.isFinite(x)) || v3.len(vv) > 200) return this.finish('Physics instability', false); }
+    if (!this.done) this.checkFailure();
+    if (!this.done && this.t >= this.T - 1e-9) this.finish('Timed out', false, true);
+  }
+
+  /** Lets the brain, or what stands in for it, move the bodies of this agent. False when its answer is no number. */
+  private act(frame: number): boolean {
+    const a = this.agent;
+    this.thrusts = [];
     // brain
     let raw: number[] = [];
     if (this.manualActions) raw = this.manualActions;
     else if (this.brain) raw = this.brain.forward(this.sensorValues);
-    if (raw.some(x => !Number.isFinite(x))) return this.finish('Invalid action', false);
+    if (raw.some(x => !Number.isFinite(x))) return false;
     // actions → joint targets
     const aiTarget = new Map<string, number>(), aiOffset = new Map<string, number>();
     this.actionValues = [];
@@ -535,35 +582,7 @@ export class Sim {
       }
     }
     this.torqueJoints.clear(); this.speedJoints.clear();
-    // kinematic environment animation
-    for (const { o, b } of this.kinematic) {
-      const pv = trackValue(this.project.animation, `obj:${o.id}:position`, frame), rv = trackValue(this.project.animation, `obj:${o.id}:rotation`, frame);
-      if (pv || rv) {
-        const tf = worldTransform(this.project, o, { p: (pv as Vec3) ?? o.transform.p, r: (rv as Vec3) ?? o.transform.r });
-        b.setNextKinematicTranslation(vec(tf.p)); b.setNextKinematicRotation(qrot(tf.q));
-      }
-    }
-    for (const { o, c } of this.envColliders) if (o.rangeId || this.project.animation.tracks.some(t => t.target === `obj:${o.id}:active`)) c.setEnabled(this.zoneActive(o));
-    this.applyAero();
-    this.extendFloor();
-    this.world.step(this.eq);
-    this.eq.drainCollisionEvents((h1, h2, started) => {
-      const A = this.colliderOwner.get(h1), B = this.colliderOwner.get(h2);
-      if (!A || !B) return;
-      const ag = A.kind === 'agent' ? A : B.kind === 'agent' ? B : null, other = ag === A ? B : A;
-      if (!ag || other.kind !== 'env') return;
-      const count = (m: Map<string, number>, k: string) => { const n = Math.max(0, (m.get(k) ?? 0) + (started ? 1 : -1)); m.set(k, n); return n; };
-      count(this.objectPairs, other.id);
-      if (count(this.bodyPairs, ag.id + '|' + other.id) === 1 && started) this.events.push({ kind: 'collision', p: this.bodyPos(ag.id), targetId: other.id, jointId: ag.id });
-    });
-    // one bump per object, however many bodies touch it
-    for (const [id, n] of this.objectPairs) if (this.begins('bump ' + id, n > 0)) { this.collisions++; this.addReward('collisionCount', 1); }
-    this.t += this.dt; this.steps++;
-    this.readSensors();
-    this.evaluateZonesAndRewards(frame);
-    for (const id of this.bodies.keys()) { const pp = this.bodyPos(id), vv = this.bodyVel(id); if (pp.some(x => !Number.isFinite(x)) || v3.len(vv) > 200) return this.finish('Physics instability', false); }
-    if (!this.done) this.checkFailure();
-    if (!this.done && this.t >= this.T - 1e-9) this.finish('Timed out', false, true);
+    return true;
   }
 
   private applyAction(act: ActionDef, u: number, aiTarget: Map<string, number>, aiOffset: Map<string, number>) {
@@ -605,13 +624,14 @@ export class Sim {
       }
       case 'thrust': {
         // a push on one body along its own axis, at its mount or else its centre of mass. Any body, stiff (welded) joints included:
-        // the joints carry it to the rest of the model. 1 = the whole agent's weight in standard gravity, so one thruster can lift it.
+        // the joints carry it to the rest of the model. Unless it has a force of its own, 1 = the whole agent's weight in standard gravity, so one thruster can lift it.
         const id = act.jointIds.find(k => this.bodies.has(k)) ?? this.rootId(), axis = clamp(Math.round(act.dof), 0, 2), q = this.bodyQuat(id);
-        const dir = quat.rotate(q, AXES[axis]), f = vec(v3.mul(dir, u * this.totalMass * 9.81)), b = this.bodies.get(id)!;
+        const dir = quat.rotate(q, AXES[axis]), N = u * (act.maxForce ?? this.totalMass * 9.81), f = vec(v3.mul(dir, N)), b = this.bodies.get(id)!;
         // mounted off the push axis it also twists the body, like a real thruster
         const at = act.mount ? v3.add(this.bodyPos(id), quat.rotate(q, act.mount)) : null;
         // a force, not an impulse: it is integrated with gravity, so a thrust of exactly 1 hovers instead of creeping upward
         if (at) b.addForceAtPoint(f, vec(at), true); else b.addForce(f, true);
+        if (act.reaction) b.addTorque(vec(v3.mul(dir, N * act.reaction)), true);
         this.thrusts.push({ actionId: act.id, jointId: id, axis, dir, u, at });
         break;
       }
@@ -627,7 +647,7 @@ export class Sim {
       const q = this.bodyQuat(pt.jointId), pq = quat.mul(q, quat.fromEulerDeg(pt.rotation));
       const c = v3.add(this.bodyPos(pt.jointId), quat.rotate(q, pt.offset));
       const lv = b.linvel(), av = b.angvel(), r = v3.sub(c, this.bodyPos(pt.jointId));
-      const vel = v3.add([lv.x, lv.y, lv.z], v3.cross([av.x, av.y, av.z], r));
+      let vel = v3.add([lv.x, lv.y, lv.z], v3.cross([av.x, av.y, av.z], r)); if (this.air) vel = v3.sub(vel, this.air(c, this.t).wind);
       const n = quat.rotate(pq, [0, 1, 0]), vn = v3.dot(vel, n), area = pt.size[0] * (pt.shape === 'box' ? pt.size[2] : pt.size[1]);
       const F = v3.mul(n, -1.2 * pt.aero * area * vn * Math.abs(vn));
       b.applyImpulseAtPoint(vec(v3.mul(F, this.dt)), vec(c), true);

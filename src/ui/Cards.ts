@@ -29,6 +29,10 @@ export const SENSOR_HELP: Record<SensorDef['type'], string> = {
   timeRemaining: 'Fraction of the episode left. Lets the brain plan for the end.',
   objectProximity: 'Distance and direction to the nearest scene object (or a chosen one).',
   clock: 'A sine/cosine rhythm with period = Range seconds. Gives walkers a beat to time their steps.',
+  angularVelocity: 'How fast the body turns about its own x, y and z axes, divided by Range (rad/s).',
+  relativePosition: 'Where the target is, seen from the body: along its own x, y and z axes, divided by Range. All 0 when there is no target.',
+  touch: 'Whether the body touches the target (1) or not (0). Without a target, anything counts.',
+  airflow: 'The air that streams past the body, wind and its own motion together, along its own x, y and z axes, divided by Range (m/s).',
 };
 export const ACTION_HELP: Record<ActionDef['type'], string> = {
   jointTarget: 'The brain chooses a target angle for the joint(s); the joint motor drives toward it.',
@@ -58,6 +62,8 @@ export const REWARD_HELP: Record<RewardRule['type'], string> = {
   pathProgress: 'Value × meters advanced along a path zone while within its width.',
   collisionCount: 'Added each time the agent bumps into a scene object (use a negative value).',
   completionTime: 'Bonus when the goal is reached: value × fraction of time remaining.',
+  condition: 'Added once, as soon as the formula has been above 0 for the time you set. Can end the attempt, and later rules can wait for it.',
+  contact: 'Added each time something touches the target, times the worth of what was touched. Can take it out of the scene or end the attempt.',
   formula: 'Value × your formula, per second. Variables: ' + FORMULA_VARS.join(', ') + '.',
 };
 
@@ -115,6 +121,8 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
     x.type === 'thrust' ? selectField('Body', x.jointIds[0] ?? a.joints.find(j => !j.parentId)?.id ?? '', a.joints.map(j => [j.id, j.name + (j.parentId ? (j.controlMode === 'stiff' ? ' (stiff)' : '') : ' (root)')] as [string, string]), v => upd('Thrust body', () => { x.jointIds = [v]; delete x.mount; }, a), { help: 'The body the thruster is fixed to.' }) : null,
     x.type === 'thrust' ? selectField('Direction', String(x.dof), [['0', 'Body’s X (forward)'], ['1', 'Body’s Y (up)'], ['2', 'Body’s Z (side)']], v => upd('Thrust direction', () => { x.dof = +v; }, a), { help: 'Fixed to the body, so the push turns with it.' }) : null,
     x.type === 'thrust' ? thrustMount(a, x) : null,
+    x.type === 'thrust' ? numField('Max force', x.maxForce ?? 0, v => upd('Thruster force', () => { if (v) x.maxForce = v; else delete x.maxForce; }), { min: 0, step: 1, unit: 'N', help: 'The push at an output of 1. 0: the weight of the whole agent.' }) : null,
+    x.type === 'thrust' ? numField('Reaction', x.reaction ?? 0, v => upd('Thruster reaction', () => { if (v) x.reaction = v; else delete x.reaction; }), { step: 0.01, unit: 'N·m/N', help: 'A spinning rotor turns its body the other way. This is that twist for each newton of push; the sign says which way. 0: none.' }) : null,
     x.type === 'particleEvent' ? selectField('Emitter', x.targetId ?? '', [['', '— choose —'], ...store.project.objects.filter(o => o.type === 'emitter').map(o => [o.id, o.name] as [string, string])], v => upd('Action emitter', () => { x.targetId = v || null; })) : null,
     numField('Min', x.min, v => upd('Action range', () => { x.min = v; }), { step: 0.1, help: 'Output −1 maps to this value.' }),
     numField('Max', x.max, v => upd('Action range', () => { x.max = v; }), { step: 0.1, help: 'Output +1 maps to this value.' }),
@@ -135,7 +143,7 @@ export function rewardCard(r: RewardRule, open: boolean, onOpen: () => void) {
   if (!open) return card;
   const agent = p.agents.find(a => a.id === p.training.agentId) ?? p.agents[0];
   let formulaErr: HTMLElement | null = null;
-  if (r.type === 'formula') { try { compileExpr(r.formula, new Set(FORMULA_VARS)); } catch (e) { formulaErr = note((e as Error).message, 'error'); } }
+  if (r.type === 'formula' || r.type === 'condition') { try { compileExpr(r.formula, new Set(FORMULA_VARS)); } catch (e) { formulaErr = note((e as Error).message, 'error'); } }
   card.append(h('div', { class: 'card-body' }, h('div', { class: 'explain' }, REWARD_HELP[r.type]),
     textField('Name', r.name, v => upd('Rename rule', () => { r.name = v; }), { required: true }),
     selectField('Type', r.type, Object.keys(REWARD_HELP).map(k => [k, prettyType(k)] as [RewardRule['type'], string]), v => upd('Change rule type', () => { r.type = v; if (v === 'targetDistance') r.height = true; })),

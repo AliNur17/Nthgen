@@ -16,7 +16,7 @@ export interface Label {
 interface Shown extends Label { el: HTMLElement; w: number; h: number }
 
 /** Kinds of zones have their own icon, in the view and in the scene list. */
-export const zoneIcon: Record<ZoneRole, string> = { goal: 'objective', finish: 'flag', hazard: 'warn', penalty: 'warn', reward: 'plus', spawn: 'skeleton', boundary: 'frame', path: 'lines' };
+export const zoneIcon: Record<ZoneRole, string> = { goal: 'objective', finish: 'flag', hazard: 'warn', penalty: 'warn', reward: 'plus', spawn: 'skeleton', boundary: 'frame', path: 'lines', air: 'particles' };
 
 export class Labels {
   readonly el = h('div', { class: 'view-labels', 'aria-hidden': 'true' }); // the same facts are in the panels, or are spoken

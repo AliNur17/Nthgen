@@ -37,7 +37,7 @@ function training(c: TrainingConfig, simulation: number, agent?: string): Facts 
   add('rate', c.algorithm === 'es' ? 'Learning rate' : 'Mutation rate', c.mutationRate); add('amount', c.algorithm === 'es' ? 'Noise (σ)' : 'Mutation amount', c.mutationAmount);
   if (c.algorithm !== 'es') { add('crossover', 'Crossover', c.crossover); add('elitism', 'Elitism', c.elitism); }
   if (c.algorithm === 'ga') add('selection', 'Selection', c.selection);
-  add('seed', 'Random seed', c.seed); add('keep', 'Keep champion', c.preserveChampion); add('spawn', 'Vary spawn each generation', c.randomizeSpawn);
+  add('seed', 'Random seed', c.seed); add('keep', 'Keep champion', c.preserveChampion); add('spawn', 'New conditions each generation', c.randomizeSpawn); add('attempts', 'Attempts per brain', c.attempts ?? 1);
   add('simulation', 'Simulation', `version ${simulation}`);
   add('learner', 'Way of breeding', (c.learner ?? 1) < 2 ? 'version 1, always equally strong changes' : `version ${c.learner}, changes follow the results`);
   return out; // the number of workers changes only how long it takes
@@ -55,8 +55,9 @@ function setup(p: Project, agentId: string | null): Facts {
     }
   };
   const things = (kind: string, list: { id: string; name: string }[]) => { for (const x of list) { const key = `${kind}/${x.id}`, what = `${kind} “${x.name}”`; out.set(key, fact(what, 'there')); fields(key, what, x, key); } };
-  const { gravity, physicsHz, solverIterations, groundFriction, ground } = p.settings;
+  const { gravity, physicsHz, solverIterations, groundFriction, ground, air } = p.settings;
   for (const [what, v] of [['Gravity', gravity], ['Physics rate', physicsHz], ['Physics quality', solverIterations], ['Ground plane', ground], ['Ground friction', groundFriction]] as const) out.set(what, fact(what, v));
+  if (air) fields('Air', 'Air', air);
   things('Rule', p.rewards);
   if (a) {
     const { joints, parts, sensors, actions, visible: _, ...rest } = a;

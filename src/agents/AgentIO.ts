@@ -23,6 +23,7 @@ export function sensorChannels(a: AgentDef, s: SensorDef): string[] {
   const n = s.name;
   switch (s.type) {
     case 'position': return [`${n}.x`, `${n}.y`, `${n}.z`];
+    case 'angularVelocity': case 'relativePosition': case 'airflow': return [`${n}.x`, `${n}.y`, `${n}.z`];
     case 'velocity': return [`${n}.vx`, `${n}.vy`, `${n}.vz`];
     case 'rotation': return [`${n}.up.x`, `${n}.up.y`, `${n}.up.z`, `${n}.fwd.x`, `${n}.fwd.y`, `${n}.fwd.z`];
     case 'jointAngle': case 'jointVelocity': {
@@ -39,6 +40,9 @@ export function sensorChannels(a: AgentDef, s: SensorDef): string[] {
     default: return [n];
   }
 }
+
+/** What the formulas of actions call the sensor values: the labels, with _ for whatever a name in a formula cannot hold. */
+export const sensorVars = (a: AgentDef): string[] => sensorLabels(a).map(l => l.replace(/\W+/g, '_').replace(/_$/, '').replace(/^(?=\d)/, '_'));
 
 export function sensorLabels(a: AgentDef): string[] {
   return a.sensors.filter(s => s.enabled).flatMap(s => sensorChannels(a, s));

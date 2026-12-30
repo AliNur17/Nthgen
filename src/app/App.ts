@@ -247,7 +247,7 @@ export class App {
   private renderOptions() {
     const t = this.tools, out: (Node | string)[] = [];
     const sel = <T extends string>(label: string, value: T, opts: [T, string][], on: (v: T) => void, title = label) => { const s = h('select', { 'aria-label': label, title }, opts.map(([v, l]) => h('option', { value: v, selected: v === value }, l))); listen(s, 'change', e => on((e.currentTarget as HTMLSelectElement).value as T)); return s; };
-    if (t.tool === 'objective') out.push(h('span', { class: 'lbl' }, 'Role'), sel<ZoneRole>('Objective role', t.objectiveRole, [['goal', 'Goal'], ['hazard', 'Hazard'], ['reward', 'Reward zone'], ['penalty', 'Penalty zone'], ['boundary', 'Boundary'], ['finish', 'Finish line'], ['spawn', 'Spawn area'], ['path', 'Path']], v => { t.objectiveRole = v; this.refreshChrome(); }));
+    if (t.tool === 'objective') out.push(h('span', { class: 'lbl' }, 'Role'), sel<ZoneRole>('Objective role', t.objectiveRole, [['goal', 'Goal'], ['hazard', 'Hazard'], ['reward', 'Reward zone'], ['penalty', 'Penalty zone'], ['boundary', 'Boundary'], ['finish', 'Finish line'], ['spawn', 'Spawn area'], ['path', 'Path'], ['air', 'Wind']], v => { t.objectiveRole = v; this.refreshChrome(); }));
     if (t.isDrawing) {
       out.push(h('span', { class: 'lbl' }, 'Plane'), sel<DrawPlane>('Drawing plane', t.plane, [['ground', 'Ground'], ['top', 'Top (XZ at height)'], ['front', 'Front (XY)'], ['side', 'Side (ZY)'], ['camera', 'Camera-facing']], v => { t.plane = v; this.refreshChrome(); }, 'Plane that clicks are projected onto'));
       if (t.plane !== 'ground' && t.plane !== 'camera') { out.push(numInput('Plane offset', t.planeLevel, v => { t.planeLevel = v; }, { step: 0.25, title: 'Plane offset along its normal' })); }

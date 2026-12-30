@@ -3,7 +3,7 @@ import { KEEP, Tape, lines } from '../src/app/Tape';
 import type { Moment } from '../src/physics/Moment';
 
 const names = { sensors: ['A', 'B'], actions: [], joints: [] };
-const moment = (i: number, breakdown: Record<string, number> = {}): Moment => ({ t: i / 60, reward: Object.values(breakdown).reduce((a, b) => a + b, 0), breakdown, outcome: '', sensors: [i, -i], actions: [], joints: [], root: [i / 60, 1, 0], bodies: new Map(), env: new Map(), marks: [] });
+const moment = (i: number, breakdown: Record<string, number> = {}): Moment => ({ t: i / 60, reward: Object.values(breakdown).reduce((a, b) => a + b, 0), breakdown, outcome: '', sensors: [i, -i], actions: [], joints: [], gone: [], root: [i / 60, 1, 0], bodies: new Map(), env: new Map(), marks: [] });
 
 it('looks back at a time and returns to the newest moment', () => {
   const t = new Tape(); for (let i = 0; i <= 120; i++) t.add(moment(i));

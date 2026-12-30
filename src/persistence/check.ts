@@ -1,7 +1,7 @@
 // One check for all project data the app did not just make itself: files, stored projects and recovery copies.
 // What is missing is filled in silently, because older versions lacked some fields. What is wrong is repaired and listed.
-import type { ActionDef, ActionType, AgentDef, AppMode, BodyPart, EmitterProps, JointDef, Keyframe, LightProps, MeshData, PhysicsProps, PrimitiveParams, Project, RewardRule, RewardType, SavedRun, SceneObject, SensorDef, SensorType, SerializedGenome, Track, TrainingConfig, Vec3, ZoneProps } from '../model/types';
-import { defaultPhysics, defaultTraining, emitterDefaults, LIMITS, newAction, newAgent, newJoint, newObject, newPart, newProject, newReward, newSensor, newZone, uid } from '../model/defaults';
+import type { AirProps, ActionDef, ActionType, AgentDef, AppMode, BodyPart, EmitterProps, JointDef, Keyframe, LightProps, MeshData, PhysicsProps, PrimitiveParams, Project, RewardRule, RewardType, SavedRun, SceneObject, SensorDef, SensorType, SerializedGenome, Track, TrainingConfig, Vec3, ZoneProps } from '../model/types';
+import { defaultAir, defaultPhysics, defaultTraining, emitterDefaults, LIMITS, newAction, newAgent, newJoint, newObject, newPart, newProject, newReward, newSensor, newZone, uid } from '../model/defaults';
 import { primitiveMesh } from '../geometry/MeshData';
 
 type Raw = Record<string, unknown>;
@@ -78,10 +78,10 @@ function repairParents(items: { id: string; name: string; parentId: string | nul
 }
 
 const TYPES = ['mesh', 'zone', 'emitter', 'light', 'camera', 'group'] as const satisfies readonly SceneObject['type'][];
-const SHAPES = ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox', 'ramp', 'stairs', 'gap'] as const satisfies readonly PrimitiveParams['kind'][];
-const SENSORS = ['position', 'velocity', 'rotation', 'jointAngle', 'jointVelocity', 'raycast', 'targetDistance', 'groundContact', 'collision', 'boundaryProximity', 'timeRemaining', 'objectProximity', 'clock'] as const satisfies readonly SensorType[];
+const SHAPES = ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox', 'ramp', 'stairs', 'gap', 'terrain', 'rock'] as const satisfies readonly PrimitiveParams['kind'][];
+const SENSORS = ['position', 'velocity', 'rotation', 'jointAngle', 'jointVelocity', 'raycast', 'targetDistance', 'groundContact', 'collision', 'boundaryProximity', 'timeRemaining', 'objectProximity', 'clock', 'angularVelocity', 'relativePosition', 'touch', 'airflow'] as const satisfies readonly SensorType[];
 const ACTIONS = ['jointTarget', 'jointTorque', 'jointSpeed', 'moveForward', 'turn', 'jump', 'flap', 'extend', 'retract', 'particleEvent', 'thrust', 'custom'] as const satisfies readonly ActionType[];
-const REWARDS = ['goalEnter', 'boundaryLeave', 'hazardTouch', 'targetDistance', 'velocity', 'stability', 'upright', 'groundContact', 'energy', 'survival', 'pathProgress', 'collisionCount', 'completionTime', 'formula'] as const satisfies readonly RewardType[];
+const REWARDS = ['goalEnter', 'boundaryLeave', 'hazardTouch', 'targetDistance', 'velocity', 'stability', 'upright', 'groundContact', 'energy', 'survival', 'pathProgress', 'collisionCount', 'completionTime', 'formula', 'condition', 'contact'] as const satisfies readonly RewardType[];
 const MODES = ['project', 'build', 'rig', 'animate', 'experiment', 'train', 'analyze'] as const satisfies readonly AppMode[];
 const ALGORITHMS = ['ga', 'es', 'neat', 'rl'] as const;
 const ACTIVATIONS = ['tanh', 'relu', 'sigmoid'] as const;
@@ -94,11 +94,19 @@ function mesh(c: Checker, x: unknown): { mesh: MeshData; ok: boolean } {
   return { mesh: { V: V.map(v => v ?? [0, 0, 0]), E, F }, ok };
 }
 
+const air = (c: Checker, v: unknown) => c.fill<AirProps>(v, defaultAir(), 'air', {
+  gust: (n, w) => c.num(n, 0, w, 0), period: (n, w) => c.num(n, 4, w, 0.1), turbulence: (n, w) => c.num(n, 0, w, 0), scale: (n, w) => c.num(n, 4, w, 0.1), dust: (n, w) => c.num(n, 0, w, 0, 1), color: (n, w) => c.color(n, '#c9a777', w),
+});
+// optional values: missing means what it always meant, so nothing is filled in
+const few = <T>(c: Checker, d: T) => (v: unknown, w: string) => (v === undefined ? undefined : c.like(v, d, w)) as T | undefined;
+const team = (c: Checker) => (v: unknown) => (typeof v === 'string' && v.trim() ? v : v === undefined || v === '' ? undefined : c.bad('team', undefined));
+
 function object(c: Checker, x: Raw): SceneObject {
   c.at = `Object “${typeof x.name === 'string' ? x.name : '?'}”`;
   const type = c.one(x.type, TYPES, x.mesh || x.primitive ? 'mesh' : x.zone ? 'zone' : 'group', 'type'), hex = (v: unknown, what: string) => c.color(v, '#8a94a6', what);
   const o = c.fill<SceneObject>(x, newObject(type, 'Object'), 'object', {
-    type: () => type, name: v => c.name(v, 'Object'), parentId: v => c.ref(v, 'parent'), rangeId: v => c.ref(v, 'time range'), collection: v => (typeof v === 'string' && v ? v : 'Scene'),
+    type: () => type, name: v => c.name(v, 'Object'), parentId: v => c.ref(v, 'parent'), rangeId: v => c.ref(v, 'time range'), team: team(c), worth: few(c, 1),
+    vary: v => (isObj(v) ? c.fill<NonNullable<SceneObject['vary']>>(v, {}, 'variation', { move: few<Vec3>(c, [0, 0, 0]), turn: few(c, 0), mass: few(c, 0), friction: few(c, 0) }) : v === undefined ? undefined : c.bad('variation', undefined)), collection: v => (typeof v === 'string' && v ? v : 'Scene'),
     transform: v => c.fill(v, { p: [0, 0, 0] as Vec3, r: [0, 0, 0] as Vec3, s: [1, 1, 1] as Vec3 }, 'transform'),
     material: v => c.fill(v, newObject(type, '').material, 'material', { color: hex }),
     physics: v => c.fill<PhysicsProps>(v, defaultPhysics(type === 'mesh' ? 'static' : 'none'), 'physics', {
@@ -110,15 +118,17 @@ function object(c: Checker, x: Raw): SceneObject {
     const pr = x.primitive, whole = isObj(pr) && SHAPES.includes(pr.kind as 'cube') && isVec(pr.size) && isNum(pr.segments);
     if (whole) {
       o.primitive = { ...(pr as unknown as PrimitiveParams), segments: Math.max(1, Math.min(LIMITS.segments[1], Math.round(pr.segments as number))) };
+      if (o.primitive.seed !== undefined && !isNum(o.primitive.seed)) o.primitive.seed = c.bad('shape number', 1);
       if (o.primitive.gap !== undefined && !(isNum(o.primitive.gap) && o.primitive.gap >= 0)) o.primitive.gap = c.bad('gap', 0.5);
     } else if (pr !== undefined) c.bad('shape settings', null);
     const m = mesh(c, x.mesh);
     o.mesh = m.ok ? m.mesh : c.bad('mesh', o.primitive ? primitiveMesh(o.primitive) : m.mesh);
   }
   if (type === 'zone') o.zone = c.fill<ZoneProps>(x.zone ?? c.bad('objective settings', {}), newZone('goal').zone!, 'objective settings', {
-    role: (v, w) => c.one(v, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish'], 'goal', w), shape: (v, w) => c.one(v, ['box', 'sphere', 'polygon', 'polyline'], 'box', w),
-    points: (v, w) => c.list(v, w, p => (isVec(p) ? p : c.bad(w, null))), checkpoints: (v, w) => c.num(v, 8, w, 1, 1000), body: (v, w) => (v === undefined ? undefined : c.ref(v, w)),
+    role: (v, w) => c.one(v, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish', 'air'], 'goal', w), shape: (v, w) => c.one(v, ['box', 'sphere', 'polygon', 'polyline'], 'box', w),
+    points: (v, w) => c.list(v, w, p => (isVec(p) ? p : c.bad(w, null))), checkpoints: (v, w) => c.num(v, 8, w, 1, 1000), body: (v, w) => (v === undefined ? undefined : c.ref(v, w)), air: v => (v === undefined ? undefined : air(c, v)),
   });
+  if (o.zone?.role === 'air') o.zone.air ??= defaultAir();
   if (type === 'emitter') o.emitter = c.fill<EmitterProps>(x.emitter ?? c.bad('particle settings', {}), emitterDefaults(), 'particle settings', {
     preset: (v, w) => c.one(v, ['sparks', 'smoke', 'fire', 'dust', 'bubbles', 'confetti', 'energy', 'trail', 'debris'], 'sparks', w),
     trigger: (v, w) => c.one(v, ['always', 'timeline', 'spawn', 'collision', 'goal', 'failure', 'rewardThreshold', 'jointActive', 'generation'], 'always', w),
@@ -169,11 +179,12 @@ function agent(c: Checker, x: Raw): AgentDef {
       if (pt.mesh !== undefined || part.shape === 'mesh') { const m = mesh(c, pt.mesh); part.mesh = m.ok ? m.mesh : c.bad('mesh', m.mesh); if (!part.mesh.V.length) { delete part.mesh; if (part.shape === 'mesh') part.shape = 'box'; } }
       return part;
     }),
-    sensors: v => c.things<SensorDef>(v, 'sensors', s => { label(s, 'sensor'); const type = c.one(s.type, SENSORS, 'clock', 'type'); return c.fill(s, newSensor(type), 'sensor', { type: () => type, name: n => c.name(n, type), jointId: (j, w) => joint(j, w), targetId: (t, w) => c.ref(t, w), height, resolution: (r, w) => c.num(r, 1, w, ...LIMITS.rays) }); }),
-    actions: v => c.things<ActionDef>(v, 'actions', a => { label(a, 'action'); const type = c.one(a.type, ACTIONS, 'custom', 'type'); return c.fill(a, newAction(type), 'action', { type: () => type, name: n => c.name(n, type), jointIds: (j, w) => c.list(j, w, i => joint(i, 'joint')), dof: (n, w) => c.num(n, 0, w, 0, 2), mount: (m, w) => (Array.isArray(m) && m.length === 3 ? (m.map(n => (isNum(n) ? n : c.bad(w, 0))) as Vec3) : c.bad(w, undefined)), targetId: (t, w) => c.ref(t, w) }); }),
+    sensors: v => c.things<SensorDef>(v, 'sensors', s => { label(s, 'sensor'); const type = c.one(s.type, SENSORS, 'clock', 'type'); return c.fill(s, newSensor(type), 'sensor', { type: () => type, name: n => c.name(n, type), jointId: (j, w) => joint(j, w), targetId: (t, w) => c.ref(t, w), height, local: height, resolution: (r, w) => c.num(r, 1, w, ...LIMITS.rays) }); }),
+    actions: v => c.things<ActionDef>(v, 'actions', a => { label(a, 'action'); const type = c.one(a.type, ACTIONS, 'custom', 'type'); return c.fill(a, newAction(type), 'action', { type: () => type, name: n => c.name(n, type), jointIds: (j, w) => c.list(j, w, i => joint(i, 'joint')), dof: (n, w) => c.num(n, 0, w, 0, 2), mount: (m, w) => (Array.isArray(m) && m.length === 3 ? (m.map(n => (isNum(n) ? n : c.bad(w, 0))) as Vec3) : c.bad(w, undefined)), maxForce: few(c, 0), reaction: few(c, 0), track: height, formula: few(c, ''), targetId: (t, w) => c.ref(t, w) }); }),
     brain: v => { c.at = me; return c.fill<AgentDef['brain']>(v, d.brain, 'brain', { hidden: (n, w) => (n === undefined ? d.brain.hidden : Array.isArray(n) && n.every(k => Number.isInteger(k) && k >= 1 && k <= 256) ? n : c.bad(w, d.brain.hidden)), activation: (a, w) => c.one(a, ACTIVATIONS, 'tanh', w) }); },
     savedBrain: v => genome(c, v, 'saved brain'),
     failure: v => c.fill(v, d.failure, 'failure conditions', { tiltJointId: joint }),
+    joins: (v, w) => (v === undefined || v === null ? undefined : c.one<NonNullable<AgentDef['joins']>>(v, ['brain', 'formulas', 'still'], 'still', w)), team: team(c), worth: few(c, 1),
   });
 }
 
@@ -187,6 +198,7 @@ function track(c: Checker, x: Raw): Track | null {
 const training = (c: Checker, x: unknown) => c.fill<TrainingConfig>(x, defaultTraining(), 'training settings', {
   agentId: v => c.ref(v, 'agent'), algorithm: (v, w) => c.one(v, ALGORITHMS, 'ga', w), selection: (v, w) => c.one(v, ['tournament', 'roulette', 'rank'], 'tournament', w),
   populationSize: (v, w) => Math.round(c.num(v, 48, w, ...LIMITS.population)), episodeSeconds: (v, w) => c.num(v, 8, w, ...LIMITS.episode), workers: (v, w) => c.num(v, 0, w, ...LIMITS.workers), generations: (v, w) => c.num(v, 0, w, 0), elitism: (v, w) => c.num(v, 2, w, 0),
+  attempts: (v, w) => (v === undefined ? undefined : Math.round(c.num(v, 1, w, ...LIMITS.attempts))),
   learner: (v, w) => Math.round(c.num(v, 1, w, 1)),
 });
 
@@ -215,7 +227,8 @@ export function checkProject(p: Raw, repairs: string[]): Project {
   const rewards = c.things<RewardRule>(p.rewards, 'reward rules', r => {
     c.at = `Rule “${typeof r.name === 'string' ? r.name : '?'}”`;
     const type = c.one(r.type, REWARDS, 'survival', 'type');
-    return c.fill(r, newReward(type, 1), 'rule', { type: () => type, name: v => c.name(v, type), axis: (v, w) => c.one(v, ['x', 'y', 'z', 'forward'], 'x', w), targetId: (v, w) => c.ref(v, w), jointId: (v, w) => c.ref(v, w), rangeId: v => c.ref(v, 'time range'), height: v => (v === undefined ? undefined : c.like(v, false, 'height')) });
+    return c.fill(r, newReward(type, 1), 'rule', { type: () => type, name: v => c.name(v, type), axis: (v, w) => c.one(v, ['x', 'y', 'z', 'forward'], 'x', w), targetId: (v, w) => c.ref(v, w), jointId: (v, w) => c.ref(v, w), rangeId: v => c.ref(v, 'time range'), height: v => (v === undefined ? undefined : c.like(v, false, 'height')),
+      after: v => (v === undefined ? undefined : c.ref(v, 'earlier stage')), change: few(c, false), hold: (v, w) => (v === undefined ? undefined : c.num(v, 0, w, 0)), ends: (v, w) => (v === undefined || v === null ? null : c.one<NonNullable<NonNullable<RewardRule['ends']>>>(v, ['success', 'failure'], 'success', w)), take: few(c, false) });
   });
   const runs = c.things(p.runs, 'saved runs', x => run(c, x));
   c.at = 'Animation';
@@ -226,7 +239,7 @@ export function checkProject(p: Raw, repairs: string[]): Project {
   });
   if (animation.end <= animation.start) animation.end = c.bad('end frame', animation.start + 1);
   c.at = 'Project';
-  const settings = c.fill(p.settings, d.settings, 'settings', { physicsHz: (v, w) => c.num(v, 60, w, ...LIMITS.physicsHz), solverIterations: (v, w) => c.num(v, 4, w, ...LIMITS.solver) });
+  const settings = c.fill(p.settings, d.settings, 'settings', { physicsHz: (v, w) => c.num(v, 60, w, ...LIMITS.physicsHz), solverIterations: (v, w) => c.num(v, 4, w, ...LIMITS.solver), air: v => (v === undefined || v === null ? undefined : air(c, v)) });
   delete (settings as Raw).units; // older versions stored a unit that nothing used
   return {
     schemaVersion: d.schemaVersion, id: isId(p.id) ? p.id : d.id,

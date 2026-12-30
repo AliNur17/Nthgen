@@ -15,7 +15,7 @@ const MOST_FACES = 20000;
 export function primitiveMesh(pr: PrimitiveParams): MeshData {
   const [w, h, d] = pr.size, n = Math.max(3, pr.segments | 0);
   switch (pr.kind) {
-    case 'cube': return box(w, h, d);
+    case 'cube': case 'terrain': case 'rock': return box(w, h, d);
     case 'plane': return { V: [[-w / 2, 0, -d / 2], [w / 2, 0, -d / 2], [w / 2, 0, d / 2], [-w / 2, 0, d / 2]], E: [], F: [[0, 3, 2, 1]] };
     case 'sphere': return uvSphere(w / 2, n, Math.max(2, n >> 1), w ? h / w : 0);
     case 'cylinder': return lathe([[0, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [0, h / 2]], n);

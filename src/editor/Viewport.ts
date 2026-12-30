@@ -7,7 +7,7 @@ import type { Project, SceneObject, Vec3 } from '../model/types';
 import type { Sel, Store } from '../app/Store';
 import { AgentVisual } from './AgentVisual';
 import { builtInLight, MAX_SPOT_SHADOWS } from '../model/defaults';
-import { GroundTrail, creases, ctlColor, disposeTree, edgeGeometry, groundMaterial, isClosed, lightFixture, meshGeometry, shell, solidGray, sunLight, v3t, zoneBorder, zoneGeometry, type Look } from './threeUtil';
+import { GroundTrail, creases, ctlColor, disposeTree, edgeGeometry, groundMaterial, isClosed, lightFixture, meshGeometry, shell, solidGray, sunLight, v3t, zoneBorder, zoneGeometry, type Look, sphere } from './threeUtil';
 import { layersFor, shows, type Layers } from './layers';
 import { Labels, degrees, meters, zoneIcon, type Label } from './Labels';
 import { forwardKinematics, jointById, jointFault, objectCenter, ordered } from '../skeleton/Skeleton';
@@ -15,6 +15,8 @@ import { findTrack, trackValue } from '../animation/Timeline';
 import { Outline, type Outlined } from './Outline';
 import { catchLine, type Caught } from './catch';
 import { ParticleField } from '../particles/ParticleSystem';
+import { AirView } from './AirView';
+import { drawThumbnail } from './Thumbnail';
 import { isShown, worldTransform } from '../scene/SceneUtil';
 import { DEG, quat, v3, type Quat } from '../util/math';
 import { flyPose, focusPose, framePose, wheelNotches, zoomOrtho, zoomPose, type Pose } from './nav';
@@ -42,6 +44,7 @@ export class Viewport {
   readonly gizmo: TransformControls;
   readonly gizmoProxy = new THREE.Object3D();
   readonly particles: ParticleField;
+  readonly air: AirView;
   readonly exhaust: ParticleField; // thrust plumes: one pool per thrust action, not tied to scene emitters
   readonly drawLayer = new THREE.Group();
   shading: Shading = 'material';
@@ -139,6 +142,7 @@ export class Viewport {
     this.scene.add(this.grid, this.ground, new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 0.35), sunAt, this.sun.target, this.sky, this.objRoot, this.agentRoot, this.overlayRoot, this.outline.quad, this.simRoot, this.marks.group, this.physics.group, this.editRoot, this.drawLayer);
     this.particles = new ParticleField(this.scene);
     this.exhaust = new ParticleField(this.scene);
+    this.air = new AirView(this.scene);
 
     new ResizeObserver(() => { this.resize(); cancelAnimationFrame(this.next); this.frame(); }).observe(host); // drawn at once: a canvas is empty after it has changed its size
     this.resize();
@@ -165,26 +169,11 @@ export class Viewport {
 
   /** A small picture of a project: its agents with what is around them, seen at an angle. */
   thumbnail(p: Project, w: number, h: number): HTMLCanvasElement {
-    const r = this.renderer, scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(28, w / h, 0.05, 300), box = new THREE.Box3(), out = document.createElement('canvas'), shadows = r.shadowMap.autoUpdate;
     if (!this.colorsRead) this.readColors();
     this.resize(); // the page may only just have got its size
-    const grid = new THREE.GridHelper(60, 60, 0xffffff, 0xffffff); grid.material.color.copy((this.grid.children[1] as THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>).material.color);
-    const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(5, 10, 7);
-    scene.background = this.scene.background; scene.fog = new THREE.Fog((this.scene.background as THREE.Color).getHex(), 1, 1); scene.add(grid, sun, new THREE.HemisphereLight(0xdfe8ff, 0x30343c, 1.2));
-    for (const a of p.agents) { const v = new AgentVisual(a, { look: { shading: 'material', edges: false } }); v.setPose(forwardKinematics(a)); v.showSkeleton(false); scene.add(v.group); box.expandByObject(v.group); }
-    const things = p.objects.filter(o => o.type === 'mesh' || o.type === 'zone').map(o => this.buildObject(p, o)); if (things.length) scene.add(...things);
-    // what stands close by is part of the picture; walls and far goals may be cut
-    const mid = box.getCenter(new THREE.Vector3()), none = box.isEmpty();
-    for (const t of things) { const b = new THREE.Box3().setFromObject(t), size = b.getSize(new THREE.Vector3()); if (none || (Math.max(size.x, size.z) < 2.5 && b.distanceToPoint(mid) < 4)) box.union(b); }
-    if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(2, 0.5, 2));
-    const { c, r: size } = sphere(box), d = (size * 1.05) / Math.sin((cam.fov * DEG) / 2), at = v3t(c);
-    cam.position.copy(at).add(new THREE.Vector3(0.62, 0.42, 0.78).normalize().multiplyScalar(d)); cam.lookAt(at); cam.updateProjectionMatrix();
-    Object.assign(scene.fog, { near: d + size, far: d + size * 9 });
-    // drawn into a corner of the view's own canvas and copied from there, which needs no second graphics context
-    out.width = w; out.height = h; r.shadowMap.autoUpdate = false;
-    const k = r.getPixelRatio(); r.setViewport(0, 0, w / k, h / k); r.setScissor(0, 0, w / k, h / k); r.setScissorTest(true); r.render(scene, cam); r.setScissorTest(false);
-    out.getContext('2d')!.drawImage(r.domElement, 0, r.domElement.height - h, w, h, 0, 0, w, h);
-    r.shadowMap.autoUpdate = shadows; scene.background = null; disposeTree(scene); this.resize();
+    const gridColor = (this.grid.children[1] as THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>).material.color;
+    const out = drawThumbnail({ renderer: this.renderer, background: this.scene.background as THREE.Color, gridColor, build: (q, o) => this.buildObject(q, o) }, p, w, h);
+    this.resize();
     return out;
   }
 
@@ -201,7 +190,7 @@ export class Viewport {
     const d = this.persp.position.distanceTo(this.controls.target) * 0.45, a = w / h;
     Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix();
     this.setShift(this.shift);
-    this.particles.setHeight(h); this.exhaust.setHeight(h);
+    this.particles.setHeight(h); this.exhaust.setHeight(h); this.air.setHeight(h);
     this.request();
   }
   /** What the panels at the edges cover of the width, and how much taller the view can become, in CSS pixels. */
@@ -892,4 +881,3 @@ export class Viewport {
   };
 }
 
-const sphere = (b: THREE.Box3) => ({ c: b.getCenter(new THREE.Vector3()).toArray() as Vec3, r: b.getSize(new THREE.Vector3()).length() / 2 });

@@ -1,23 +1,28 @@
 // Nthgen project data model. Every persisted entity is plain JSON (no classes) so it
 // serializes, diffs and migrates trivially. See docs/DATA_MODEL.md.
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export type Vec3 = [number, number, number];
 export type ID = string;
+/** Names something a rule or sensor looks at: the id of an object, a zone or an agent, or `team:` and the name of a team, which means every
+ *  object and agent of it. Where a body is asked for, also the id of a joint of the agent the rule or sensor belongs to. */
+export type Ref = string;
 
 export interface Transform { p: Vec3; r: Vec3; s: Vec3 } // r = euler XYZ in degrees
 
 /** Polygon mesh: V points, E loose edges (not part of a face), F faces (loops of point indices). */
 export interface MeshData { V: Vec3[]; E: [number, number][]; F: number[][] }
 
-export type PrimitiveKind = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'plane' | 'roundedBox' | 'ramp' | 'stairs' | 'gap';
+export type PrimitiveKind = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'plane' | 'roundedBox' | 'ramp' | 'stairs' | 'gap' | 'terrain' | 'rock';
 export interface PrimitiveParams {
   kind: PrimitiveKind;
   size: Vec3;        // width (x), height (y), depth (z); radius = size.x/2 for round shapes
-  segments: number;  // stairs: the number of steps
+  segments: number;  // stairs: the number of steps; terrain: squares along each side
   /** gap: the free way between its two platforms. */
   gap?: number;
+  /** terrain, rock: which of the many shapes of this kind. Missing: 1. */
+  seed?: number;
 }
 
 export type BodyType = 'static' | 'dynamic' | 'kinematic' | 'none';
@@ -36,7 +41,18 @@ export interface PhysicsProps {
 
 export interface MaterialProps { color: string; opacity: number; emissive: number; wireframe: boolean }
 
-export type ZoneRole = 'goal' | 'hazard' | 'reward' | 'penalty' | 'spawn' | 'boundary' | 'path' | 'finish';
+/** The air. In the project's settings: everywhere; in a zone: inside it, instead of the air around. */
+export interface AirProps {
+  wind: Vec3;         // m/s, the steady part
+  gust: number;       // m/s, how much the wind swells and drops along its direction
+  period: number;     // seconds from one gust to the next
+  turbulence: number; // m/s, irregular and in every direction
+  scale: number;      // meters between places that have different gusts
+  dust: number;       // 0 clear … 1 dense: rays end early, sensors get noisier, bodies are slowed more, the view is hazy
+  color: string;      // of the dust
+}
+
+export type ZoneRole = 'goal' | 'hazard' | 'reward' | 'penalty' | 'spawn' | 'boundary' | 'path' | 'finish' | 'air';
 export type ZoneShape = 'box' | 'sphere' | 'polygon' | 'polyline';
 
 export interface ZoneProps {
@@ -52,6 +68,8 @@ export interface ZoneProps {
   timeLimit: number;         // path/finish: seconds; 0 = none
   /** goal, finish, reward, penalty: which body has to be inside: a joint's id, or 'any'. Missing: the root body. */
   body?: string | null;
+  /** air: what the air is like inside. */
+  air?: AirProps;
 }
 
 export type EmitterTrigger = 'always' | 'timeline' | 'spawn' | 'collision' | 'goal' | 'failure' | 'rewardThreshold' | 'jointActive' | 'generation';
@@ -100,6 +118,10 @@ export interface SceneObject {
   emitter?: EmitterProps;
   light?: LightProps;
   rangeId: ID | null;            // active only during this time range (null = always)
+  /** How much it differs from attempt to attempt, each time by a random amount up to this much either way: meters, degrees about the vertical, shares of mass and friction. */
+  vary?: { move?: Vec3; turn?: number; mass?: number; friction?: number };
+  team?: string;                 // a name shared by objects and agents that belong together
+  worth?: number;                // what a contact rule counts it as; missing: 1
   meta: Record<string, unknown>;
 }
 
@@ -146,13 +168,13 @@ export interface BodyPart {
   aero: number;       // flat-plate lift/drag coefficient (0 = none), lets flapping produce thrust
 }
 
-export type SensorType = 'position' | 'velocity' | 'rotation' | 'jointAngle' | 'jointVelocity' | 'raycast' |
+export type SensorType = 'angularVelocity' | 'relativePosition' | 'touch' | 'airflow' | 'position' | 'velocity' | 'rotation' | 'jointAngle' | 'jointVelocity' | 'raycast' |
   'targetDistance' | 'groundContact' | 'collision' | 'boundaryProximity' | 'timeRemaining' | 'objectProximity' | 'clock';
 
 export interface SensorDef {
   id: ID; name: string; type: SensorType;
   jointId: ID | null;       // origin body (null = root)
-  targetId: ID | null;      // object/zone for distance/proximity
+  targetId: Ref | null;     // what distance, proximity, relative position and touch are about
   direction: Vec3;          // raycast direction, agent space
   range: number;
   angle: number;            // raycast fan angle (deg)
@@ -164,6 +186,8 @@ export interface SensorDef {
   debug: boolean;
   /** Target distance, object proximity: up and down count too. Missing: only the distance over the ground, as in older projects. */
   height?: boolean;
+  /** Velocity: along the axes of the body itself, divided by Range. Missing: along the world's axes, divided by 5 m/s. */
+  local?: boolean;
 }
 
 export type ActionType = 'jointTarget' | 'jointTorque' | 'jointSpeed' | 'moveForward' | 'turn' | 'jump' |
@@ -174,6 +198,11 @@ export interface ActionDef {
   jointIds: ID[];           // target joints (flap uses several)
   dof: number;              // which axis of a ball joint (0 x, 1 y, 2 z); 0 for hinges and sliders; for thrust, the body's push axis
   mount?: Vec3;             // thrust only: where the thruster sits, in the body's own coordinates from its node; unset = on its surface, on the push axis
+  maxForce?: number;        // thrust: newtons at output 1; missing: the weight of the whole agent
+  reaction?: number;        // thrust: how much the thruster turns its body against its own spin, N·m for each newton; the sign says which way; missing: 0
+  track?: boolean;          // jointSpeed: draw a belt around the wheels it drives
+  /** What the action puts out, −1 to 1, when formulas drive the agent. Variables: the values of its sensors, and t. */
+  formula?: string;
   targetId: ID | null;      // emitter for particleEvent
   min: number; max: number; defaultValue: number;
   scale: number;
@@ -203,25 +232,40 @@ export interface AgentDef {
   brain: { hidden: number[]; activation: 'tanh' | 'relu' | 'sigmoid' };
   savedBrain: SerializedGenome | null;  // user-edited or champion brain used by preview
   failure: FailureRules;
+  /** Joins the runs of other agents, driven by its saved brain, by the formulas of its actions, or with its actions at their defaults. Missing: it stays out. */
+  joins?: 'brain' | 'formulas' | 'still';
+  team?: string;            // see SceneObject
+  worth?: number;           // see SceneObject
   meta: Record<string, unknown>;
 }
 
 // ---------- Rewards ----------
 
 export type RewardType = 'goalEnter' | 'boundaryLeave' | 'hazardTouch' | 'targetDistance' | 'velocity' | 'stability' |
-  'upright' | 'groundContact' | 'energy' | 'survival' | 'pathProgress' | 'collisionCount' | 'completionTime' | 'formula';
+  'upright' | 'groundContact' | 'energy' | 'survival' | 'pathProgress' | 'collisionCount' | 'completionTime' | 'formula' |
+  'condition' | 'contact';
 
 export interface RewardRule {
   id: ID; name: string; type: RewardType;
   value: number;            // weight
   axis: 'x' | 'y' | 'z' | 'forward';
-  targetId: ID | null;      // zone/object
-  jointId: ID | null;       // body measured (null = root)
-  formula: string;          // for 'formula'
+  targetId: Ref | null;     // zone/object; contact: what is touched
+  jointId: Ref | null;      // body measured (null = root); contact: what touches it (null = any body of the agent)
+  formula: string;          // for 'formula' and 'condition'
   rangeId: ID | null;
   enabled: boolean;
   /** Target distance: up and down count too. Missing: only the distance over the ground, as in older projects. */
   height?: boolean;
+  /** Counts only once this other condition or contact has been met: the way to put stages in order. */
+  after?: ID | null;
+  /** Formula: pays for every change of the result, not for the result each second. */
+  change?: boolean;
+  /** Condition: for how many seconds in a row the formula has to be above 0. Missing: 0. */
+  hold?: number;
+  /** Condition, contact: being met ends the attempt. */
+  ends?: 'success' | 'failure' | null;
+  /** Contact: what was touched is taken out of the scene until the attempt ends. */
+  take?: boolean;
 }
 
 // ---------- Animation ----------
@@ -254,7 +298,9 @@ export interface TrainingConfig {
   seed: number;
   workers: number;          // 0 = auto
   preserveChampion: boolean;
-  randomizeSpawn: boolean;  // reset environment with jitter each generation
+  randomizeSpawn: boolean;  // new random conditions each generation
+  /** How many attempts each brain gets in a generation, each under other random conditions; its score is their mean. Missing: 1. */
+  attempts?: number;
   /** Version of the rules that breed the next generation (LEARNER in training/Evolution.ts). Written into the settings of a training when it starts, so
    *  that a run is repeated the way it was made; what a project says here has no effect. Missing in a run: 1. */
   learner?: number;
@@ -315,7 +361,7 @@ export interface Project {
   schemaVersion: number;
   id: ID;
   meta: { name: string; description: string; created: number; modified: number; template: string };
-  settings: { seed: number; gravity: number; physicsHz: number; solverIterations: number; groundFriction: number; ground: boolean };
+  settings: { seed: number; gravity: number; physicsHz: number; solverIterations: number; groundFriction: number; ground: boolean; air?: AirProps };
   objects: SceneObject[];
   agents: AgentDef[];
   rewards: RewardRule[];

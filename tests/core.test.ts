@@ -111,7 +111,7 @@ describe('persistence', () => {
   });
   it('migrates old files and rejects future/invalid ones', () => {
     const old = migrate({ meta: { name: 'Old' }, training: { rewards: [{ id: 'r', type: 'survival' }] } });
-    expect(old.rewards.length).toBe(1); expect(old.schemaVersion).toBe(2); expect(old.meta.name).toBe('Old');
+    expect(old.rewards.length).toBe(1); expect(old.schemaVersion).toBe(3); expect(old.meta.name).toBe('Old');
     // v1 joints were all hinges pivoting at their node; v1 actions drove a single axis
     const v1 = migrate({ schemaVersion: 1, agents: [{ id: 'a', joints: [{ id: 'j', parentId: null }], actions: [{ id: 'x', type: 'jointTarget', jointIds: ['j'] }] }] });
     expect(v1.agents[0].joints[0]).toMatchObject({ kind: 'hinge', pivot: null }); expect(v1.agents[0].actions[0].dof).toBe(0);
