@@ -1,9 +1,12 @@
 // The air: wind, gusts, eddies, dust, and zones with air of their own.
+import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { defaultAir, newAction, newJoint, newPart, newPrimitive, newSensor, newZone } from '../src/model/defaults';
 import type { AirProps, Project, Vec3 } from '../src/model/types';
-import { airField, airflow, DUST_REACH, dustNoise, sight } from '../src/physics/Air';
+import { airField, airflow, DUST_REACH, dustNoise, pushAir, sight } from '../src/physics/Air';
 import { Sim, initPhysics, type ZoneRt } from '../src/physics/Sim';
+import { AirView } from '../src/editor/AirView';
 import { worldTransform } from '../src/scene/SceneUtil';
 import { deserialize, serialize } from '../src/persistence/Serializer';
 import { rng, v3 } from '../src/util/math';
@@ -99,6 +102,12 @@ describe('the push of the air', () => {
     expect(push(a => { a.parts[0].aero = 1; })).toBeCloseTo(0, 6); // its plate lies along the wind
     expect(push(a => { a.parts[0].aero = 1; a.parts.push(newPart(a.joints[0].id, 'box', [0.2, 0.2, 0.2], [0, 0, 0.3])); })).toBeCloseTo(one, 1);
   });
+  it('reaches the bodies of every agent in the world, but not what was taken out', () => {
+    const { p } = looseBody([0, 3, 0]); p.settings.air = { ...still, wind: [10, 0, 0] };
+    const s = new Sim(p, null, null), guest = () => { const b = s.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 3, 5)); s.world.createCollider(RAPIER.ColliderDesc.cuboid(0.1, 0.1, 0.1), b); return b; }, there = guest(), gone = guest(); gone.setEnabled(false);
+    s.others.push({ bodies: new Map([['a', there], ['b', gone]]), agent: { parts: [] } } as unknown as Sim); pushAir(s, s.air!);
+    expect(there.userForce().x).toBeGreaterThan(1); expect(gone.userForce().x).toBe(0); s.dispose();
+  });
   it('slows more in dust, and reaches bodies without parts', () => {
     const { p, a } = looseBody([0, 3, 0]); a.parts = []; p.settings.air = { ...still, wind: [3, 0, 0] };
     const v = (dust: number) => { p.settings.air!.dust = dust; return play(p, 0.5, s => s.bodyVel(null)[0]); };
@@ -181,4 +190,28 @@ it('without air no number is drawn and nothing changes; clear, still air draws n
 it('is saved and loaded with the project', () => {
   const { p } = looseBody(); p.settings.air = { wind: [1, 2, 3], gust: 4, period: 5, turbulence: 6, scale: 7, dust: 0.8, color: '#123456' }; const z = airZone(p, [0, 1, 0], [2, 2, 2], { gust: 1 });
   const back = deserialize(serialize(p)); expect(back.settings.air).toEqual(p.settings.air); expect(back.objects.find(o => o.id === z.id)!.zone!.air).toEqual(z.zone!.air);
+});
+
+describe('the picture of the air', () => {
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#1b1e23'); scene.fog = new THREE.Fog('#1b1e23', 40, 120);
+  const view = new AirView(scene), camera = new THREE.PerspectiveCamera(); camera.position.set(6, 4, 6);
+  const look = () => { const f = scene.fog as THREE.Fog; return [f.near, f.far, f.color.getHex(), (scene.background as THREE.Color).getHex()]; };
+  const draw = () => { const args = [null, scene, camera, null] as unknown as Parameters<typeof scene.onBeforeRender>; scene.onBeforeRender(...args); const seen = look(); scene.onAfterRender(...args); return seen; };
+  const field = (dust: number) => { const { p } = looseBody(); p.settings.air = { ...defaultAir(), dust }; return fieldOf(p); };
+  const lines = scene.children[0].children[0] as THREE.LineSegments, spots = () => Array.from(lines.geometry.attributes.position.array.slice(0, 600));
+
+  it('is hazy in dust, only while it is drawn', () => {
+    const clear = look();
+    view.update(1 / 60, field(0), [0, 2, 0], 1, 20000); expect(draw()).toEqual(clear);
+    view.update(1 / 60, field(0.5), [0, 2, 0], 1, 20000); const hazy = draw(); expect(hazy[1]).toBeLessThan(60); expect(hazy[3]).not.toBe(clear[3]); expect(look()).toEqual(clear);
+    (scene.background as THREE.Color).set('#000000'); scene.fog!.color.set('#000000'); // another theme
+    draw(); expect(look()).toEqual([40, 120, 0, 0]);
+    view.update(1 / 60, null, [0, 2, 0], 1, 20000); expect(draw()).toEqual([40, 120, 0, 0]);
+  });
+  it('drifts with the wind, stands still when the time does, and keeps to the limit', () => {
+    const air = field(0.5); view.update(0, air, [0, 2, 0], 1, 20000);
+    const before = spots(); expect(view.update(0, air, [0, 2, 0], 1, 20000)).toBe(false); expect(spots()).toEqual(before);
+    expect(view.update(1 / 60, air, [0, 2, 0], 1, 20000)).toBe(true); expect(spots()).not.toEqual(before);
+    view.update(1 / 60, air, [0, 2, 0], 1, 100); expect(lines.geometry.drawRange.count).toBe(200);
+  });
 });
