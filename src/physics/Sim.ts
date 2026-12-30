@@ -2,38 +2,48 @@
 // rewards and failure rules. Used identically by preview, training workers and replays, so what
 // you watch is exactly what was scored.
 import RAPIER from '@dimforge/rapier3d-compat';
-import type { ActionDef, AgentDef, BodyPart, JointDef, Project, RewardRule, SceneObject, SensorDef, Vec3 } from '../model/types';
+import type { ActionDef, AgentDef, BodyPart, JointDef, Project, Ref, RewardRule, SceneObject, SensorDef, Vec3 } from '../model/types';
 import { DEG, clamp, quat, rng, v3, type Quat, type Rng } from '../util/math';
 import { ordered, jointById, childrenOf, descendants, childTransform, ballAngles } from '../skeleton/Skeleton';
 import { edgeDistance, findObject, isShown, polylineInfo, toWorld, worldTransform, zoneCenter, zoneContains, type WorldTf } from '../scene/SceneUtil';
+import { branch } from '../scene/Tree';
 import { rangeActive, trackValue } from '../animation/Timeline';
-import { compileExpr } from '../rewards/Expr';
-import { Network, type Genome } from '../training/NeuralNetwork';
-import { leafJoints, sensorChannels, controllable, dofCount, jointDofs } from '../agents/AgentIO';
+import { Judge } from '../rewards/Judge';
+import { Network, misfit, type Genome } from '../training/NeuralNetwork';
+import { AGENT_LAYER, actionLabels, leafJoints, scriptOf, spareLayers, takingPart, sensorLabels, controllable, dofCount, jointDofs } from '../agents/AgentIO';
 import { triangulate } from '../geometry/MeshData';
-import { airField, pushAir, sight, type AirField } from './Air';
+import { airField, airflow, dustNoise, pushAir, sight, type AirField } from './Air';
 
 let ready: Promise<void> | null = null;
 /** Goes up whenever a change makes the same brain score differently, so that saved runs say which scores can be compared. */
 export const SIMULATION = 2;
 export const initPhysics = () => (ready ??= RAPIER.init());
 
-export const AGENT_LAYER = 15;
 const groups = (layer: number, mask: number) => (((1 << layer) & 0xffff) << 16) | (mask & 0xffff);
 const BALL_AXES = [RAPIER.JointAxis.AngX, RAPIER.JointAxis.AngY, RAPIER.JointAxis.AngZ];
 const AXES: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const SAME = { move: [0, 0, 0] as Vec3, turn: quat.id(), mass: 1, friction: 1 };
 /** Joint axis (agent space, parent frame) that coordinate dof of j moves along or about. */
 const dofAxis = (j: JointDef, dof: number): Vec3 => (j.kind === 'ball' ? AXES[dof] : v3.norm(j.axis));
+const KEYED = RAPIER.ActiveCollisionTypes.DEFAULT | RAPIER.ActiveCollisionTypes.KINEMATIC_KINEMATIC | RAPIER.ActiveCollisionTypes.KINEMATIC_FIXED;
 const restOf = (j: JointDef) => (j.kind === 'ball' ? 0 : j.restAngle);
 
 export interface SimEvent { kind: 'spawn' | 'collision' | 'goal' | 'failure' | 'jointActive' | 'particleAction' | 'reward'; p: Vec3; targetId?: string; jointId?: string; value?: number }
-export interface SimOptions { seed?: number; episodeSeconds?: number; jitter?: number; record?: boolean }
+export interface SimOptions {
+  seed?: number; episodeSeconds?: number; jitter?: number; record?: boolean;
+  /** For another agent that takes part: the simulation of the scored agent, whose world it shares, and its collision layer. */
+  host?: Sim; layer?: number;
+}
+/** What a rule or a sensor can point at. */
+type Thing = SceneObject | AgentDef;
 /** Seconds something has to be left alone before touching or entering it counts again, so that a contact that flickers counts once. */
 const AGAIN = 0.25;
 export interface ZoneRt { o: SceneObject; tf: WorldTf; inside: boolean; touched: boolean; done: boolean }
 
 export class Sim {
   readonly world: RAPIER.World;
+  /** The simulation of the scored agent: this one, or the one that this agent takes part in. */
+  readonly host: Sim;
   readonly dt: number;
   readonly agent: AgentDef;
   readonly T: number;
@@ -55,25 +65,37 @@ export class Sim {
   private joints = new Map<string, RAPIER.ImpulseJoint>();
   private restRel = new Map<string, Quat>();
   readonly agentColliders = new Set<number>();
-  readonly colliderOwner = new Map<number, { kind: 'agent' | 'env' | 'ground'; id: string }>();
+  /** What each collider belongs to: an object, the ground, or a joint (id) of an agent. */
+  readonly colliderOwner: Map<number, { kind: 'agent' | 'env' | 'ground'; id: string; agent?: string }> = new Map();
   readonly envColliders: { o: SceneObject; c: RAPIER.Collider }[] = [];
+  private switched: { o: SceneObject; c: RAPIER.Collider }[] = []; // those that a time range or a key turns off
   private kinematic: { o: SceneObject; b: RAPIER.RigidBody }[] = [];
   readonly zones: ZoneRt[] = [];
   /** The other agents that take part. They act and sense in this world, but nothing they do is scored here. */
   readonly others: Sim[] = [];
+  private acting: Sim[] = []; // those of them that are still there
+  /** Every agent of the run, this one too, by id. */
+  private readonly sims: Map<string, Sim> = new Map();
+  /** Why an agent that should follow its saved brain stands still. */
+  idle: string | null = null;
   /** Ids of objects and agents that were taken out of the scene. */
-  readonly gone = new Set<string>();
+  readonly gone: Set<string> = new Set();
+  /** Ids of the conditions and contacts that have been met. */
+  readonly met = new Set<string>();
+  private justMet = new Set<string>(); // in this step: what comes after them counts from the next one on
+  private readonly judge: Judge | null = null;
   readonly air: AirField | null;
   private boxFloor: RAPIER.Collider | null = null; // the finite floor, until extendFloor replaces its shape
-  private eq = new RAPIER.EventQueue(true);
+  private eq!: RAPIER.EventQueue;
   private r: Rng;
+  private readonly seed: number;
   readonly spawnP: Vec3;
   private totalMass = 0;
   private smoothed: number[] = [];
   private held: { last: number; vals: number[] }[] = [];
   private prevDist = new Map<string, number>();
-  private prevArc = new Map<string, number>();
-  private exprs = new Map<string, (v: Record<string, number>) => number>();
+  readonly prevArc = new Map<string, number>();
+  private script: ReturnType<typeof scriptOf> = null;
   private lastJump = -1;
   private wasActive = new Map<string, boolean>();
   private prevAction = new Map<string, number>();
@@ -82,6 +104,11 @@ export class Sim {
   private spans = new Map<string, { on: boolean; end: number }>();
   /** Scene objects that something points at: where they stand, and the middle of their shape. */
   private places = new Map<string, { tf: WorldTf; mid: Vec3 }>();
+  /** What each reference means as long as nothing is taken out, and the colliders of it. */
+  private refs = new Map<Ref, Thing[] | null>(); private parts = new Map<Ref | null, RAPIER.Collider[]>();
+  /** How much each object with `vary` differs in this attempt; and where that puts what physics does not move. */
+  private drawn = new Map<string, { move: Vec3; turn: Quat; mass: number; friction: number }>(); private shifted = new Map<string, WorldTf>();
+  private posed = new Map<string, { p: Vec3; q: Quat }>();
   private thresholdsHit = new Set<number>();
   private torqueJoints = new Set<string>();
   private inertia = new Map<string, number>();
@@ -94,40 +121,64 @@ export class Sim {
   constructor(readonly project: Project, agentId: string | null, genome: Genome | null, opts: SimOptions = {}) {
     const a = agentId ? project.agents.find(x => x.id === agentId) : project.agents[0];
     if (!a) throw new Error('No agent exists in this project.');
-    this.agent = a; this.names = payNames(project);
-    this.r = rng(opts.seed ?? project.settings.seed);
+    const h = this.host = opts.host ?? this, seed = this.seed = opts.seed ?? project.settings.seed;
+    this.agent = a; this.names = h === this ? payNames(project) : h.names;
+    this.r = rng(seed);
     this.dt = 1 / project.settings.physicsHz;
     this.T = opts.episodeSeconds ?? project.training.episodeSeconds;
-    this.world = new RAPIER.World({ x: 0, y: -project.settings.gravity, z: 0 });
-    this.world.timestep = this.dt;
-    this.world.integrationParameters.numSolverIterations = Math.max(1, project.settings.solverIterations);
-    // Passes within each solver iteration. With 1, legs under load went 40 degrees and more past their limits; with 24 the
-    // walking and flying templates stay within about 6. Training takes about half as long again; more iterations or
-    // smaller steps cost more for the same hold.
-    this.world.integrationParameters.numInternalPgsIterations = 24;
-    const seed = opts.seed ?? project.settings.seed;
-    this.buildEnvironment();
-    this.air = airField(project, this.zones, seed);
+    if (h === this) {
+      this.world = new RAPIER.World({ x: 0, y: -project.settings.gravity, z: 0 });
+      this.world.timestep = this.dt;
+      this.world.integrationParameters.numSolverIterations = Math.max(1, project.settings.solverIterations);
+      // Passes within each solver iteration. With 1, legs under load went 40 degrees and more past their limits; with 24 the
+      // walking and flying templates stay within about 6. Training takes about half as long again; more iterations or
+      // smaller steps cost more for the same hold.
+      this.world.integrationParameters.numInternalPgsIterations = 24;
+      this.eq = new RAPIER.EventQueue(true);
+      this.buildEnvironment();
+      this.air = airField(project, this.zones, seed);
+    } else {
+      this.world = h.world; this.air = h.air; this.zones = h.zones; this.gone = h.gone; this.sims = h.sims;
+      this.colliderOwner = h.colliderOwner; this.envColliders = h.envColliders;
+    }
+    this.sims.set(a.id, this);
     const j = opts.jitter ?? a.spawn.jitter;
     this.spawnP = [a.spawn.p[0] + (j ? this.r.range(-j, j) : 0), a.spawn.p[1], a.spawn.p[2] + (j ? this.r.range(-j, j) : 0)];
-    this.buildAgent(j ? this.r.range(-j, j) * 20 : 0);
-    this.sensorLabels = a.sensors.filter(s => s.enabled).flatMap(s => sensorChannels(a, s));
-    this.actionLabels = a.actions.filter(x => x.enabled).map(x => x.name);
+    this.buildAgent(j ? this.r.range(-j, j) * 20 : 0, opts.layer ?? AGENT_LAYER);
+    this.sensorLabels = sensorLabels(a);
+    this.actionLabels = actionLabels(a);
     this.brain = genome ? new Network(genome) : null;
     if (this.brain && (this.brain.inputCount !== this.sensorLabels.length || this.brain.outputCount !== this.actionLabels.length))
       throw new Error(`The brain has ${this.brain.inputCount} inputs/${this.brain.outputCount} outputs but the agent now has ${this.sensorLabels.length} sensor values/${this.actionLabels.length} actions. Retrain or reset the brain.`);
-    for (const rr of project.rewards) if (rr.enabled && rr.type === 'formula') {
-      try { this.exprs.set(rr.id, compileExpr(rr.formula)); } catch (e) { throw new Error(`The formula of the reward rule “${rr.name}” cannot be used. ${(e as Error).message}`); }
-    }
+    if (!genome && (h === this || a.joins === 'formulas')) this.script = scriptOf(a);
+    if (h !== this) return; // its host does the rest
+    this.addOthers();
+    this.judge = new Judge(this);
     this.world.timestep = 0; this.world.step(); this.world.timestep = this.dt; // builds the broad phase so first-frame raycasts work
     this.events.push({ kind: 'spawn', p: this.rootPos() });
-    this.readSensors();
+    for (const s of this.sims.values()) s.readSensors();
   }
 
   // ---------------- construction ----------------
 
+  /** Brings in the other agents. Those of one body share a layer and still meet each other; one with several bodies gets its own, because these pass through each other. */
+  private addOthers() {
+    const spare = spareLayers(this.project); let used = 0;
+    for (const x of takingPart(this.project, this.agent)) {
+      const b = x.joins === 'brain' ? x.savedBrain : null, bad = b && misfit(b, sensorLabels(x), actionLabels(x));
+      // shortcut: when the layers run out (after 13 agents with several bodies, or fewer if objects are on many layers) the rest share one and pass through each other
+      const layer = (x.joints.length > 1 ? spare[++used] ?? spare.at(-1) : spare[0]) ?? AGENT_LAYER - 1;
+      const g = new Sim(this.project, x.id, bad?.fatal ? null : b, { seed: this.seed + 7717 * (this.project.agents.indexOf(x) + 1), episodeSeconds: this.T, host: this, layer });
+      if (x.joins === 'brain' && !g.brain) g.idle = bad?.text ?? 'it has no saved brain.';
+      this.others.push(g);
+    }
+    this.acting = [...this.others];
+  }
+
   private buildEnvironment() {
-    const p = this.project;
+    const p = this.project, spare = (takingPart(p, this.agent).length ? spareLayers(p) : []).reduce((m, l) => m | (1 << l), 0);
+    const maskOf = (m: number) => (m & (1 << AGENT_LAYER) ? m | spare : m & ~spare); // what meets agents meets the others too
+    const isMeasured = p.rewards.some(r => r.enabled && r.jointId && (r.jointId.startsWith('team:') || findObject(p, r.jointId)));
     if (p.settings.ground) {
       const g = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
       const c = this.world.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setFriction(p.settings.groundFriction).setCollisionGroups(groups(0, 0xffff)), g);
@@ -136,7 +187,7 @@ export class Sim {
     for (const o of p.objects) {
       if (o.type === 'zone' && o.zone) { this.zones.push({ o, tf: this.tfOf(o), inside: false, touched: false, done: false }); continue; }
       if (o.type !== 'mesh' || !o.mesh || o.physics.body === 'none' || o.physics.collider === 'none' || !isShown(p, o)) continue;
-      const tf = this.tfOf(o), ph = o.physics;
+      const tf = this.tfOf(o), ph = o.physics, d = this.differs(o);
       const desc = ph.body === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic() : ph.body === 'kinematic' ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.fixed();
       desc.setTranslation(...tf.p).setRotation({ x: tf.q[0], y: tf.q[1], z: tf.q[2], w: tf.q[3] }).setLinearDamping(ph.damping).setAngularDamping(ph.damping);
       const b = this.world.createRigidBody(desc);
@@ -145,14 +196,27 @@ export class Sim {
       if (!tf.s.every(k => k && Number.isFinite(k)) || !o.mesh.V.every(v => v.every(Number.isFinite))) throw unusable();
       try { cd = Sim.envCollider(o, tf.s); } catch { throw unusable(); }
       if (!cd) continue;
-      cd.setFriction(ph.friction).setRestitution(ph.restitution).setCollisionGroups(groups(ph.layer, ph.mask));
-      if (ph.body === 'dynamic') cd.setMass(Math.max(0.01, ph.mass));
+      cd.setFriction(ph.friction * d.friction).setRestitution(ph.restitution).setCollisionGroups(groups(ph.layer, maskOf(ph.mask)));
+      if (ph.body === 'dynamic') cd.setMass(Math.max(0.01, ph.mass * d.mass));
+      if (ph.body === 'kinematic' && isMeasured) cd.setActiveCollisionTypes(KEYED); // otherwise two things that no force moves never touch
       try { c = this.world.createCollider(cd, b); } catch { throw unusable(); }
       this.colliderOwner.set(c.handle, { kind: 'env', id: o.id });
       this.envColliders.push({ o, c });
       if (ph.body !== 'static') this.envBodies.set(o.id, b);
       if (ph.body === 'kinematic') this.kinematic.push({ o, b });
     }
+    this.switched = this.envColliders.filter(({ o }) => o.rangeId || p.animation.tracks.some(t => t.target === `obj:${o.id}:active`));
+    for (const top of p.objects) if (top.vary) for (const o of branch(p, top)) if (!this.envBodies.has(o.id)) this.shifted.set(o.id, this.tfOf(o));
+  }
+
+  /** What `vary` makes of an object in this attempt. It depends only on the seed and on the object's name (and which one of that name it is). */
+  private differs(o: SceneObject) {
+    const v = o.vary; if (!v) return SAME;
+    let d = this.drawn.get(o.id); if (d) return d;
+    const name = o.name + this.project.objects.filter(x => x.name === o.name).indexOf(o);
+    const r = rng([...name].reduce((h, c) => Math.imul(h ^ c.codePointAt(0)!, 16777619), this.seed ^ 0x811c9dc5)), by = (k = 0) => r.range(-k, k);
+    d = { move: [by(v.move?.[0]), by(v.move?.[1]), by(v.move?.[2])], turn: quat.axisAngle([0, 1, 0], by(v.turn) * DEG), mass: 1 + by(v.mass), friction: Math.max(0, 1 + by(v.friction)) };
+    this.drawn.set(o.id, d); return d;
   }
 
   static envCollider(o: SceneObject, s: Vec3): RAPIER.ColliderDesc | null {
@@ -182,8 +246,8 @@ export class Sim {
     return RAPIER.ColliderDesc.convexHull(pts) ?? RAPIER.ColliderDesc.cuboid(...(v3.mul(bb.size, 0.5).map(x => Math.max(x, 0.005)) as Vec3));
   }
 
-  private buildAgent(yawDeg: number) {
-    const a = this.agent;
+  private buildAgent(yawDeg: number, layer: number) {
+    const a = this.agent, own = groups(layer, layer !== AGENT_LAYER && a.joints.length === 1 ? 0xffff : 0xffff & ~(1 << layer));
     const r0 = quat.mul(quat.axisAngle([0, 1, 0], yawDeg * DEG), quat.fromEulerDeg(a.spawn.r));
     const fk = new Map<string, { p: Vec3; q: Quat }>();
     for (const j of ordered(a)) {
@@ -196,10 +260,10 @@ export class Sim {
       const parts = a.parts.filter(pt => pt.jointId === j.id);
       const descs = parts.length ? parts.map(Sim.partCollider) : [Sim.defaultCollider(a, j)];
       for (const cd of descs) {
-        cd.setCollisionGroups(groups(AGENT_LAYER, 0xffff & ~(1 << AGENT_LAYER))).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+        cd.setCollisionGroups(own).setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
         const c = this.world.createCollider(cd, b);
         this.agentColliders.add(c.handle);
-        this.colliderOwner.set(c.handle, { kind: 'agent', id: j.id });
+        this.colliderOwner.set(c.handle, { kind: 'agent', id: j.id, agent: a.id });
       }
       this.totalMass += b.mass();
       if (!j.parentId) continue;
@@ -308,9 +372,16 @@ export class Sim {
   rootId() { return (this.root ??= ordered(this.agent)[0].id); }
   rootBody() { return this.bodies.get(this.rootId())!; }
   rootPos(): Vec3 { const t = this.rootBody().translation(); return [t.x, t.y, t.z]; }
-  bodyPos(id: string | null): Vec3 { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const t = b.translation(); return [t.x, t.y, t.z]; }
-  bodyQuat(id: string | null): Quat { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const r = b.rotation(); return [r.x, r.y, r.z, r.w]; }
-  bodyVel(id: string | null): Vec3 { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const v = b.linvel(); return [v.x, v.y, v.z]; }
+  /** The body that is meant by a joint of this agent, by an object, or by an agent (its root). */
+  bodyOf(id: Ref | null): RAPIER.RigidBody | null {
+    const own = this.bodies.get(id ?? this.rootId()); if (own) return own;
+    const x = this.nearest(id, this.rootPos()), s = x && this.sims.get(x.id);
+    return s ? s.rootBody() : (x && this.collidersOf(x.id)[0]?.parent()) ?? null;
+  }
+  bodyPos(id: Ref | null): Vec3 { const t = (this.bodyOf(id) ?? this.rootBody()).translation(); return [t.x, t.y, t.z]; }
+  bodyQuat(id: Ref | null): Quat { const r = (this.bodyOf(id) ?? this.rootBody()).rotation(); return [r.x, r.y, r.z, r.w]; }
+  bodyVel(id: Ref | null): Vec3 { const v = (this.bodyOf(id) ?? this.rootBody()).linvel(); return [v.x, v.y, v.z]; }
+  bodySpin(id: Ref | null): Vec3 { const w = (this.bodyOf(id) ?? this.rootBody()).angvel(); return [w.x, w.y, w.z]; }
   frame(t = this.t) {
     const an = this.project.animation, f = t * an.fps, len = an.end - an.start + 1;
     return an.loop ? an.start + (f % len) : Math.min(an.end, an.start + f);
@@ -343,25 +414,69 @@ export class Sim {
     for (const [id, b] of this.bodies) { const t = b.translation(), r = b.rotation(); out.set(id, { p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w] }); }
     return out;
   }
+  /** Where the objects are that do not simply stand where the project says. One that has not moved keeps its pose object, which saves a long recording most of its memory. */
   envTransforms(): Map<string, { p: Vec3; q: Quat }> {
-    const out = new Map<string, { p: Vec3; q: Quat }>();
-    for (const [id, b] of this.envBodies) { const t = b.translation(), r = b.rotation(); out.set(id, { p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w] }); }
-    return out;
-  }
-  /** The points where a body touches the scene, and what is there. */
-  contacts(id: string): { p: Vec3; on: string }[] {
-    const b = this.bodies.get(id), out: { p: Vec3; on: string }[] = []; if (!b) return out;
-    for (let i = 0; i < b.numColliders(); i++) {
-      const c = b.collider(i);
-      this.world.contactPairsWith(c, c2 => {
-        const o = this.colliderOwner.get(c2.handle); if (!o || o.kind === 'agent') return;
-        this.world.contactPair(c, c2, man => { for (let k = 0; k < man.numSolverContacts(); k++) { const q = man.solverContactPoint(k); if (q) out.push({ p: [q.x, q.y, q.z], on: o.id }); } });
-      });
+    const out = new Map<string, { p: Vec3; q: Quat }>(), frame = this.frame();
+    for (const [id, tf] of this.shifted) out.set(id, this.keyed(findObject(this.project, id)!, frame) ?? tf);
+    for (const [id, b] of this.envBodies) {
+      const t = b.translation(), r = b.rotation(); let at = this.posed.get(id);
+      if (!at || at.p[0] !== t.x || at.p[1] !== t.y || at.p[2] !== t.z || at.q[0] !== r.x || at.q[1] !== r.y || at.q[2] !== r.z || at.q[3] !== r.w) this.posed.set(id, (at = { p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w] }));
+      out.set(id, at);
     }
     return out;
   }
+
+  /** What a reference means: an object, a zone, an agent, or every member of a team, without what was taken out. null: nothing in the project has that id. */
+  named(ref: Ref | null): Thing[] | null {
+    if (!ref) return null;
+    let l = this.refs.get(ref);
+    if (l === undefined) {
+      const p = this.project, team = ref.startsWith('team:') ? ref.slice(5) : null, there = [...p.objects.filter(o => team === null || isShown(p, o)), ...p.agents.filter(a => this.sims.has(a.id))];
+      l = there.filter(x => (team === null ? x.id === ref : x.team === team) && !this.gone.has(x.id));
+      if (!l.length && team === null && !this.gone.has(ref) && !p.agents.some(a => a.id === ref)) l = null;
+      this.refs.set(ref, l);
+    }
+    return l;
+  }
+  /** Which of the things a reference means is nearest to a point. An agent does not count itself to its team here. */
+  private nearest(ref: Ref | null, from: Vec3): Thing | null {
+    const l = this.named(ref)?.filter(x => x !== this.agent || x.id === ref) ?? []; if (l.length < 2) return l[0] ?? null;
+    return l.map(x => ({ x, d: v3.dist(this.placeOf(x), from) })).reduce((a, b) => (b.d < a.d ? b : a)).x;
+  }
+  /** The colliders of what a reference means, or of a joint of this agent; null: of this agent. */
+  private collidersOf(ref: Ref | null): RAPIER.Collider[] {
+    let l = this.parts.get(ref);
+    if (!l) {
+      const of = (b: RAPIER.RigidBody) => Array.from({ length: b.numColliders() }, (_, i) => b.collider(i)), all = (s: Sim) => [...s.bodies.values()].flatMap(of), b = ref === null ? null : this.bodies.get(ref);
+      l = ref === null ? all(this) : b ? of(b) : (this.named(ref) ?? []).flatMap(x => { const s = this.sims.get(x.id); return s ? all(s) : this.envColliders.filter(e => e.o === x).map(e => e.c); });
+      this.parts.set(ref, l);
+    }
+    return l;
+  }
+  /** Calls back for every collider that touches one of `who` (null: this agent) and belongs to `what` (null: anything, the ground too). */
+  private eachTouch(who: Ref | null, what: Ref | null, f: (c: RAPIER.Collider, c2: RAPIER.Collider, on: string) => void) {
+    for (const c of this.collidersOf(who)) this.world.contactPairsWith(c, c2 => {
+      const o = this.colliderOwner.get(c2.handle); if (!o) return;
+      const on = o.agent ?? o.id;
+      if (what === null || what === o.id || this.named(what)?.some(x => x.id === on)) f(c, c2, on);
+    });
+  }
+  /** Whether `who` touches `what`; for null see eachTouch. */
+  touches(who: Ref | null, what: Ref | null): boolean {
+    let hit = false;
+    this.eachTouch(who, what, (c, c2) => { if (!hit) this.world.contactPair(c, c2, m => { if (m.numSolverContacts() > 0) hit = true; }); });
+    return hit;
+  }
+  /** The points where `who` touches `what`; `on`: the object or agent that is touched there, or 'ground'; `by`: the joint or object that touches it. */
+  touching(who: Ref | null, what: Ref | null): { p: Vec3; on: string; by: string }[] {
+    const out: { p: Vec3; on: string; by: string }[] = [];
+    this.eachTouch(who, what, (c, c2, on) => this.world.contactPair(c, c2, m => { for (let k = 0; k < m.numSolverContacts(); k++) { const q = m.solverContactPoint(k); if (q) out.push({ p: [q.x, q.y, q.z], on, by: this.colliderOwner.get(c.handle)!.id }); } }));
+    return out;
+  }
+  /** The points where a body touches the scene, and what is there. */
+  contacts(id: string) { return this.touching(id, null); }
   touchingEnv(id: string): boolean {
-    const b = this.bodies.get(id); if (!b) return false;
+    const b = this.bodies.get(id) ?? (this.named(id) ? this.bodyOf(id) : null); if (!b) return false;
     let hit = false;
     for (let i = 0; i < b.numColliders() && !hit; i++) {
       const c = b.collider(i);
@@ -372,47 +487,75 @@ export class Sim {
     }
     return hit;
   }
+
+  /** Takes an object with everything inside it, or another agent, out of the scene until the attempt ends. */
+  remove(id: string) {
+    const s = this.sims.get(id), o = findObject(this.project, id), ids = new Set(o ? branch(this.project, o).map(x => x.id) : [id]);
+    if (s === this || (!s && !o) || this.gone.has(id)) return;
+    for (const rr of this.project.rewards) if (this.named(rr.targetId)?.some(x => ids.has(x.id))) { this.prevDist.delete(rr.id); this.judge!.skip(rr.id); } // the way to another target is no loss
+    for (const b of s ? s.bodies.values() : this.envColliders.filter(e => ids.has(e.o.id)).map(e => e.c.parent()!)) b.setEnabled(false);
+    for (const x of ids) this.gone.add(x);
+    const stays = (e: { o: SceneObject }) => !ids.has(e.o.id), keep = <T extends { o: SceneObject }>(l: T[]) => { l.splice(0, l.length, ...l.filter(stays)); };
+    keep(this.envColliders); keep(this.switched); keep(this.zones);
+    this.acting = this.acting.filter(g => g !== s);
+    for (const a of this.sims.values()) {
+      a.refs.clear(); a.parts.clear();
+      for (const x of ids) { a.objectPairs.delete(x); for (const k of a.bodyPairs.keys()) if (k.endsWith('|' + x)) a.bodyPairs.delete(k); }
+    }
+  }
   /** Where an object starts in this attempt, or would stand with another transform of its own. */
-  private tfOf(o: SceneObject, own?: { p: Vec3; r: Vec3 }): WorldTf { return worldTransform(this.project, o, own); }
+  private tfOf(o: SceneObject, own?: { p: Vec3; r: Vec3 }): WorldTf {
+    return worldTransform(this.project, o, own, (x, w) => { if (!x.vary) return w; const d = this.differs(x); return { p: v3.add(w.p, d.move), q: quat.mul(d.turn, w.q), s: w.s }; });
+  }
+  /** Where the keys on the timeline put an object; null without any. */
+  private keyed(o: SceneObject, frame: number): WorldTf | null {
+    const p = trackValue(this.project.animation, `obj:${o.id}:position`, frame), r = trackValue(this.project.animation, `obj:${o.id}:rotation`, frame);
+    return p || r ? this.tfOf(o, { p: (p as Vec3) ?? o.transform.p, r: (r as Vec3) ?? o.transform.r }) : null;
+  }
   private zoneActive(o: SceneObject) {
     if (!rangeActive(this.project, o.rangeId, this.frame())) return false;
     const tv = trackValue(this.project.animation, `obj:${o.id}:active`, this.frame());
     return !tv || tv[0] > 0.5;
   }
-  /** The middle of a scene object as it is now: a moving one where physics has it. */
-  private placeOf(o: SceneObject): Vec3 {
+  /** Where an object starts, and the middle of its shape. */
+  placed(o: SceneObject) {
     let at = this.places.get(o.id);
     if (!at) this.places.set(o.id, (at = { tf: this.tfOf(o), mid: o.type === 'mesh' && o.mesh?.V.length ? boundsOf(o.mesh.V).center : [0, 0, 0] }));
-    if (o.zone) return zoneCenter(o.zone, at.tf);
-    const b = this.envBodies.get(o.id); if (!b) return toWorld(at.tf, at.mid);
+    return at;
+  }
+  /** The middle of a scene object as it is now, a moving one where physics has it; for an agent, its root. */
+  placeOf(x: Thing): Vec3 {
+    const s = this.sims.get(x.id), o = x as SceneObject; if (s) return s.rootPos();
+    const at = this.host.placed(o); if (o.zone) return zoneCenter(o.zone, at.tf);
+    const b = this.host.envBodies.get(o.id); if (!b) return toWorld(at.tf, at.mid);
     const t = b.translation(), r = b.rotation();
     return toWorld({ p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w], s: at.tf.s }, at.mid);
   }
-  /** The point on the surface of the chosen object, or else of the nearest one, that is closest to p. */
-  nearestPoint(targetId: string | null, p: Vec3): Vec3 | null {
-    const o = findObject(this.project, targetId); let best: Vec3 | null = null, dist = Infinity;
-    for (const e of this.envColliders) {
-      if ((o && e.o !== o) || !e.c.isEnabled()) continue;
-      const q = e.c.projectPoint(vec(p), true)?.point, d = q ? Math.hypot(q.x - p[0], q.y - p[1], q.z - p[2]) : Infinity;
+  /** The point on the surface of the chosen object or agent, or else of the nearest object, that is closest to p. */
+  nearestPoint(ref: Ref | null, p: Vec3): Vec3 | null {
+    const l = this.named(ref); let best: Vec3 | null = null, dist = Infinity;
+    for (const c of l ? this.collidersOf(ref) : this.envColliders.map(e => e.c)) {
+      if (!c.isEnabled() || this.agentColliders.has(c.handle)) continue;
+      const q = c.projectPoint(vec(p), true)?.point, d = q ? Math.hypot(q.x - p[0], q.y - p[1], q.z - p[2]) : Infinity;
       if (q && d < dist) { dist = d; best = [q.x, q.y, q.z]; }
     }
-    return best ?? (o && this.placeOf(o));
+    const x = best ? null : this.nearest(ref, p); return best ?? (x && this.placeOf(x));
   }
   /** True when `on` begins, unless it was on a moment ago. */
-  private begins(key: string, on: boolean): boolean {
+  begins(key: string, on: boolean): boolean {
     let s = this.spans.get(key); if (!s) this.spans.set(key, (s = { on: false, end: -Infinity }));
     const starts = on && !s.on && this.t - s.end > AGAIN;
     if (s.on && !on) s.end = this.t;
     s.on = on; return starts;
   }
-  targetPoint(targetId: string | null): Vec3 | null { return this.target(targetId)?.p ?? null; }
-  target(targetId: string | null): { name: string; p: Vec3 } | null {
-    const o = findObject(this.project, targetId);
-    if (o) return { name: o.name, p: this.placeOf(o) };
+  targetPoint(ref: Ref | null, from?: Vec3): Vec3 | null { return this.target(ref, from)?.p ?? null; }
+  /** What a reference means, and where that is now; of a team, the member nearest to `from` (the root of this agent). Without one: the nearest goal. */
+  target(ref: Ref | null, from: Vec3 = this.rootPos()): { id: string; name: string; p: Vec3 } | null {
+    if (this.named(ref)) { const x = this.nearest(ref, from); return x && { id: x.id, name: x.name, p: this.placeOf(x) }; }
     const goals = this.zones.filter(z => z.o.zone!.role === 'goal' || z.o.zone!.role === 'finish');
     if (!goals.length) return null;
     const p = this.rootPos();
-    return goals.map(z => ({ name: z.o.name, p: zoneCenter(z.o.zone!, z.tf) })).sort((a, b) => v3.dist(a.p, p) - v3.dist(b.p, p))[0];
+    return goals.map(z => ({ id: z.o.id, name: z.o.name, p: zoneCenter(z.o.zone!, z.tf) })).sort((a, b) => v3.dist(a.p, p) - v3.dist(b.p, p))[0];
   }
 
   // ---------------- sensors ----------------
@@ -424,7 +567,8 @@ export class Sim {
       const hold = (this.held[si] ??= { last: -1e9, vals: [] });
       if (s.frequency > 0 && this.t - hold.last < 1 / s.frequency && hold.vals.length) { out.push(...hold.vals); if (s.type === 'raycast') this.castRays(s); return; }
       let v = this.sense(s);
-      if (s.noise > 0) v = v.map(x => x + this.r.gauss() * s.noise);
+      const n = this.air ? Math.hypot(s.noise, dustNoise(this.air, s.type, this.bodyPos(s.jointId), this.t)) : s.noise;
+      if (n > 0) v = v.map(x => x + this.r.gauss() * n);
       hold.last = this.t; hold.vals = v;
       out.push(...v);
     });
@@ -434,11 +578,18 @@ export class Sim {
   private sense(s: SensorDef): number[] {
     const a = this.agent, nrm = s.normalize;
     const q = this.bodyQuat(s.jointId), p = this.bodyPos(s.jointId);
-    const toAgent = (w: Vec3) => quat.rotate(quat.inv(this.bodyQuat(null)), w);
+    const toAgent = (w: Vec3) => quat.rotate(quat.inv(this.bodyQuat(null)), w), own = (w: Vec3) => quat.rotate(quat.inv(q), w), scaled = (v: Vec3) => (nrm ? v.map(x => clamp(x / s.range, -1, 1)) : v);
     switch (s.type) {
       case 'position': { const d = v3.sub(p, this.spawnP); return nrm ? d.map(x => clamp(x / s.range, -1, 1)) : d; }
-      case 'velocity': { const v = this.bodyVel(s.jointId); return nrm ? v.map(x => clamp(x / 5, -1, 1)) : v; }
+      case 'velocity': { const v = this.bodyVel(s.jointId); if (s.local) return scaled(own(v)); return nrm ? v.map(x => clamp(x / 5, -1, 1)) : v; }
       case 'rotation': return [...quat.rotate(q, [0, 1, 0]), ...quat.rotate(q, [1, 0, 0])];
+      case 'angularVelocity': return scaled(own(this.bodySpin(s.jointId)));
+      case 'airflow': return scaled(airflow(this, s.jointId));
+      case 'relativePosition': {
+        const tp = this.targetPoint(s.targetId, p); if (!tp) return [0, 0, 0];
+        const d = own(v3.sub(tp, p)); return nrm ? v3.mul(d, 1 / Math.max(s.range, v3.len(d))) : d;
+      }
+      case 'touch': return [this.touches(s.jointId, s.targetId) ? 1 : 0];
       case 'jointAngle': {
         const js = s.jointId ? a.joints.filter(j => j.id === s.jointId) : controllable(a);
         return jointDofs(js).map(({ j, dof }) => { const ang = this.jointAngle(j.id, dof); return nrm ? clamp(((ang - j.minAngle) / Math.max(1e-6, j.maxAngle - j.minAngle)) * 2 - 1, -1, 1) : ang; });
@@ -449,7 +600,7 @@ export class Sim {
       }
       case 'raycast': return this.castRays(s);
       case 'targetDistance': case 'objectProximity': {
-        const tp = s.type === 'targetDistance' ? this.targetPoint(s.targetId) : this.nearestPoint(s.targetId, p);
+        const tp = s.type === 'targetDistance' ? this.targetPoint(s.targetId, p) : this.nearestPoint(s.targetId, p);
         if (!tp) return [nrm ? 1 : s.range, 0, 0];
         const d = v3.sub(tp, p), dist = s.height ? v3.len(d) : Math.hypot(d[0], d[2]), dl = toAgent(v3.norm([d[0], 0, d[2]]));
         return [nrm ? clamp(dist / s.range, 0, 1) : dist, dl[0], dl[2]];
@@ -499,49 +650,45 @@ export class Sim {
   step() {
     if (this.done) return;
     const frame = this.frame();
-    this.events = [];
+    this.justMet.clear();
     if (!this.act(frame)) return this.finish('Invalid action', false);
-    // kinematic environment animation
-    for (const { o, b } of this.kinematic) {
-      const pv = trackValue(this.project.animation, `obj:${o.id}:position`, frame), rv = trackValue(this.project.animation, `obj:${o.id}:rotation`, frame);
-      if (pv || rv) {
-        const tf = this.tfOf(o, { p: (pv as Vec3) ?? o.transform.p, r: (rv as Vec3) ?? o.transform.r });
-        b.setNextKinematicTranslation(vec(tf.p)); b.setNextKinematicRotation(qrot(tf.q));
-      }
-    }
-    for (const { o, c } of this.envColliders) if (o.rangeId || this.project.animation.tracks.some(t => t.target === `obj:${o.id}:active`)) c.setEnabled(this.zoneActive(o));
-    this.applyAero();
+    for (const g of this.acting) g.act(frame);
+    for (const { o, b } of this.kinematic) { const tf = this.keyed(o, frame); if (tf) { b.setNextKinematicTranslation(vec(tf.p)); b.setNextKinematicRotation(qrot(tf.q)); } } // follow their keys
+    for (const { o, c } of this.switched) c.setEnabled(this.zoneActive(o));
+    for (const s of [this, ...this.acting]) s.applyAero();
     if (this.air) pushAir(this, this.air);
     this.extendFloor();
     this.world.step(this.eq);
     this.eq.drainCollisionEvents((h1, h2, started) => {
       const A = this.colliderOwner.get(h1), B = this.colliderOwner.get(h2);
       if (!A || !B) return;
-      const ag = A.kind === 'agent' ? A : B.kind === 'agent' ? B : null, other = ag === A ? B : A;
-      if (!ag || other.kind !== 'env') return;
-      const count = (m: Map<string, number>, k: string) => { const n = Math.max(0, (m.get(k) ?? 0) + (started ? 1 : -1)); m.set(k, n); return n; };
-      count(this.objectPairs, other.id);
-      if (count(this.bodyPairs, ag.id + '|' + other.id) === 1 && started) this.events.push({ kind: 'collision', p: this.bodyPos(ag.id), targetId: other.id, jointId: ag.id });
+      for (const [x, y] of [[A, B], [B, A]]) if (x.agent && y.kind !== 'ground') this.sims.get(x.agent)!.bump(x.id, y.agent ?? y.id, started);
     });
     // one bump per object, however many bodies touch it
     for (const [id, n] of this.objectPairs) if (this.begins('bump ' + id, n > 0)) { this.collisions++; this.addReward('collisionCount', 1); }
     this.t += this.dt; this.steps++;
     this.readSensors();
     this.evaluateZonesAndRewards(frame);
-    for (const id of this.bodies.keys()) { const pp = this.bodyPos(id), vv = this.bodyVel(id); if (pp.some(x => !Number.isFinite(x)) || v3.len(vv) > 200) return this.finish('Physics instability', false); }
+    if (this.unstable()) return this.finish('Physics instability', false);
+    for (const g of this.acting) { g.t = this.t; g.steps = this.steps; if (g.unstable()) this.remove(g.agent.id); else g.readSensors(); }
     if (!this.done) this.checkFailure();
     if (!this.done && this.t >= this.T - 1e-9) this.finish('Timed out', false, true);
+  }
+
+  private unstable() { return [...this.bodies.keys()].some(id => this.bodyPos(id).some(x => !Number.isFinite(x)) || v3.len(this.bodyVel(id)) > 200); }
+  /** Two colliders, of a joint of this agent and of something else, began or ceased to touch. */
+  private bump(jointId: string, on: string, started: boolean) {
+    const count = (m: Map<string, number>, k: string) => { const n = Math.max(0, (m.get(k) ?? 0) + (started ? 1 : -1)); m.set(k, n); return n; };
+    count(this.objectPairs, on);
+    if (count(this.bodyPairs, jointId + '|' + on) === 1 && started) this.events.push({ kind: 'collision', p: this.bodyPos(jointId), targetId: on, jointId });
   }
 
   /** Lets the brain, or what stands in for it, move the bodies of this agent. False when its answer is no number. */
   private act(frame: number): boolean {
     const a = this.agent;
-    this.thrusts = [];
-    // brain
-    let raw: number[] = [];
-    if (this.manualActions) raw = this.manualActions;
-    else if (this.brain) raw = this.brain.forward(this.sensorValues);
-    if (raw.some(x => !Number.isFinite(x))) return false;
+    this.events = []; this.thrusts = [];
+    const raw: (number | undefined)[] = this.manualActions ?? this.brain?.forward(this.sensorValues) ?? this.script?.(this.sensorValues, this.t) ?? [];
+    if (raw.some(x => x !== undefined && !Number.isFinite(x))) return false;
     // actions → joint targets
     const aiTarget = new Map<string, number>(), aiOffset = new Map<string, number>();
     this.actionValues = [];
@@ -549,7 +696,6 @@ export class Sim {
     for (const b of this.bodies.values()) b.resetForces(false), b.resetTorques(false); // these persist in Rapier; thrust adds them afresh each step
     a.actions.filter(x => x.enabled).forEach((act, k) => {
       let u = raw[k] ?? act.defaultValue;
-      if (!this.brain && !this.manualActions) u = act.defaultValue;
       if (act.invert) u = -u;
       u = act.min + ((u + 1) / 2) * (act.max - act.min);
       u *= act.scale;
@@ -663,7 +809,7 @@ export class Sim {
     if (Math.abs(v) > 0) for (const th of [1, 5, 10, 25, 50, 100]) if (this.reward >= th && !this.thresholdsHit.has(th)) { this.thresholdsHit.add(th); this.events.push({ kind: 'reward', p: this.rootPos(), value: th }); }
   }
   private ruleOn(rr: RewardRule, frame: number) {
-    if (!rr.enabled || !rangeActive(this.project, rr.rangeId, frame)) return false;
+    if (!rr.enabled || (rr.after && (!this.met.has(rr.after) || this.justMet.has(rr.after))) || !rangeActive(this.project, rr.rangeId, frame)) return false;
     const tv = trackValue(this.project.animation, `reward:${rr.id}:active`, frame);
     return !tv || tv[0] > 0.5;
   }
@@ -672,8 +818,19 @@ export class Sim {
     for (const rr of this.project.rewards) if (rr.type === type && this.ruleOn(rr, f)) this.add(rr, rr.value * mult);
   }
 
+  /** For how many seconds in a row the formula of a condition has been above 0. */
+  lasting(ruleId: string) { return this.judge?.lasting(ruleId) ?? 0; }
+  /** A condition or contact has been met. True when that ends the attempt. */
+  private meet(rr: RewardRule): boolean {
+    if (!this.met.has(rr.id)) { this.met.add(rr.id); this.justMet.add(rr.id); }
+    if (!rr.ends) return false;
+    const won = rr.ends === 'success';
+    if (won) { this.addReward('completionTime', 1 - this.t / this.T); this.events.push({ kind: 'goal', p: this.rootPos(), targetId: rr.targetId ?? undefined }); }
+    this.finish(this.names.get(rr.id) ?? rr.name, won, won); return true;
+  }
+
   private evaluateZonesAndRewards(frame: number) {
-    const a = this.agent, p = this.rootPos(), dt = this.dt, F = this.agent.failure;
+    const p = this.rootPos(), dt = this.dt, F = this.agent.failure;
     for (const z of this.zones) {
       const zp = z.o.zone!, active = this.zoneActive(z.o);
       const has = (id: string | null) => active && zoneContains(zp, z.tf, this.bodyPos(id)), wins = zp.role === 'goal' || zp.role === 'finish';
@@ -721,36 +878,37 @@ export class Sim {
       }
     }
     // continuous rules
-    const v = this.bodyVel(null), up = quat.rotate(this.bodyQuat(null), [0, 1, 0]), fwd = quat.rotate(this.bodyQuat(null), [1, 0, 0]);
-    let contactsCache: number | null = null;
-    const contacts = () => (contactsCache ??= [...this.bodies.keys()].filter(id => this.touchingEnv(id)).length);
+    const judge = this.judge!; judge.follow();
+    const fwd = quat.rotate(this.bodyQuat(null), [1, 0, 0]);
     for (const rr of this.project.rewards) {
-      if (!this.ruleOn(rr, frame)) continue;
+      if (!this.ruleOn(rr, frame)) { judge.rest(rr.id); continue; }
       const bp = this.bodyPos(rr.jointId), bv = this.bodyVel(rr.jointId), bq = this.bodyQuat(rr.jointId);
       switch (rr.type) {
         case 'targetDistance': {
-          const tp = this.targetPoint(rr.targetId); if (!tp) break;
+          const tp = this.targetPoint(rr.targetId, bp); if (!tp) break;
           const d = rr.height ? v3.dist(tp, bp) : Math.hypot(tp[0] - bp[0], tp[2] - bp[2]), prev = this.prevDist.get(rr.id) ?? d;
           this.prevDist.set(rr.id, d); this.add(rr, rr.value * (prev - d));
           break;
         }
         case 'velocity': { const s = rr.axis === 'forward' ? v3.dot(bv, fwd) : bv['xyz'.indexOf(rr.axis)]; this.add(rr, rr.value * s * dt); break; }
-        case 'stability': { const w = (this.bodies.get(rr.jointId ?? this.rootId()) ?? this.rootBody()).angvel(); this.add(rr, rr.value * (1 - clamp(Math.hypot(w.x, w.y, w.z) / 5, 0, 1)) * dt); break; }
+        case 'stability': { this.add(rr, rr.value * (1 - clamp(v3.len(this.bodySpin(rr.jointId)) / 5, 0, 1)) * dt); break; }
         case 'upright': this.add(rr, rr.value * Math.max(0, quat.rotate(bq, [0, 1, 0])[1]) * dt); break;
-        case 'groundContact': this.add(rr, rr.value * (rr.jointId ? (this.touchingEnv(rr.jointId) ? 1 : 0) : contacts() / Math.max(1, this.bodies.size)) * dt); break;
+        case 'groundContact': this.add(rr, rr.value * (rr.jointId ? (this.touchingEnv(rr.jointId) ? 1 : 0) : this.standing() / Math.max(1, this.bodies.size)) * dt); break;
         case 'energy': this.add(rr, rr.value * this.energy); break;
         case 'survival': this.add(rr, rr.value * dt); break;
-        case 'formula': {
-          const fn = this.exprs.get(rr.id); if (!fn) break;
-          const tp = this.targetPoint(rr.targetId);
-          const vars = { x: p[0] - this.spawnP[0], y: p[1], z: p[2] - this.spawnP[2], vx: v[0], vy: v[1], vz: v[2], speed: v3.len(v), height: p[1], upright: up[1], energy: this.energy, t: this.t, dt, dist: tp ? v3.dist(tp, p) : 0, progress: [...this.prevArc.values()][0] ?? 0, contacts: contacts(), collisions: this.collisions };
-          this.add(rr, rr.value * fn(vars) * dt);
+        case 'formula': this.add(rr, rr.change ? rr.value * judge.change(rr) : rr.value * judge.value(rr) * dt); break;
+        case 'condition': if (!this.met.has(rr.id) && judge.fulfilled(rr)) { this.add(rr, rr.value); if (this.meet(rr)) return; } break;
+        case 'contact': {
+          const hit = judge.touched(rr);
+          for (const id of hit) { this.add(rr, rr.value * (this.named(id)?.[0]?.worth ?? 1)); if (rr.take) this.remove(id); }
+          if (hit.length && this.meet(rr)) return;
           break;
         }
       }
     }
-    void a;
   }
+  /** How many bodies of this agent touch something. */
+  standing() { return [...this.bodies.keys()].filter(id => this.touchingEnv(id)).length; }
 
   private checkFailure() {
     const F = this.agent.failure, p = this.rootPos();
@@ -761,15 +919,15 @@ export class Sim {
     }
   }
 
-  private finish(outcome: string, success: boolean, _survived = false) {
-    this.done = true; this.outcome = outcome; this.success = success;
-    if (!_survived && !success) this.events.push({ kind: 'failure', p: this.rootPos() });
+  survived = false;
+  private finish(outcome: string, success: boolean, survived = false) {
+    this.done = true; this.outcome = outcome; this.success = success; this.survived = survived;
+    if (!survived) this.events.push({ kind: 'failure', p: this.rootPos() });
   }
-  get survived() { return this.outcome === 'Timed out' || this.success; }
 
   run(maxSteps = 1e6) { let n = 0; while (!this.done && n++ < maxSteps) this.step(); return this; }
 
-  dispose() { this.eq.free(); this.world.free(); }
+  dispose() { if (this.host === this) { this.eq.free(); this.world.free(); } }
 }
 
 /** What every rule and zone is called in a breakdown: its own name, and a number when others have the same one. */

@@ -4,14 +4,14 @@ import { bounds } from '../geometry/MeshData';
 
 export interface WorldTf { p: Vec3; q: Quat; s: Vec3 }
 
-/** Compose an object's transform with its parents (non-uniform parent scale under rotation is approximated). */
-export function worldTransform(p: Project, o: SceneObject, override?: Partial<{ p: Vec3; r: Vec3; s: Vec3 }>): WorldTf {
+/** Compose an object's transform with its parents (non-uniform parent scale under rotation is approximated). `moved`: what else happens to it and to each of its parents. */
+export function worldTransform(p: Project, o: SceneObject, override?: Partial<{ p: Vec3; r: Vec3; s: Vec3 }>, moved: (o: SceneObject, w: WorldTf) => WorldTf = (_, w) => w): WorldTf {
   const t = { p: override?.p ?? o.transform.p, r: override?.r ?? o.transform.r, s: override?.s ?? o.transform.s };
   const local: WorldTf = { p: t.p, q: quat.fromEulerDeg(t.r), s: t.s };
   const parent = o.parentId ? p.objects.find(x => x.id === o.parentId) : null;
-  if (!parent) return local;
-  const pw = worldTransform(p, parent);
-  return { p: v3.add(pw.p, quat.rotate(pw.q, [local.p[0] * pw.s[0], local.p[1] * pw.s[1], local.p[2] * pw.s[2]])), q: quat.mul(pw.q, local.q), s: [local.s[0] * pw.s[0], local.s[1] * pw.s[1], local.s[2] * pw.s[2]] };
+  if (!parent) return moved(o, local);
+  const pw = worldTransform(p, parent, undefined, moved);
+  return moved(o, { p: v3.add(pw.p, quat.rotate(pw.q, [local.p[0] * pw.s[0], local.p[1] * pw.s[1], local.p[2] * pw.s[2]])), q: quat.mul(pw.q, local.q), s: [local.s[0] * pw.s[0], local.s[1] * pw.s[1], local.s[2] * pw.s[2]] });
 }
 
 /** An object shows, and is part of a run, when neither it nor a group it is in is hidden. */
