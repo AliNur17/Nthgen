@@ -50,7 +50,7 @@ export const pickAndLift: TemplateInfo = {
       Object.assign(newReward('condition', 20, 'Held up'), { targetId: target.id, formula: '(lift > 0.25) * held', hold: 1, ends: 'success' as const }),
       newReward('completionTime', 5, 'Hold it up soon'),
     ];
-    Object.assign(p.training, { agentId: a.id, episodeSeconds: 8, populationSize: 64, generations: 80, mutationAmount: 1, randomizeSpawn: true, attempts: 2 }); // large changes: rising in the grip is one jump away from pressing down
+    Object.assign(p.training, { agentId: a.id, episodeSeconds: 8, populationSize: 128, generations: 40, mutationAmount: 1, randomizeSpawn: true }); // many brains and large changes: rising in the grip is one jump away from pressing down
     p.editor.camera = { p: [1.7, 1.2, 1.6], target: [0.35, 0.3, 0] };
     return p;
   },
