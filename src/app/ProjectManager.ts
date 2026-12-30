@@ -1,15 +1,17 @@
 // Save / Save As / Open / Rename / Duplicate / Delete / Export / Import / recovery / unsaved-change guard.
 import { store } from './Store';
-import { h, modal, toast, confirmDialog, promptDialog, btn, icon, guard, patch } from '../ui/dom';
-import { saveProject, loadProject, deleteProject, duplicateProject, listProjects, writeRecovery, leftRecoveries, dropRecovery, holdTab, ChangedElsewhere, downloadText, pickFile, type Loaded, type RecoveryCopy } from '../persistence/ProjectStorage';
+import { h, modal, toast, say, confirmDialog, promptDialog, btn, icon, guard, patch } from '../ui/dom';
+import { saveProject, loadProject, deleteProject, duplicateProject, listProjects, writeRecovery, readRecovery, takeOverRecovery, discardRecovery, dropRecovery, dropOrphanRuns, isStored, holdTab, ChangedElsewhere, downloadText, pickFile, type LeftWork, type Loaded, type ProjectSummary, type RecoveryCopy } from '../persistence/ProjectStorage';
 import { copyRuns, deleteRuns, forgetDeleted, gatherRuns, keepLoose, withCopies } from '../persistence/RunStorage';
 import { forgetDeletedRuns } from './Runs';
 import { local, session } from '../util/storage';
 import { serialize, deserialize } from '../persistence/Serializer';
-import { uid } from '../model/defaults';
+import { newProject, uid } from '../model/defaults';
 import type { AppMode, Project } from '../model/types';
 
 const LAST = 'nthgen.last';
+/** What a list says about a stored project, under its name. */
+export const about = (s: ProjectSummary) => [s.template, `${s.runs} saved run${s.runs === 1 ? '' : 's'}`, `saved ${new Date(s.modified).toLocaleString()}`].filter(Boolean).join(' · ');
 const slug = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'project';
 
 export const CHECKLIST: [string, string][] = [
@@ -32,14 +34,14 @@ export class ProjectManager {
     let t = 0;
     store.on('project', () => { clearTimeout(t); t = window.setTimeout(() => { if (store.dirty && store.prefs.autosave) this.keepCopy(); }, 1500); });
     window.addEventListener('beforeunload', e => {
-      if (store.dirty) writeRecovery(store.project, store.savedAt);
+      if (store.dirty) writeRecovery(store.project, store.savedAt, store.changedAt);
       if (store.dirty || this.unsavedTraining()) { e.preventDefault(); e.returnValue = ''; }
     });
   }
   /** Write the recovery copy, and say once when it is not complete. */
   private keepCopy() {
-    const fit = writeRecovery(store.project, store.savedAt);
-    if (fit !== 'all' && fit !== this.told) toast(fit === 'noRuns' ? 'This browser’s storage is nearly full, so the recovery copy leaves out your saved runs. Save the project to keep them.' : 'No recovery copy could be written: this browser’s storage is full or blocked. Save often, or export the project.', 'warn', 9000);
+    const fit = writeRecovery(store.project, store.savedAt, store.changedAt);
+    if (fit !== 'all' && fit !== this.told) toast(fit === 'noRuns' ? 'This browser’s storage is nearly full, so the recovery copy leaves out your saved runs. Save the project to keep them.' : 'No recovery copy could be written: this browser’s storage is full or blocked. Save often, or discard what you do not need under Unsaved work on Home.', 'warn', 9000);
     this.told = fit;
   }
 
@@ -51,7 +53,7 @@ export class ProjectManager {
       let choice: 'cancel' | 'discard' | 'save' = 'cancel';
       modal(dirty ? 'Unsaved changes' : 'Unsaved training', [dirty ? h('p', {}, `“${store.project.meta.name}” has unsaved changes.`) : null, training ? h('p', {}, training) : null], [
         { label: 'Cancel' },
-        { label: dirty ? 'Discard changes' : 'Discard results', cls: 'danger', onClick: () => { choice = 'discard'; dropRecovery(); if (store.savedAt === undefined) deleteRuns(store.project.id).catch(() => { /* nothing refers to them */ }); } },
+        { label: dirty ? 'Discard changes' : 'Discard results', cls: 'danger', onClick: () => { choice = 'discard'; } }, // load() clears up, once there is something else to open
         ...(dirty ? [{ label: 'Save', cls: 'primary', onClick: () => { choice = 'save' as const; } }] : []),
       ], { onClose: () => { if (choice === 'save') this.save().then(res); else res(choice === 'discard'); } });
     });
@@ -59,12 +61,14 @@ export class ProjectManager {
 
   /** Open a project: as it is stored, new and not saved yet, or the untouched sample, which is not anybody's work. */
   load(p: Project, as: 'stored' | 'new' | 'sample' = 'stored', base = as === 'stored' ? p.meta.modified : undefined) {
+    const old = store.project.id, orphan = store.rev > 0 && store.savedAt === undefined && old !== p.id;
     this.onBeforeLoad();
+    dropRecovery(); if (orphan) void dropOrphanRuns(old); // whoever had work here has saved it or let it go
     store.load(p); forgetDeletedRuns();
     store.savedAt = base;
     store.mode = 'project'; store.setMode(p.editor.mode === 'project' ? 'build' : p.editor.mode);
     if (as === 'stored') local.set(LAST, p.id);
-    if (as === 'new') store.dirty = true;
+    if (as === 'new') { store.dirty = true; store.changedAt = Date.now(); }
     this.onLoaded(as !== 'stored');
     store.emit('saved');
   }
@@ -167,42 +171,43 @@ export class ProjectManager {
     ], [{ label: 'OK', cls: 'primary' }]);
   }
 
-  async openLast(): Promise<boolean> {
+  /** Open the project of the last time. While unsaved work is left the page stays on Home, and a project with such work is not opened: its saved version would look as if the work were lost. */
+  async openLast(left: LeftWork[]): Promise<boolean> {
     const id = local.get(LAST);
-    if (!id || !(await listProjects()).some(x => x.id === id)) return false; // deleted since: nothing to report
-    const mode = session.get('nthgen.mode') as AppMode | null, ok = await this.openStored(id);
+    if (!id || left.some(w => w.id === id) || !(await listProjects()).some(x => x.id === id)) return false; // deleted since: nothing to report
+    const mode = left.length ? 'project' : session.get('nthgen.mode') as AppMode | null, ok = await this.openStored(id);
     if (ok && mode) store.setMode(mode); // a reload stays where you were
     return ok;
   }
 
-  /** Offer what earlier tabs left unsaved, newest first, until one is recovered. The rest is offered next time. */
-  async offerRecovery() {
-    const copies = await leftRecoveries();
-    if (!copies.length) return false;
-    const stored = await listProjects();
-    for (const c of copies) if (await this.askRecovery(c, stored.find(x => x.id === c.project.id)?.modified)) { await this.recover(c); return true; }
-    return false;
-  }
-  private askRecovery(c: RecoveryCopy, saved = 0): Promise<boolean> {
-    return new Promise(res => {
-      let ok = false;
-      modal('Recover unsaved work?', [
-        h('p', {}, `Nthgen Lab found unsaved changes to “${c.project.meta.name}” from ${new Date(c.at).toLocaleString()}. They were probably left when the page closed unexpectedly.`),
-        saved > c.at ? h('p', {}, `The project was saved again later, at ${new Date(saved).toLocaleString()}. Recovering does not replace that version.`) : null,
-      ], [
-        { label: 'Discard', cls: 'danger', onClick: () => { dropRecovery(c.key); if (!saved) deleteRuns(c.project.id).catch(() => { /* nothing refers to them */ }); } },
-        { label: 'Recover', cls: 'primary', onClick: () => { ok = true; } },
-      ], { onClose: () => res(ok), mustChoose: true }); // work is only thrown away by an answer, never by closing the question
-    });
-  }
-  private async recover(c: RecoveryCopy) {
-    let missing = false;
-    if (c.noRuns) try { c.project.runs = (await loadProject(c.project.id)).runs; } catch { missing = true; }
-    c.project.runs = (await gatherRuns(c.project.id, c.project.runs)).runs;
-    this.load(c.project, 'new', c.base);
+  /** Go on with work that an earlier page left. It stays unsaved, and in the list, until it is saved. */
+  async recover(w: LeftWork) {
+    const gone = () => toast(`“${w.name}” is not here any more: it was recovered or discarded in another tab.`, 'warn', 6000);
+    let c: RecoveryCopy | null, missing = false;
+    try {
+      if (!(await readRecovery(w.key))) return gone();
+      if (!(await this.confirmDiscard())) return;
+      c = await readRecovery(w.key); // that may have taken a while
+    } catch (e) { toast(`“${w.name}” could not be opened: ${(e as Error).message}`, 'error', 8000); return; }
+    if (!c) return gone();
+    const p = c.project;
+    if (c.noRuns) try { p.runs = (await loadProject(p.id)).runs; } catch { missing = true; }
+    p.runs = (await gatherRuns(p.id, p.runs)).runs;
+    if (!(await isStored(p.id))) c.base = undefined; // deleted since
+    this.load(p, 'new', c.base); store.changedAt = c.at;
+    const room = takeOverRecovery(w.key, c); this.told = room ? '' : 'none';
     this.tellRepairs(c.repairs);
-    dropRecovery(c.key); this.keepCopy(); // moves the copy to this tab; there may not be room for both at once
-    toast(missing ? 'Recovered, but its saved runs had not fitted into the recovery copy and are gone. Save to keep the rest.' : 'Recovered. Save to keep these changes.', missing ? 'warn' : 'success', missing ? 9000 : undefined);
+    if (missing) toast('Recovered, but its saved runs had not fitted into the recovery copy and are gone. Save to keep the rest.', 'warn', 9000);
+    else if (!room) toast('Recovered. This browser’s storage is nearly full, so further changes may not be kept if the page closes: save soon, or discard what you do not need under Unsaved work.', 'warn', 9000);
+    else toast('Recovered. Save to keep these changes.', 'success');
+  }
+  /** Throw away work that an earlier page left. */
+  async discard(w: LeftWork) { say(await discardRecovery(w.key, store.project.id) ? `Discarded “${w.name}”.` : `“${w.name}” was already recovered or discarded in another tab.`); }
+  /** Throw away the unsaved changes to the open project: back to its saved version, or to an empty project when there is none. */
+  async discardOpen() {
+    const name = store.project.meta.name;
+    if (store.savedAt === undefined) this.load(newProject(), 'sample'); else if (!(await this.openStored(store.project.id))) return;
+    store.setMode('project'); say(`Discarded “${name}”.`);
   }
 
   async browser() {
@@ -212,7 +217,7 @@ export class ProjectManager {
       const ps = await listProjects();
       patch(list, ...(ps.length ? ps.map(s => h('div', { class: 'proj-item', 'data-key': s.id },
         icon('folder', 16),
-        h('div', { class: 'nm', tabIndex: 0, role: 'button', onclick: () => open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') open(s.id); } }, h('strong', {}, s.name, s.id === store.project.id ? ' (open)' : ''), h('span', {}, `${s.template || 'custom'} · ${s.runs} saved run${s.runs === 1 ? '' : 's'} · modified ${new Date(s.modified).toLocaleString()}`)),
+        h('div', { class: 'nm', tabIndex: 0, role: 'button', onclick: () => open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') open(s.id); } }, h('strong', {}, s.name, s.id === store.project.id ? ' (open)' : ''), h('span', {}, about(s))),
         btn('', () => duplicate(s.id), { icon: 'copy', iconOnly: true, cls: 'small', title: 'Duplicate' }),
         btn('', () => exportOne(s.id), { icon: 'download', iconOnly: true, cls: 'small', title: 'Export' }),
         btn('', () => del(s.id, s.name, s.runs), { icon: 'trash', iconOnly: true, cls: 'small danger', title: 'Delete' }),

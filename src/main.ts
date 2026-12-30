@@ -4,7 +4,8 @@ import './styles/training.css';
 import { initPhysics } from './physics/Sim';
 import { App } from './app/App';
 import { store } from './app/Store';
-import { templateById } from './templates/templates';
+import { SAMPLE } from './templates/templates';
+import { leftRecoveries } from './persistence/ProjectStorage';
 import { CHECKLIST } from './app/ProjectManager';
 import { h, messagePlaces, toast } from './ui/dom';
 
@@ -25,10 +26,10 @@ async function boot() {
 
   const app = new App();
   app.mount(root);
-  const recovered = await app.pm.offerRecovery();
-  if (!recovered && !(await app.pm.openLast())) {
+  const left = await leftRecoveries(); // Home lists it; nothing opens by itself on top of that
+  if (!(await app.pm.openLast(left)) && !left.length) {
     // first run: a sample experiment, the guided checklist and the tour
-    const p = templateById('quadruped').build('My first walker');
+    const p = SAMPLE.build('My first walker');
     p.editor.checklist = Object.fromEntries(CHECKLIST.map(([k]) => [k, false]));
     app.pm.load(p, 'sample');
     if (!store.prefs.tutorialDone) app.tour();

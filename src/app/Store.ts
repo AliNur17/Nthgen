@@ -44,6 +44,8 @@ export class Store {
   frame = 0;
   playing = 0;            // timeline playback direction: -1, 0, 1
   dirty = false;
+  /** When unsaved work was last changed. */
+  changedAt = 0;
   /** When the stored version this tab started from was saved; undefined for a project that was never stored. Kept outside the project, so undo cannot turn it back. */
   savedAt: number | undefined;
   meshSel: MeshSel | null = null;
@@ -80,7 +82,7 @@ export class Store {
     if (pruned) this.emit('selection');
     if (edited && !this.meshSel) this.emit('meshsel');
   }
-  private touch() { this.dirty = true; this.rev++; }
+  private touch() { this.dirty = true; this.rev++; this.changedAt = Date.now(); }
   private restore(s: Snap) {
     const ms = this.meshSel, count = () => this.project.objects.find(o => o.id === ms?.objectId)?.mesh?.V.length, n = count();
     this.project = { ...JSON.parse(s.json), runs: this.project.runs };

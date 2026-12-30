@@ -80,42 +80,79 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 }
 
 // ---------- recovery copies ----------
-// Each tab keeps one copy of its unsaved work under its own key, so tabs never overwrite each other's.
-// A tab holds a lock while it is open: a copy whose lock is gone was left behind by a reload, close or crash.
+// Each page keeps one copy of its unsaved work under a key of its own, so that no page and no other project overwrites it.
+// A page holds a lock while it is open: a copy whose lock is gone was left behind by a reload, close or crash.
 
-export interface RecoveryCopy { key: string; /** When it was written. */ at: number; /** The save it was based on. */ base?: number; project: Project; /** Saved runs did not fit. */ noRuns: boolean; repairs: string[] }
-const TAB = Math.random().toString(36).slice(2, 10), MINE = `${RECOVERY}.${TAB}`;
+/** Work that an earlier page left, in short. */
+export interface LeftWork { key: string; id: string; name: string; /** When it was last changed. */ at: number; /** The save it started from; undefined when it was never saved. */ base?: number }
+export interface RecoveryCopy { at: number; base?: number; project: Project; /** Saved runs did not fit. */ noRuns: boolean; repairs: string[] }
+let mine = `${RECOVERY}.${Math.random().toString(36).slice(2, 10)}`;
 
-/** Mark this tab as open. The lock ends with the page, also after a crash. */
-export function holdTab() {
-  const hold = () => { navigator.locks?.request(MINE, () => new Promise<void>(gone => window.addEventListener('pagehide', () => gone(), { once: true }))).catch(() => { /* no locks here: copies of open tabs are offered too */ }); };
+/** Mark this page as open. The lock ends with the page, also after a crash. */
+export function holdTab(key = mine) {
+  const hold = () => { navigator.locks?.request(key, () => new Promise<void>(gone => window.addEventListener('pagehide', () => gone(), { once: true }))).catch(() => { /* no locks here: copies of open tabs are offered too */ }); };
   hold(); window.addEventListener('pageshow', e => { if (e.persisted) hold(); });
 }
+/** The keys of this page and of the others that are open. */
+async function inUse(): Promise<string[]> {
+  try { return [mine, ...((await navigator.locks.query()).held ?? []).map(l => l.name!)]; } catch { return [mine]; } // no locks here
+}
 
-/** Keep a copy of unsaved work. Says what fitted: everything, everything but the saved runs, or nothing new. */
-export function writeRecovery(p: Project, base?: number): 'all' | 'noRuns' | 'none' {
-  const text = (project: Project, noRuns: boolean) => JSON.stringify({ at: Date.now(), base, noRuns, project });
+/** Older versions kept one copy for all tabs: the bare project, with the time of the save it was based on. */
+function unpack(text: string): Omit<RecoveryCopy, 'repairs'> {
+  const x = JSON.parse(text);
+  return x.project ? { at: x.at, base: x.base, noRuns: !!x.noRuns, project: x.project } : { at: x.meta.modified, base: x.meta.modified, noRuns: false, project: x };
+}
+/** All copies that can be read, those of open pages too. */
+const copies = () => local.keys().filter(k => k.startsWith(RECOVERY)).flatMap(key => { try { return [{ key, ...unpack(local.get(key)!) }]; } catch { return []; /* unreadable: leave it */ } });
+
+/** Keep a copy of unsaved work that was last changed `at`. Says what fitted: everything, everything but the saved runs, or nothing new. */
+export function writeRecovery(p: Project, base?: number, at = Date.now()): 'all' | 'noRuns' | 'none' {
+  const text = (project: Project, noRuns: boolean) => JSON.stringify({ at, base, noRuns, project });
   const runs = looseRuns(p); // the others are safe already
-  if (local.put(MINE, text({ ...p, runs }, false))) return 'all';
-  return runs.length && local.put(MINE, text({ ...p, runs: [] }, true)) ? 'noRuns' : 'none';
+  if (local.put(mine, text({ ...p, runs }, false))) return 'all';
+  return runs.length && local.put(mine, text({ ...p, runs: [] }, true)) ? 'noRuns' : 'none';
 }
-/** Copies left behind by tabs that are gone, newest first. */
-export async function leftRecoveries(): Promise<RecoveryCopy[]> {
-  let open: (string | undefined)[] = [];
-  try { open = (await navigator.locks.query()).held?.map(l => l.name) ?? []; } catch { /* no locks here */ }
-  const out: RecoveryCopy[] = [];
-  for (const key of local.keys()) {
-    if (!key.startsWith(RECOVERY) || key === MINE || open.includes(key)) continue;
-    try {
-      const x = JSON.parse(local.get(key)!);
-      // older versions kept one copy for all tabs: the bare project, with the time of the save it was based on
-      const old = !x.project, repairs: string[] = [], project = migrate(old ? x : x.project, repairs);
-      out.push({ key, project, at: old ? project.meta.modified : x.at, base: old ? project.meta.modified : x.base, noRuns: !!x.noRuns, repairs });
-    } catch { /* unreadable: leave it */ }
-  }
-  return out.sort((a, b) => b.at - a.at);
+export const dropRecovery = () => local.remove(mine);
+
+/** What pages that are gone left behind, the last changed first. */
+export async function leftRecoveries(): Promise<LeftWork[]> {
+  const open = await inUse();
+  return copies().filter(c => !open.includes(c.key)).map(({ key, at, base, project: p }) => ({ key, id: p.id, name: String(p.meta?.name || 'Untitled'), at, base })).sort((a, b) => b.at - a.at);
 }
-export const dropRecovery = (key = MINE) => local.remove(key);
+/** One of them in full, as it is now. Null when another tab has taken or discarded it. Throws when this version of the app cannot read it. */
+export async function readRecovery(key: string): Promise<RecoveryCopy | null> {
+  const text = (await inUse()).includes(key) ? null : local.get(key), repairs: string[] = [];
+  if (!text) return null;
+  const c = unpack(text);
+  return { ...c, project: migrate(c.project, repairs), repairs };
+}
+/** The open project was read from `key` and goes on as the copy of this page. The old copy goes once the new one is written as completely; without room for both, this page goes on under the old key. */
+export function takeOverRecovery(key: string, c: RecoveryCopy): boolean {
+  const fit = writeRecovery(c.project, c.base, c.at);
+  if (fit === 'all' || (fit === 'noRuns' && c.noRuns)) { local.remove(key); return true; }
+  dropRecovery(); mine = key; holdTab(key);
+  return false;
+}
+/** Throw away what a page left. False when it is not there any more. `open`: the project this page has open. */
+export async function discardRecovery(key: string, open: string): Promise<boolean> {
+  const text = (await inUse()).includes(key) ? null : local.get(key);
+  if (!text) return false;
+  const { base, project } = unpack(text);
+  local.remove(key);
+  if (base === undefined && project.id !== open) await dropOrphanRuns(project.id);
+  return true;
+}
+
+/** Whether a project is saved. When the database does not answer: yes, so that nothing is deleted by mistake. */
+export async function isStored(id: string): Promise<boolean> {
+  if (local.get(lsKey(id))) return true;
+  try { return (await inTx<number>('readonly', (s, result) => { const q = s.count(id); q.onsuccess = () => result(q.result); })) > 0; } catch { return true; }
+}
+/** Delete the runs and checkpoints of a project that nobody can open any more: it was never saved, and no copy of it is left, here or in another tab. */
+export async function dropOrphanRuns(id: string) {
+  if (!copies().some(c => c.project.id === id) && !(await isStored(id))) await deleteRuns(id).catch(() => { /* nothing refers to them */ });
+}
 
 export function downloadText(name: string, text: string, type = 'application/json') {
   const a = document.createElement('a');
