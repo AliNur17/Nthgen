@@ -1,7 +1,7 @@
 // Polygon mesh primitives and editing operations. Pure functions over MeshData {V, E, F};
 // selections are vertex index lists (face/edge selections are converted to their vertices).
 import type { MeshData, PrimitiveParams, Vec3 } from '../model/types';
-import { v3 } from '../util/math';
+import { quat, rng, v3 } from '../util/math';
 
 export class MeshError extends Error {}
 
@@ -15,7 +15,9 @@ const MOST_FACES = 20000;
 export function primitiveMesh(pr: PrimitiveParams): MeshData {
   const [w, h, d] = pr.size, n = Math.max(3, pr.segments | 0);
   switch (pr.kind) {
-    case 'cube': case 'terrain': case 'rock': return box(w, h, d);
+    case 'cube': return box(w, h, d);
+    case 'terrain': return ground(pr.size, n, pr.seed ?? 1);
+    case 'rock': return stone(pr.size, pr.seed ?? 1);
     case 'plane': return { V: [[-w / 2, 0, -d / 2], [w / 2, 0, -d / 2], [w / 2, 0, d / 2], [-w / 2, 0, d / 2]], E: [], F: [[0, 3, 2, 1]] };
     case 'sphere': return uvSphere(w / 2, n, Math.max(2, n >> 1), w ? h / w : 0);
     case 'cylinder': return lathe([[0, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [0, h / 2]], n);
@@ -49,6 +51,33 @@ export function primitiveMesh(pr: PrimitiveParams): MeshData {
 function standing(outline: [number, number][], d: number): MeshData {
   const n = outline.length, at = (z: number) => outline.map(([x, y]) => [x, y, z] as Vec3), ids = outline.map((_, i) => i);
   return { V: [...at(d / 2), ...at(-d / 2)], E: [], F: [ids, ids.map(i => 2 * n - 1 - i), ...ids.map(i => { const j = (i + 1) % n; return [i, i + n, j + n, j]; })] };
+}
+
+/** Rough ground: a few broad waves under finer roughness, on a solid block. The lowest place keeps 2% of the height, so that the block is nowhere
+ *  without thickness. Sizes are rounded to six digits, because each of the many points is stored. */
+function ground([w, h, d]: Vec3, n: number, seed: number): MeshData {
+  const r = rng(seed), long = Math.min(w, d) || 1, m = n + 1, round = (v: number) => +v.toPrecision(6);
+  const waves = Array.from({ length: 5 }, () => { const a = r.range(0, Math.PI * 2), k = (Math.PI * 2) / (long * r.range(0.3, 1.2)); return [Math.cos(a) * k, Math.sin(a) * k, r.range(0, Math.PI * 2), r.range(0.5, 1)]; });
+  const at = (i: number, size: number) => (i / n - 0.5) * size;
+  const up = Array.from({ length: m * m }, (_, i) => waves.reduce((s, [x, z, t, a]) => s + a * Math.sin(at(i % m, w) * x + at(Math.floor(i / m), d) * z + t), r.range(-0.6, 0.6)));
+  const low = Math.min(...up), high = Math.max(...up), V = up.map((y, i) => [round(at(i % m, w)), round((((y - low) / (high - low)) * 0.98 + 0.02 - 0.5) * h), round(at(Math.floor(i / m), d))] as Vec3), F: number[][] = [];
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) { const a = z * m + x; F.push([a, a + m, a + m + 1, a + 1]); }
+  const c = V.length; for (const i of [0, n, m * m - 1, n * m]) V.push([V[i][0], round(-h / 2), V[i][2]]);
+  const side = (from: number, step: number) => Array.from({ length: m }, (_, i) => from + i * step);
+  F.push([c, c + 1, c + 2, c + 3], [...side(0, 1), c + 1, c], [...side(n, m), c + 2, c + 1], [...side(m * m - 1, -1), c + 3, c + 2], [...side(n * m, -m), c, c + 3]);
+  return { V, E: [], F };
+}
+
+/** An irregular stone: 8 to 12 corners spread over a ball, moved about a little and stretched to the size. Every corner is one of its hull. */
+function stone(size: Vec3, seed: number): MeshData {
+  const r = rng(seed), n = 8 + Math.floor(r.range(0, 5)), any = (k: number): Vec3 => [r.range(-k, k), r.range(-k, k), r.range(-k, k)], turn = quat.axisAngle(any(1), r.range(0, Math.PI * 2));
+  const P = Array.from({ length: n }, (_, i) => { const y = 1 - (2 * i + 1) / n, a = i * 2.39996, q = Math.sqrt(1 - y * y); return v3.mul(v3.norm(v3.add(quat.rotate(turn, [q * Math.cos(a), y, q * Math.sin(a)]), any(0.22))), r.range(0.8, 1)); });
+  const b = bounds(P), F: number[][] = [];
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) for (let k = j + 1; k < n; k++) {
+    const N = v3.cross(v3.sub(P[j], P[i]), v3.sub(P[k], P[i])), off = P.map((p, x) => (x === i || x === j || x === k ? 0 : v3.dot(N, v3.sub(p, P[i]))));
+    if (off.every(v => v <= 0)) F.push([i, j, k]); else if (off.every(v => v >= 0)) F.push([i, k, j]); // all others on one side: a face
+  }
+  return { V: P.map(p => p.map((v, x) => ((v - b.min[x]) / (b.max[x] - b.min[x]) - 0.5) * size[x]) as Vec3), E: [], F };
 }
 
 export function box(w: number, h: number, d: number, c: Vec3 = [0, 0, 0]): MeshData {

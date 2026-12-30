@@ -28,6 +28,9 @@ export const TOOLS: Record<string, ToolInfo> = {
   'add.ramp': { icon: 'ramp', name: 'Ramp', desc: 'A slope that goes up along X. Set its length and height in Properties.', use: '' },
   'add.stairs': { icon: 'stairs', name: 'Stairs', desc: 'Steps that go up along X. Set their number and height in Properties.', use: '' },
   'add.gap': { icon: 'gap', name: 'Gap', desc: 'Two platforms with a gap to jump or step over.', use: '' },
+  'add.terrain': { icon: 'terrain', name: 'Rough ground', desc: 'Uneven ground with bumps and hollows. Turn it for a rough slope. Set how fine it is, and which one, in Properties.', use: '' },
+  'add.rock': { icon: 'rock', name: 'Rock', desc: 'An irregular stone. Make it dynamic for a loose one, and scatter copies for many different ones.', use: '' },
+  'add.air': { icon: 'wind', name: 'Wind zone', desc: 'A space with its own wind, gusts and dust in place of the air around.', use: '' },
   'add.obj': { icon: 'mesh', name: 'Import model…', desc: 'Import .obj, .glb or .gltf. Each part becomes its own object.', use: '' },
   'library.open': { icon: 'folder', name: 'From library…', desc: 'Add a copy of an object or agent you kept with “Save to library…”.', use: '' },
   'add.agent': { icon: 'skeleton', name: 'New agent', desc: 'Start a new agent with a root body, then add joints with the Joint tool.', use: '' },
@@ -46,7 +49,7 @@ const SELECT: DockEntry = { primary: 'tool.select', items: ['tool.select', 'tool
 const BASE: DockEntry[] = [SELECT, 'tool.move', 'tool.rotate', 'tool.scale'];
 const add = (...items: (string | null)[]): DockEntry => ({ label: 'Add', icon: 'plus', items });
 
-const SHAPES = add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.ramp', 'add.stairs', 'add.gap', null, 'add.obj', 'library.open', null, 'add.groundlight', 'add.spotlight', 'add.light', null, 'add.camera', 'add.emitter');
+const SHAPES = add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.ramp', 'add.stairs', 'add.gap', 'add.terrain', 'add.rock', null, 'add.obj', 'library.open', null, 'add.groundlight', 'add.spotlight', 'add.light', null, 'add.camera', 'add.emitter', 'add.air');
 const BODIES = add('add.agent', null, 'add.cube', 'add.sphere', 'add.cylinder', 'add.capsule', null, 'add.obj', 'library.open');
 
 const DOCK: Record<AppMode, DockEntry[]> = {
@@ -55,14 +58,14 @@ const DOCK: Record<AppMode, DockEntry[]> = {
     { label: 'Draw', icon: 'freehand', items: ['tool.points', 'tool.lines', 'tool.polygon', 'tool.freehand', null, 'tool.objective', null, 'tool.measure'] }],
   rig: [...BASE, 'tool.joint', BODIES],
   animate: BASE,
-  experiment: [...BASE, add('tool.objective', 'add.sensor', 'add.emitter')],
+  experiment: [...BASE, add('tool.objective', 'add.air', 'add.sensor', 'add.emitter')],
   train: BASE,
 };
 /** On a phone, where the menus say what is missing. */
 const PHONE: Partial<Record<AppMode, DockEntry[]>> = {
   build: [...BASE, SHAPES, { label: 'Draw', icon: 'freehand', items: ['tool.measure'], note: largerScreen('Drawing') }],
   rig: [...BASE, { ...(BODIES as { label: string; icon: string; items: (string | null)[] }), note: largerScreen('The Joint tool') }],
-  experiment: [...BASE, { label: 'Add', icon: 'plus', items: ['add.sensor', 'add.emitter'], note: largerScreen('Drawing objectives') }],
+  experiment: [...BASE, { label: 'Add', icon: 'plus', items: ['add.air', 'add.sensor', 'add.emitter'], note: largerScreen('Drawing objectives') }],
 };
 /** Tools that the phone layout leaves out. */
 export const PRECISE = ['points', 'lines', 'polygon', 'freehand', 'objective', 'joint'];

@@ -1,5 +1,5 @@
 // Application shell: layout, mode switching, commands & shortcuts, top bar, floating viewport chrome, menus.
-import { LIMITS } from '../model/defaults';
+import { LIMITS, roleName } from '../model/defaults';
 import { fixButton } from '../ui/Cards';
 import { store, type Sel } from './Store';
 import { Commands, type Command } from './Commands';
@@ -25,7 +25,7 @@ import { startTour } from '../ui/Onboarding';
 import { nextStep } from './guide';
 import { ops as meshOps, setSelectMode, toggleEditMode, exitEditMode } from '../editor/MeshEditOps';
 import { EdgePanel } from '../ui/EdgePanel';
-import { arrangePanel, rowDialog } from '../ui/Arrange';
+import { arrangePanel, rowDialog, scatterDialog } from '../ui/Arrange';
 import { posed, sizeOf } from '../scene/Arrange';
 import { canKeep, openLibrary, saveToLibrary } from '../ui/Library';
 import { Sheet, STOPS, type SheetTab } from '../ui/Sheet';
@@ -318,7 +318,7 @@ export class App {
         s.kind !== 'part' ? cmd('Duplicate', 'edit.duplicate', 'copy') : null,
         s.kind === 'object' || s.kind === 'agent' ? cmd('Save to library…', 'library.save', 'folder') : null,
         s.kind === 'object' || s.kind === 'agent' ? cmd('Hide', 'edit.hide', 'eyeoff') : null,
-        ...(s.kind === 'object' && Ops.arrangeable() ? [menuSep(), cmd('Drop to ground', 'arrange.drop', 'drop'), cmd('Row of copies…', 'arrange.row', 'row'), Ops.arrangeable() > 1 ? menuItem('Align and space…', () => arrangePanel(at), { icon: 'align' }) : null, menuSep()] : []),
+        ...(s.kind === 'object' && Ops.arrangeable() ? [menuSep(), cmd('Drop to ground', 'arrange.drop', 'drop'), cmd('Row of copies…', 'arrange.row', 'row'), cmd('Scatter copies…', 'arrange.scatter', 'scatter'), Ops.arrangeable() > 1 ? menuItem('Align and space…', () => arrangePanel(at), { icon: 'align' }) : null, menuSep()] : []),
         cmd('Delete', 'edit.delete', 'trash', true), menuSep(),
       ] : [menuItem('Focus here', () => this.vp.focusAt(spot), { icon: 'frame' })]),
       cmd('Fit all', 'view.fit', 'fit'),
@@ -338,7 +338,7 @@ export class App {
     else if (t.tool === 'lines') text = 'Click to place connected points.';
     else if (t.tool === 'polygon') text = 'Click the corners of a shape, then the first point again to make a face.';
     else if (t.tool === 'freehand') text = 'Drag to draw. You choose what the stroke becomes when you release.';
-    else if (t.tool === 'objective') text = t.objectiveRole === 'path' ? 'Drag along the ground to draw a straight path. For a curved one, open Draw and choose Freehand.' : `Drag a rectangle on the ground to create a ${t.objectiveRole} zone.`;
+    else if (t.tool === 'objective') text = t.objectiveRole === 'path' ? 'Drag along the ground to draw a straight path. For a curved one, open Draw and choose Freehand.' : `Drag a rectangle on the ground to create a ${roleName(t.objectiveRole)} zone.`;
     else if (t.tool === 'joint') text = a ? 'Click an object to connect it to the selected body, or empty space for a bare joint. Click a joint to build from it.' : 'Click an object to make it the first body, or empty space for a bare joint.';
     else if (t.tool === 'measure') text = 'Click two points to measure between them. Corners and edges close to the pointer are caught.';
     else if (this.sim.active) text = ''; // the preview panel says it all
@@ -509,15 +509,17 @@ export class App {
       { id: 'library.open', label: 'Add from library…', group: 'Add', run: () => { if (store.mode === 'project' || store.mode === 'analyze') store.setMode('build'); void openLibrary((p, w, h) => this.vp.thumbnail(p, w, h), () => this.groundTarget()); }, enabled: notEdit },
       { id: 'arrange.drop', label: 'Drop to ground', group: 'Arrange', run: Ops.dropSelection, enabled: () => Ops.arrangeable() > 0 && notEdit() },
       { id: 'arrange.row', label: 'Row of copies…', group: 'Arrange', run: rowDialog, enabled: () => Ops.arrangeable() > 0 && notEdit() },
+      { id: 'arrange.scatter', label: 'Scatter copies…', group: 'Arrange', run: scatterDialog, enabled: () => Ops.arrangeable() > 0 && notEdit() },
       { id: 'arrange.align', label: 'Align and space…', group: 'Arrange', run: () => arrangePanel({ x: innerWidth / 2 - 130, y: innerHeight / 3 }), enabled: () => Ops.arrangeable() > 1 && notEdit() },
       { id: 'edit.unhide', label: 'Show everything', group: 'Edit', keys: 'Alt+H', run: () => store.commit('Show all', p => { for (const o of p.objects) o.visible = true; for (const a of p.agents) a.visible = true; }) },
       tool('select', 'Select', 'Q'), tool('boxselect', 'Box select', 'B'), tool('move', 'Move', 'G'), tool('rotate', 'Rotate', 'R'), tool('scale', 'Scale', 'S'), tool('measure', 'Measure', 'Shift+M'),
       tool('points', 'Points', 'P'), tool('lines', 'Lines', 'Shift+L'), tool('polygon', 'Polygon', 'Shift+P'), tool('freehand', 'Freehand draw', 'D'), tool('objective', 'Objective / boundary', 'O', notEdit), tool('joint', 'Joint', 'J', notEdit),
-      add('cube', 'cube'), add('sphere', 'sphere'), add('cylinder', 'cylinder'), add('cone', 'cone'), add('capsule', 'capsule'), add('plane', 'plane'), add('roundedBox', 'rounded box'), add('ramp', 'ramp'), add('stairs', 'stairs'), add('gap', 'gap'),
+      add('cube', 'cube'), add('sphere', 'sphere'), add('cylinder', 'cylinder'), add('cone', 'cone'), add('capsule', 'capsule'), add('plane', 'plane'), add('roundedBox', 'rounded box'), add('ramp', 'ramp'), add('stairs', 'stairs'), add('gap', 'gap'), add('terrain', 'rough ground'), add('rock', 'rock'),
       { id: 'add.obj', label: 'Import model (OBJ, glTF, GLB)…', group: 'Add', run: () => this.importModel() },
       { id: 'add.agent', label: 'Add agent skeleton', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addAgent([t[0], 1, t[2]]); store.check('agent'); store.setMode('rig'); if (!isPhone()) this.tools.setTool('joint'); } },
       { id: 'add.sensor', label: 'Add sensor', group: 'Add', run: () => { Ops.addSensor('raycast'); openSection('sensors'); store.setMode('experiment'); this.sideTab = 'mode'; this.layoutSide(true); this.reveal('run'); } },
       { id: 'add.emitter', label: 'Add particle emitter', group: 'Add', run: () => { const t = this.groundTarget(); Ops.addEmitter([t[0], 0.5, t[2]]); } },
+      { id: 'add.air', label: 'Add wind zone', group: 'Add', run: () => { Ops.addZone('air', this.groundTarget(), [4, 3, 4]); } },
       { id: 'add.groundlight', label: 'Add ground light', group: 'Add', run: () => { Ops.addLight('ground'); } },
       { id: 'add.spotlight', label: 'Add spotlight', group: 'Add', run: () => { Ops.addLight('spot'); } },
       { id: 'add.light', label: 'Add bulb light', group: 'Add', run: () => { Ops.addLight('point'); } },

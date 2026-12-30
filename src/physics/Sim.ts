@@ -47,7 +47,7 @@ export class Sim {
   readonly dt: number;
   readonly agent: AgentDef;
   readonly T: number;
-  t = 0; steps = 0; done = false; outcome = ''; success = false;
+  t = 0; steps = 0; done = false; outcome = ''; success = false; survived = false;
   reward = 0;
   /** What each rule and zone paid so far, by its name in `payNames`. */
   breakdown: Record<string, number> = {};
@@ -55,6 +55,7 @@ export class Sim {
   sensorLabels: string[] = []; sensorValues: number[] = [];
   actionLabels: string[] = []; actionValues: number[] = [];
   energy = 0; collisions = 0;
+  private stood = { step: -1, n: 0 }; // how many bodies touched something, and in which step that was counted
   events: SimEvent[] = [];
   /** This step's thrust actions: body, world push direction (unit) and level, for the exhaust visual. */
   thrusts: { actionId: string; jointId: string; axis: number; dir: Vec3; u: number; at: Vec3 | null }[] = [];
@@ -517,7 +518,7 @@ export class Sim {
     const tv = trackValue(this.project.animation, `obj:${o.id}:active`, this.frame());
     return !tv || tv[0] > 0.5;
   }
-  /** Where an object starts, and the middle of its shape. */
+  /** Where an object starts, and the middle of its shape in its own coordinates. */
   placed(o: SceneObject) {
     let at = this.places.get(o.id);
     if (!at) this.places.set(o.id, (at = { tf: this.tfOf(o), mid: o.type === 'mesh' && o.mesh?.V.length ? boundsOf(o.mesh.V).center : [0, 0, 0] }));
@@ -891,7 +892,7 @@ export class Sim {
           break;
         }
         case 'velocity': { const s = rr.axis === 'forward' ? v3.dot(bv, fwd) : bv['xyz'.indexOf(rr.axis)]; this.add(rr, rr.value * s * dt); break; }
-        case 'stability': { this.add(rr, rr.value * (1 - clamp(v3.len(this.bodySpin(rr.jointId)) / 5, 0, 1)) * dt); break; }
+        case 'stability': this.add(rr, rr.value * (1 - clamp(v3.len(this.bodySpin(rr.jointId)) / 5, 0, 1)) * dt); break;
         case 'upright': this.add(rr, rr.value * Math.max(0, quat.rotate(bq, [0, 1, 0])[1]) * dt); break;
         case 'groundContact': this.add(rr, rr.value * (rr.jointId ? (this.touchingEnv(rr.jointId) ? 1 : 0) : this.standing() / Math.max(1, this.bodies.size)) * dt); break;
         case 'energy': this.add(rr, rr.value * this.energy); break;
@@ -908,7 +909,10 @@ export class Sim {
     }
   }
   /** How many bodies of this agent touch something. */
-  standing() { return [...this.bodies.keys()].filter(id => this.touchingEnv(id)).length; }
+  standing() {
+    if (this.stood.step !== this.steps) this.stood = { step: this.steps, n: [...this.bodies.keys()].filter(id => this.touchingEnv(id)).length };
+    return this.stood.n;
+  }
 
   private checkFailure() {
     const F = this.agent.failure, p = this.rootPos();
@@ -919,7 +923,6 @@ export class Sim {
     }
   }
 
-  survived = false;
   private finish(outcome: string, success: boolean, survived = false) {
     this.done = true; this.outcome = outcome; this.success = success; this.survived = survived;
     if (!survived) this.events.push({ kind: 'failure', p: this.rootPos() });

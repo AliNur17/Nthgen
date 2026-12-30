@@ -65,8 +65,8 @@ export function sensorLabels(a: AgentDef): string[] {
 
 /** The collision layer of the scored agent. */
 export const AGENT_LAYER = 15;
-/** The other agents that take part in a run of `a`. */
-export const takingPart = (p: Project, a: AgentDef) => p.agents.filter(x => x !== a && x.joins && x.joints.length);
+/** The other agents that take part in a run of `a`; hidden ones stay out, as hidden objects do. */
+export const takingPart = (p: Project, a: AgentDef) => p.agents.filter(x => x !== a && x.joins && x.visible && x.joints.length);
 /** The collision layers left for them: those that no object is on. Agents of one body share the first; each one with several bodies needs one of the rest, or else it passes through others of its kind. */
 export const spareLayers = (p: Project) => Array.from({ length: AGENT_LAYER - 1 }, (_, i) => AGENT_LAYER - 1 - i).filter(l => !p.objects.some(o => o.mesh && o.physics.layer === l));
 

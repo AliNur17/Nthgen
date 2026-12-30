@@ -39,6 +39,9 @@ export function newObject(type: SceneObject['type'], name: string, p: Vec3 = [0,
 
 /** How finely a shape is made unless something else is chosen. */
 export const segmentsOf = (kind: PrimitiveKind) => (kind === 'roundedBox' ? 3 : kind === 'stairs' ? 5 : kind === 'terrain' ? 24 : kind === 'rock' ? 1 : ['cube', 'plane', 'ramp', 'gap'].includes(kind) ? 1 : 16);
+/** Shapes of which there are many: `seed` says which one. */
+export const MAX_SEED = 9999;
+export const hasSeed = (kind: PrimitiveKind) => kind === 'terrain' || kind === 'rock';
 export const SHAPE_NAMES: Record<PrimitiveKind, string> = { cube: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', plane: 'Plane', roundedBox: 'Rounded box', ramp: 'Ramp', stairs: 'Stairs', gap: 'Gap', terrain: 'Rough ground', rock: 'Rock' };
 /** Size of a new shape. Ramps and stairs go up, and a gap is crossed, along +X: the way the agents of the templates walk. */
 const START: Partial<Record<PrimitiveKind, Vec3>> = { plane: [4, 0, 4], ramp: [2, 0.5, 2], stairs: [2, 1, 2], gap: [4.5, 0.5, 2], terrain: [6, 0.4, 6], rock: [0.5, 0.35, 0.5] };
@@ -58,8 +61,10 @@ export const zoneColors: Record<ZoneRole, string> = {
 /** A steady breeze along +X, for new wind zones. */
 export const defaultAir = (): AirProps => ({ wind: [4, 0, 0], gust: 0, period: 4, turbulence: 0, scale: 4, dust: 0, color: '#c9a777' });
 
+/** What the role of a zone is called. */
+export const roleName = (role: ZoneRole) => (role === 'air' ? 'wind' : role);
 export function newZone(role: ZoneRole, p: Vec3 = [0, 0, 0], shape: ZoneProps['shape'] = 'box', points: Vec3[] = []): SceneObject {
-  const o = newObject('zone', role[0].toUpperCase() + role.slice(1), p);
+  const o = newObject('zone', roleName(role)[0].toUpperCase() + roleName(role).slice(1), p);
   o.collection = 'Objectives';
   o.material.color = zoneColors[role];
   o.material.opacity = 0.35;

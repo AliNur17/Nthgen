@@ -59,7 +59,7 @@ export const namesIn = (src: string) => [...new Set(src.match(/[A-Za-z_]\w*/g))]
 export const FORMULA_VARS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'speed', 'height', 'upright', 'energy', 't', 'dt', 'dist', 'progress', 'contacts', 'collisions'];
 /** What a rule can also ask about its measured body and its target. Worked out only when a formula names it. */
 export const RULE_VARS: Record<string, string> = {
-  gap: 'meters from the measured body to the surface of the target', touch: '1 while the measured body (or, if none is chosen, any body) touches the target',
+  gap: 'meters from the measured body to the surface of the target', touch: '1 while the measured body (or, if none is chosen, any body) touches the target (without one: anything, the floor too)',
   held: '1 while two or more bodies of the agent touch the target and nothing else does', lift: 'meters the target has risen since the start',
   targetHeight: 'height of the middle of the target', targetSpeed: 'speed of the target in m/s', spin: 'how fast the measured body turns, in rad/s',
   turnX: 'full turns the measured body has made about its own X axis since the start', turnY: 'the same about its Y axis', turnZ: 'the same about its Z axis',

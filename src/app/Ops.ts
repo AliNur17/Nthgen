@@ -1,7 +1,7 @@
 // Document operations: every user edit goes through here (one undo step each, errors surface as toasts).
 import { store, type Sel } from './Store';
 import type { AgentDef, LightKind, PrimitiveKind, Project, SceneObject, Vec3, ZoneRole, SensorDef, ActionDef, RewardRule, MeshData } from '../model/types';
-import { aimRotation, layPath, LIGHT_KINDS, newAction, newAgent, newEmitter, newJoint, newObject, newPrimitive, newReward, newSensor, newZone, zoneColors, startSize } from '../model/defaults';
+import { aimRotation, layPath, LIGHT_KINDS, newAction, newAgent, newEmitter, newJoint, newObject, newPrimitive, newReward, newSensor, newZone, roleName, zoneColors, startSize } from '../model/defaults';
 import { agentFromObject, cloneAgent, deleteJoint, descendants, duplicateBranch, forwardKinematics, jointById, linkObject, reparent, rootOf } from '../skeleton/Skeleton';
 import { dofLabel, undrivenDofs } from '../agents/AgentIO';
 import { toast } from '../ui/dom';
@@ -9,8 +9,8 @@ import { bounds, prismFromPolygon, wallFromPolyline } from '../geometry/MeshData
 import { setPlace } from '../animation/Timeline';
 import { hazardBox } from '../scene/SceneUtil';
 import { quat, v3 } from '../util/math';
-import { copyBranch, freePlace, moveUnder, releaseChildren, tops } from '../scene/Tree';
-import { aligned, boxOf, fall, posed, rowOf, shifted, spaced, type Axis, type Moves } from '../scene/Arrange';
+import { copyBranch, forget, freePlace, moveUnder, releaseChildren, tops } from '../scene/Tree';
+import { aligned, boxOf, fall, posed, rowOf, scatterOf, shifted, spaced, type Axis, type Moves, type Scatter } from '../scene/Arrange';
 import type { ImportedPart } from '../persistence/ModelImport';
 import { unpack } from '../persistence/Library';
 import { emitterDefaults } from '../model/defaults';
@@ -63,7 +63,7 @@ export const addLight = (kind: LightKind) => {
   return addObj(o, `Add ${name.toLowerCase()}`);
 };
 export const addCamera = (at: Vec3 = [6, 3, 6]) => { const o = newObject('camera', 'Camera', at); o.transform.r = [-15, 45, 0]; return addObj(o, 'Add camera'); };
-export const addZone = (role: ZoneRole, at: Vec3, size: Vec3 = [2, 1, 2]) => { const z = newZone(role, [at[0], size[1] / 2, at[2]]); z.transform.s = size; if (role === 'path') layPath(z); return addObj(z, `Add ${role} zone`); };
+export const addZone = (role: ZoneRole, at: Vec3, size: Vec3 = [2, 1, 2]) => { const z = newZone(role, [at[0], size[1] / 2, at[2]]); z.transform.s = size; if (role === 'path') layPath(z); return addObj(z, `Add ${roleName(role)} zone`); };
 /** Add imported parts as separate objects in one collection, keeping their relative placement; the model lands on the ground at `at`. */
 export function importParts(name: string, parts: ImportedPart[], at: Vec3) {
   const all = bounds(parts.flatMap(pt => pt.mesh.V)); at = freePlace(p(), at, [0, 1, 2].map(i => all.max[i] - all.min[i]) as Vec3);
@@ -161,6 +161,7 @@ export function deleteSelection() {
   const locked = sel.filter(isLocked);
   if (locked.length === sel.length) { toast('The selection is locked. Unlock it in the Scene panel to delete.', 'warn'); return; }
   store.commit(`Delete ${sel.length - locked.length} item(s)`, pr => {
+    const all = () => new Set([...pr.objects, ...pr.agents, ...pr.agents.flatMap(a => a.joints), ...pr.rewards].map(x => x.id)), before = all();
     for (const s of sel) {
       if (isLocked(s)) continue;
       if (s.kind === 'object') {
@@ -177,10 +178,7 @@ export function deleteSelection() {
       else if (s.kind === 'range') { pr.animation.ranges = pr.animation.ranges.filter(r => r.id !== s.id); for (const o of pr.objects) if (o.rangeId === s.id) o.rangeId = null; for (const r of pr.rewards) if (r.rangeId === s.id) r.rangeId = null; for (const a of pr.agents) for (const j of a.joints) if (j.rangeId === s.id) j.rangeId = null; }
       else if (s.kind === 'marker') pr.animation.markers = pr.animation.markers.filter(m => m.id !== s.id);
     }
-    // what counted a body that is gone counts the root again
-    const gone = (id: string | null | undefined) => !!id && id !== 'any' && !pr.agents.some(a => jointById(a, id));
-    for (const o of pr.objects) if (gone(o.zone?.body)) o.zone!.body = null;
-    for (const r of pr.rewards) if (gone(r.jointId)) r.jointId = null;
+    const left = all(); forget(pr, new Set([...before].filter(id => !left.has(id))));
   });
   store.select(null);
 }
@@ -214,6 +212,14 @@ export function copyRow(n: number, k: Axis, dir: 1 | -1, gap: number) {
   const made = rowOf(posed(p(), store.frame), ids, n, k, dir, gap), inside = new Set(made.map(o => o.id));
   store.commit(`Row of ${n}`, pr => { pr.objects.push(...made); });
   store.selection = [...ids, ...made.filter(o => !o.parentId || !inside.has(o.parentId)).map(o => o.id)].map(id => ({ kind: 'object', id })); store.emit('selection');
+}
+
+/** Copies of the selected objects all over an area around them, in a group of their own. The copies are selected afterwards, so that what they have in common can be set at once. */
+export function scatterSelection(how: Scatter) {
+  const ids = loose(); if (!ids.length) return;
+  const made = scatterOf(posed(p(), store.frame), ids, how);
+  store.commit(`Scatter ${how.n} copies`, pr => { pr.objects.push(...made); });
+  store.selection = made.filter(o => o.parentId === made[0].id).map(o => ({ kind: 'object', id: o.id })); store.emit('selection');
 }
 
 /** Put copies from the library into the scene, where there is room for them, and select them. */
