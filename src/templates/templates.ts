@@ -10,13 +10,14 @@ import type { TemplateInfo } from './helpers';
 import { obstacles } from './obstacles';
 import { quadrupedWalker } from './quadruped';
 import { reacher } from './reacher';
+import { strategyBoard } from './strategy-board';
 
 export type { TemplateInfo };
 
 export const TEMPLATES: TemplateInfo[] = [
   // 1 pick-and-lift.ts
   // 2 rough-climb.ts
-  // 3 strategy-board.ts
+  strategyBoard,
   // 4 city-wind.ts
   // 5 sandstorm.ts
   // 6 ramp-flip.ts
