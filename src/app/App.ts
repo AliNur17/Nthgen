@@ -474,6 +474,7 @@ export class App {
   private groundTarget(): Vec3 { const t = this.vp.controls.target; const g = store.prefs.snap ? store.prefs.gridSize : 0; const s = (v: number) => (g ? Math.round(v / g) * g : v); return [s(t.x), 0, s(t.z)]; }
 
   private registerCommands() {
+    const inView = () => store.mode !== 'project' && store.mode !== 'analyze'; // Home and Analyze cover the scene: what nobody sees must not be deleted
     const c = this.cmds, edit = () => !!store.meshSel, notEdit = () => !store.meshSel;
     const tool = (id: ToolId, label: string, keys?: string, enabled?: () => boolean): Command => ({ id: 'tool.' + id, label, group: 'Tools', keys, run: () => { if (store.mode === 'project' || store.mode === 'analyze') store.setMode('build'); this.tools.setTool(id); }, enabled: PRECISE.includes(id) ? () => !isPhone() && (!enabled || enabled()) : enabled });
     const add = (k: PrimitiveKind, label: string): Command => ({ id: 'add.' + k, label: `Add ${label}`, group: 'Add', run: () => { if (store.mode === 'project' || store.mode === 'analyze') store.setMode('build'); Ops.addPrimitive(k, this.groundTarget()); store.check('changeObject'); } });
@@ -499,12 +500,12 @@ export class App {
       { id: 'edit.undo', label: 'Undo', group: 'Edit', keys: 'Ctrl+Z', run: () => { const l = store.undo(); if (l) toast(`Undid: ${l}`, 'info', 1500); }, enabled: () => store.canUndo() },
       { id: 'edit.redo', label: 'Redo', group: 'Edit', keys: 'Ctrl+Y / Ctrl+Shift+Z', run: () => { const l = store.redo(); if (l) toast(`Redid: ${l}`, 'info', 1500); }, enabled: () => store.canRedo() },
       { id: 'edit.history', label: 'Undo history…', group: 'Edit', run: () => this.historyMenu() },
-      { id: 'edit.delete', label: 'Delete selection', group: 'Edit', keys: 'X / Delete', run: Ops.deleteSelection, enabled: () => store.selection.length > 0 },
-      { id: 'edit.duplicate', label: 'Duplicate selection', group: 'Edit', keys: 'Shift+D', run: Ops.duplicateSelection, enabled: () => store.selection.length > 0 },
+      { id: 'edit.delete', label: 'Delete selection', group: 'Edit', keys: 'X / Delete', run: Ops.deleteSelection, enabled: () => inView() && store.selection.length > 0 },
+      { id: 'edit.duplicate', label: 'Duplicate selection', group: 'Edit', keys: 'Shift+D', run: Ops.duplicateSelection, enabled: () => inView() && store.selection.length > 0 },
       { id: 'edit.selectAll', label: 'Select all', group: 'Edit', keys: 'A', run: () => { const p = store.project; store.selection = [...p.objects.filter(o => !o.locked).map(o => ({ kind: 'object' as const, id: o.id })), ...p.agents.map(a => ({ kind: 'agent' as const, id: a.id }))]; store.emit('selection'); }, enabled: notEdit },
       { id: 'edit.deselect', label: 'Deselect all', group: 'Edit', keys: 'Alt+A', run: () => store.select(null) },
       { id: 'edit.group', label: 'Group selected objects', group: 'Edit', keys: 'Ctrl+G', run: groupSelection },
-      { id: 'edit.hide', label: 'Hide selected', group: 'Edit', keys: 'H', run: () => store.commit('Hide', () => { for (const s of store.selection) { const o = s.kind === 'object' ? Ops.objectOf(s.id) : s.kind === 'agent' ? Ops.agentOf(s.id) : null; if (o) o.visible = false; } }), enabled: () => store.selection.length > 0 && notEdit() },
+      { id: 'edit.hide', label: 'Hide selected', group: 'Edit', keys: 'H', run: () => store.commit('Hide', () => { for (const s of store.selection) { const o = s.kind === 'object' ? Ops.objectOf(s.id) : s.kind === 'agent' ? Ops.agentOf(s.id) : null; if (o) o.visible = false; } }), enabled: () => inView() && store.selection.length > 0 && notEdit() },
       { id: 'library.save', label: 'Save selection to library…', group: 'Edit', run: () => { void saveToLibrary(); }, enabled: () => canKeep() && notEdit() },
       { id: 'library.open', label: 'Add from library…', group: 'Add', run: () => { if (store.mode === 'project' || store.mode === 'analyze') store.setMode('build'); void openLibrary((p, w, h) => this.vp.thumbnail(p, w, h), () => this.groundTarget()); }, enabled: notEdit },
       { id: 'arrange.drop', label: 'Drop to ground', group: 'Arrange', run: Ops.dropSelection, enabled: () => Ops.arrangeable() > 0 && notEdit() },
