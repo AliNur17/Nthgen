@@ -6,6 +6,7 @@ import { controllable, dofCount, jointDofs, leafJoints } from '../agents/AgentIO
 import { edgeDistance, isShown, worldTransform } from '../scene/SceneUtil';
 import type { AgentDef, JointDef, Project, RewardRule, SensorDef, Vec3 } from '../model/types';
 import { DEG, clamp, quat, v3, type Quat } from '../util/math';
+import { airflow } from './Air';
 import { Sim } from './Sim';
 
 /** A line, an arrow or a point in the scene that belongs to a sensor or a rule. */
@@ -86,10 +87,11 @@ function boundary(sim: Sim, p: Vec3): Vec3 | null {
   }
   return best;
 }
+const nameOf = (sim: Sim, id: string) => (id === 'ground' ? 'the ground' : `“${[...sim.project.objects, ...sim.project.agents].find(x => x.id === id)?.name ?? ''}”`);
 const touches = (sim: Sim, of: string, ids: string[]): Mark[] => ids.flatMap(id => { const c = sim.contacts(id); return c.length ? c.map(x => ({ of, from: x.p, on: true })) : [{ of, from: sim.bodyPos(id) }]; });
 function bumps(sim: Sim, of: string): Mark[] {
-  const hit = [...sim.bodies.keys()].flatMap(id => sim.contacts(id)).filter(c => c.on !== 'ground'), names = [...new Set(hit.map(c => sim.project.objects.find(o => o.id === c.on)?.name ?? ''))];
-  return hit.length ? hit.map((c, i) => ({ of, from: c.p, on: true, text: i ? undefined : `touches ${names.map(n => `“${n}”`).join(', ')}` })) : [{ of, from: sim.rootPos(), text: 'touches no object', quiet: true }];
+  const hit = [...sim.bodies.keys()].flatMap(id => sim.contacts(id)).filter(c => c.on !== 'ground'), names = [...new Set(hit.map(c => nameOf(sim, c.on)))];
+  return hit.length ? hit.map((c, i) => ({ of, from: c.p, on: true, text: i ? undefined : `touches ${names.join(', ')}` })) : [{ of, from: sim.rootPos(), text: 'touches no object', quiet: true }];
 }
 const speed = (of: string, p: Vec3, v: Vec3, text: string): Mark[] => [{ of, from: p, to: v3.add(p, v3.mul(v, Math.min(0.3, 1.5 / (v3.len(v) || 1)))), arrow: true, on: true, text }];
 
@@ -122,19 +124,27 @@ export function sensorMarks(sim: Sim, s: SensorDef): Mark[] {
     case 'boundaryProximity': return lineTo(of, p, boundary(sim, p), true, d => `${num(d)} m to the edge`, 'no boundary');
     case 'timeRemaining': { const left = clamp(1 - sim.t / sim.T, 0, 1); return left > 1e-6 ? arc(of, root, up, [SIZE, 0, 0], 0, left * 2 * Math.PI, { on: true, quiet: true }).map((m, i) => (i ? m : { ...m, text: `${num(sim.T - sim.t, 1)} s left` })) : [{ of, from: root, text: '0.0 s left', quiet: true }]; }
     case 'clock': { const ph = (2 * Math.PI * sim.t) / Math.max(0.05, s.range); return [...arc(of, root, up, [SIZE, 0, 0], 0, 2 * Math.PI, { quiet: true }), { of, from: root, to: at(root, up, [SIZE, 0, 0], ph), arrow: true, on: true, quiet: true, text: `wave ${num(Math.sin(ph))}` }]; }
-    default: return [];
+    case 'angularVelocity': { const w = sim.bodySpin(s.jointId); return v3.len(w) < 0.01 ? [{ of, from: p, text: '0.00 rad/s', quiet: true }] : speed(of, p, w, `${num(v3.len(w))} rad/s`); } // the axis it turns about
+    case 'relativePosition': return lineTo(of, p, sim.targetPoint(s.targetId, p), true, d => `${num(d)} m`, 'no target');
+    case 'touch': {
+      const hit = sim.touching(s.jointId, s.targetId), names = [...new Set(hit.map(c => nameOf(sim, c.on)))];
+      return hit.length ? hit.map((c, i) => ({ of, from: c.p, on: true, text: i ? undefined : `touches ${names.join(', ')}` })) : [{ of, from: p, text: 'touches nothing it looks for', quiet: true }];
+    }
+    case 'airflow': { const v = airflow(sim, s.jointId), n = v3.len(v); return [{ of, from: v3.sub(p, v3.mul(v, Math.min(0.1, 1.5 / (n || 1)))), to: p, arrow: true, on: n > 0.01, text: `${num(n)} m/s of air` }]; } // it blows against the body
   }
 }
 
 /** What a rule looks at, with what it has paid so far and what it pays per second. */
 export function ruleMarks(sim: Sim, r: RewardRule, perSecond?: number): Mark[] {
   const of = r.id, p = sim.bodyPos(r.jointId), q = sim.bodyQuat(r.jointId), root = sim.rootPos(), name = sim.names.get(r.id) ?? r.name, total = sim.breakdown[name] ?? 0;
-  const aim = r.type === 'targetDistance' || (r.type === 'pathProgress' && r.targetId) ? sim.target(r.targetId)?.name : undefined, way = aim ? `, to ${aim}` : r.type === 'velocity' && r.axis !== 'forward' ? `, along ${r.axis.toUpperCase()}` : '';
-  const says = `${name}: ${signed(total)}${perSecond === undefined ? '' : ` (${signed(perSecond)} per s)`}${way}`;
+  const aimed = r.type === 'targetDistance' || (['pathProgress', 'formula', 'condition'].includes(r.type) && !!r.targetId), aim = aimed ? sim.target(r.targetId, p)?.name : undefined, way = aim ? `, to ${aim}` : r.type === 'velocity' && r.axis !== 'forward' ? `, along ${r.axis.toUpperCase()}` : '';
+  const stage = r.after && !sim.met.has(r.after) ? sim.project.rewards.find(x => x.id === r.after) : null, held = r.type === 'condition' ? sim.lasting(r.id) : 0;
+  const state = stage ? `, waits for “${stage.name}”` : r.type !== 'condition' && r.type !== 'contact' ? '' : sim.met.has(r.id) ? ', met' : held > 0 && r.hold ? `, held ${num(held, 1)} of ${num(r.hold, 1)} s` : r.type === 'condition' ? ', not met yet' : ', no touch yet';
+  const says = `${name}: ${signed(total)}${perSecond === undefined ? '' : ` (${signed(perSecond)} per s)`}${way}${state}`;
   const zone = (role: string) => { const z = sim.zones.filter(x => x.o.zone!.role === role).map(x => x.tf.p).sort((a, b) => v3.dist(a, p) - v3.dist(b, p))[0]; return z ?? null; };
   const marks = ((): Mark[] => {
     switch (r.type) {
-      case 'targetDistance': return lineTo(of, p, sim.targetPoint(r.targetId), !!r.height, () => '', '');
+      case 'targetDistance': return lineTo(of, p, sim.targetPoint(r.targetId, p), !!r.height, () => '', '');
       case 'goalEnter': case 'completionTime': return lineTo(of, p, sim.targetPoint(null) ?? zone('path'), true, () => '', '');
       case 'pathProgress': return lineTo(of, p, sim.targetPoint(r.targetId), true, () => '', '');
       case 'hazardTouch': return lineTo(of, p, zone('hazard'), true, () => '', '').map(m => ({ ...m, quiet: true }));
@@ -143,11 +153,19 @@ export function ruleMarks(sim: Sim, r: RewardRule, perSecond?: number): Mark[] {
       case 'upright': return [{ of, from: p, to: v3.add(p, v3.mul(quat.rotate(q, [0, 1, 0]), SIZE)), arrow: true, on: true, quiet: true }];
       case 'groundContact': return touches(sim, of, r.jointId ? [r.jointId] : [...sim.bodies.keys()]).map(m => ({ ...m, quiet: true }));
       case 'collisionCount': return bumps(sim, of);
+      case 'contact': {
+        const hit = sim.touching(r.jointId, r.targetId).filter(c => c.on !== 'ground'); if (hit.length) return hit.map(c => ({ of, from: c.p, on: true }));
+        return r.targetId ? lineTo(of, p, sim.nearestPoint(r.targetId, p), true, () => '', '').map(m => ({ ...m, on: false })) : [{ of, from: p, quiet: true }];
+      }
+      case 'formula': case 'condition': return r.targetId ? lineTo(of, r.jointId ? p : root, sim.targetPoint(r.targetId, p), true, () => '', '').map(m => ({ ...m, on: held > 0 })) : [{ of, from: p, quiet: true, on: held > 0 }];
       default: return [{ of, from: root, quiet: true }];
     }
   })();
-  return marks.map((m, i) => ({ ...m, text: i ? undefined : says, low: (perSecond ?? 0) < -0.005 }));
+  return marks.map((m, i) => ({ ...m, on: m.on && !stage, text: i ? undefined : says, low: (perSecond ?? 0) < -0.005 }));
 }
+
+/** Where every body of a run is, of all agents that take part. */
+export const allBodies = (sim: Sim) => { const out = sim.transforms(); for (const o of sim.others) for (const [id, t] of o.transforms()) out.set(id, t); return out; };
 
 /** The moment a simulation is at. `before`: an earlier one, to say what each rule pays per second. */
 export function momentOf(sim: Sim, before?: Moment | null): Moment {
@@ -155,20 +173,20 @@ export function momentOf(sim: Sim, before?: Moment | null): Moment {
   return {
     t: sim.t, reward: sim.reward, breakdown: { ...sim.breakdown }, outcome: sim.outcome,
     sensors: [...sim.sensorValues], actions: [...sim.actionValues], joints: jointDofs(sim.agent.joints.filter(j => j.parentId)).map(({ j, dof }) => sim.jointAngle(j.id, dof)),
-    root: sim.rootPos(), bodies: sim.transforms(), env: sim.envTransforms(), gone: [...sim.gone],
+    root: sim.rootPos(), bodies: allBodies(sim), env: sim.envTransforms(), gone: [...sim.gone],
     marks: [...sim.agent.sensors.filter(s => s.enabled).flatMap(s => sensorMarks(sim, s)), ...sim.project.rewards.filter(r => r.enabled).flatMap(r => ruleMarks(sim, r, rate(r.id)))],
   };
 }
 
 /** A shape that physics uses, as it lies in its body; for things that never move, in the world. */
-export interface Shape { body: string | null; kind: 'agent' | 'static' | 'dynamic' | 'kinematic'; form: 'ball' | 'box' | 'capsule' | 'cylinder' | 'cone' | 'mesh'; size: Vec3; vertices?: Float32Array; indices?: Uint32Array; pose: Pose }
+export interface Shape { /** The object or agent it belongs to. */ of: string; body: string | null; kind: 'agent' | 'static' | 'dynamic' | 'kinematic'; form: 'ball' | 'box' | 'capsule' | 'cylinder' | 'cone' | 'mesh'; size: Vec3; vertices?: Float32Array; indices?: Uint32Array; pose: Pose }
 /** Mass of a body of an agent, and where its middle lies in the body. */
 export interface Mass { agent: string; body: string; mass: number; com: Vec3 }
 export interface PhysicsView { shapes: Shape[]; masses: Mass[] }
 
-function shapeOf(c: RAPIER.Collider, kind: Shape['kind'], body: string | null): Shape | null {
+function shapeOf(c: RAPIER.Collider, kind: Shape['kind'], of: string, body: string | null): Shape | null {
   const t = body ? c.translationWrtParent()! : c.translation(), r = body ? c.rotationWrtParent()! : c.rotation(), type = c.shapeType(), T = RAPIER.ShapeType;
-  const make = (form: Shape['form'], size: Vec3, more: Partial<Shape> = {}): Shape => ({ body, kind, form, size, pose: { p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w] }, ...more });
+  const make = (form: Shape['form'], size: Vec3, more: Partial<Shape> = {}): Shape => ({ of, body, kind, form, size, pose: { p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w] }, ...more });
   if (type === T.Ball) return make('ball', [c.radius(), 0, 0]);
   if (type === T.Cuboid) { const e = c.halfExtents()!; return make('box', [e.x * 2, e.y * 2, e.z * 2]); }
   if (type === T.Capsule || type === T.Cylinder || type === T.Cone) return make(type === T.Capsule ? 'capsule' : type === T.Cylinder ? 'cylinder' : 'cone', [c.radius(), c.halfHeight() * 2, 0]);
@@ -182,15 +200,15 @@ export function physicsView(sim: Sim): PhysicsView {
   const shapes: Shape[] = [];
   sim.world.forEachCollider(c => {
     const who = sim.colliderOwner.get(c.handle); if (!who || who.kind === 'ground') return;
-    const s = who.kind === 'agent' ? shapeOf(c, 'agent', who.id) : shapeOf(c, sim.project.objects.find(o => o.id === who.id)!.physics.body as Shape['kind'], sim.envBodies.has(who.id) ? who.id : null);
+    const s = who.kind === 'agent' ? shapeOf(c, 'agent', who.agent!, who.id) : shapeOf(c, sim.project.objects.find(o => o.id === who.id)!.physics.body as Shape['kind'], who.id, sim.envBodies.has(who.id) ? who.id : null);
     if (s) shapes.push(s);
   });
-  return { shapes, masses: [...sim.bodies].map(([id, b]) => massOf(sim.agent.id, id, b)) };
+  return { shapes, masses: [sim, ...sim.others].flatMap(s => [...s.bodies].map(([id, b]) => massOf(s.agent.id, id, b))) };
 }
 /** The same for a project at rest, with all its agents. What physics cannot use is left out; the warnings name it. */
 export function plannedView(p: Project): PhysicsView {
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 }), out: PhysicsView = { shapes: [], masses: [] }, bodies: [string, string, RAPIER.RigidBody][] = [];
-  const add = (cd: RAPIER.ColliderDesc, b: RAPIER.RigidBody, kind: Shape['kind'], id: string) => { const s = shapeOf(world.createCollider(cd, b), kind, id); if (s) out.shapes.push(s); };
+  const add = (cd: RAPIER.ColliderDesc, b: RAPIER.RigidBody, kind: Shape['kind'], of: string, id = of) => { const s = shapeOf(world.createCollider(cd, b), kind, of, id); if (s) out.shapes.push(s); };
   for (const o of p.objects) {
     if (o.type !== 'mesh' || !o.mesh || o.physics.body === 'none' || o.physics.collider === 'none' || !isShown(p, o)) continue;
     const { s } = worldTransform(p, o); if (!s.every(k => k && Number.isFinite(k))) continue;
@@ -198,7 +216,7 @@ export function plannedView(p: Project): PhysicsView {
   }
   for (const a of p.agents) if (a.visible) for (const j of a.joints) {
     const b = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()), parts = a.parts.filter(x => x.jointId === j.id);
-    try { for (const cd of parts.length ? parts.map(Sim.partCollider) : [Sim.defaultCollider(a, j)]) add(cd, b, 'agent', j.id); } catch { /* no usable shape */ }
+    try { for (const cd of parts.length ? parts.map(Sim.partCollider) : [Sim.defaultCollider(a, j)]) add(cd, b, 'agent', a.id, j.id); } catch { /* no usable shape */ }
     bodies.push([a.id, j.id, b]);
   }
   world.timestep = 0; world.step(); // works out the masses

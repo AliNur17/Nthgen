@@ -1,6 +1,7 @@
 // What was different between training runs: their settings, and the projects they were trained in.
-import type { GenerationStats, Project, TrainingConfig } from '../model/types';
+import type { AgentDef, GenerationStats, Project, TrainingConfig } from '../model/types';
 import { words } from '../persistence/check';
+import { teamsOf } from '../agents/Setup';
 
 /** A run to compare. `project` is null when no copy of it was kept. */
 export interface Compared { config: TrainingConfig; simulation?: number; project: Project | null }
@@ -8,10 +9,12 @@ export interface Compared { config: TrainingConfig; simulation?: number; project
 export interface Difference { what: string; values: string[] }
 
 const ALGORITHMS = { ga: 'Genetic algorithm', es: 'Evolution strategy', neat: 'NEAT-style', rl: 'Reinforcement learning' };
-const LABELS: Record<string, string> = { value: 'weight', solverIterations: 'physics quality', physicsHz: 'physics rate' };
+const LABELS: Record<string, string> = { value: 'weight', solverIterations: 'physics quality', physicsHz: 'physics rate',
+  hold: 'hold time', ends: 'ends the attempt', take: 'takes it out', after: 'only after', change: 'pays for changes', local: 'body’s own axes', joins: 'joins the run', move: 'place' };
 const label = (k: string) => LABELS[k] ?? words(k).replace(/ ids?$/, '');
 /** These say nothing about how a run goes. */
-const SKIP = new Set(['id', 'name', 'meta', 'color', 'material', 'locked', 'debug', 'collection', 'emitter', 'light', 'savedBrain']);
+const SKIP = new Set(['id', 'name', 'meta', 'color', 'material', 'locked', 'debug', 'collection', 'emitter', 'light', 'savedBrain', 'track']);
+const GROUPS: Record<string, string> = { spawn: 'start', vary: 'varying' };
 const OPAQUE = '\0'; // marks a value too long to show; what differs is then called version A, B, …
 
 interface Fact { what: string; value: string; /** What is compared: a thing that was only given another name is still the same thing. */ raw: string; /** Key of the thing this belongs to. */ of?: string }
@@ -46,24 +49,32 @@ function training(c: TrainingConfig, simulation: number, agent?: string): Facts 
 function setup(p: Project, agentId: string | null): Facts {
   const out: Facts = new Map(), a = p.agents.find(x => x.id === agentId) ?? p.agents[0];
   const names = new Map<string, string>();
-  for (const list of [p.objects, p.agents, p.animation.ranges, ...p.agents.flatMap(x => [x.joints, x.parts, x.sensors, x.actions])]) for (const x of list) names.set(x.id, x.name);
+  for (const t of teamsOf(p)) names.set(`team:${t}`, `Team ${t}`);
+  for (const list of [p.objects, p.agents, p.rewards, p.animation.ranges, ...p.agents.flatMap(x => [x.joints, x.parts, x.sensors, x.actions])]) for (const x of list) names.set(x.id, x.name);
   const fields = (key: string, what: string, v: object, of?: string, prefix = '') => {
     for (const [k, x] of Object.entries(v)) {
       if (x === undefined || SKIP.has(k)) continue;
       const nested = x !== null && typeof x === 'object' && !Array.isArray(x) && k !== 'mesh', name = prefix ? `${prefix} ${label(k)}` : label(k);
-      if (nested) fields(`${key}/${k}`, what, x, of, k === 'spawn' ? 'start' : ''); else out.set(`${key}/${k}`, fact(`${what}: ${name}`, x, names, of));
+      if (nested) fields(`${key}/${k}`, what, x, of, GROUPS[k] ?? ''); else out.set(`${key}/${k}`, fact(`${what}: ${name}`, x, names, of));
     }
   };
-  const things = (kind: string, list: { id: string; name: string }[]) => { for (const x of list) { const key = `${kind}/${x.id}`, what = `${kind} “${x.name}”`; out.set(key, fact(what, 'there')); fields(key, what, x, key); } };
+  const things = (kind: string, list: { id: string; name: string }[], owner?: AgentDef) => { for (const x of list) { const key = `${kind}/${x.id}`, what = `${kind} “${x.name}”${owner ? ` of “${owner.name}”` : ''}`; out.set(key, fact(what, 'there', names, owner && `Agent/${owner.id}`)); fields(key, what, x, key); } };
   const { gravity, physicsHz, solverIterations, groundFriction, ground, air } = p.settings;
   for (const [what, v] of [['Gravity', gravity], ['Physics rate', physicsHz], ['Physics quality', solverIterations], ['Ground plane', ground], ['Ground friction', groundFriction]] as const) out.set(what, fact(what, v));
   if (air) fields('Air', 'Air', air);
   things('Rule', p.rewards);
   if (a) {
-    const { joints, parts, sensors, actions, visible: _, ...rest } = a;
+    const { joints, parts, sensors, actions, visible: _, joins: __, ...rest } = a;
     out.set('start', fact('Starts from', a.savedBrain ? a.savedBrain.conns.map(c => [c.from, c.to, c.w, c.on]) : 'random brains'));
     fields('Agent', 'Agent', rest);
     things('Joint', joints); things('Body', parts); things('Sensor', sensors); things('Action', actions);
+  }
+  // agents that join the run are part of what the brain has to deal with
+  for (const g of p.agents) if (g !== a && g.joins) {
+    const { joints, parts, sensors, actions, visible: _, ...rest } = g, key = `Agent/${g.id}`; things('Agent', [rest]);
+    if (g.joins === 'brain') out.set(`${key}/brain`, fact(`Agent “${g.name}”: brain`, g.savedBrain ? g.savedBrain.conns.map(c => [c.from, c.to, c.w, c.on]) : 'none', names, key));
+    if (g.joins !== 'still') things('Sensor', sensors, g);
+    things('Joint', joints, g); things('Body', parts, g); things('Action', actions, g);
   }
   things('Object', p.objects.filter(o => !['light', 'emitter', 'camera'].includes(o.type)));
   if (p.animation.tracks.length) out.set('Animation', fact('Animation', [p.animation.fps, p.animation.tracks, p.animation.ranges]));
@@ -79,7 +90,7 @@ export function differences(runs: Compared[]): Difference[] {
     for (const key of keys) {
       const got = facts.map(f => f?.get(key)), first = got.find(x => x)!, known = facts.map((f, i) => ({ f, x: got[i] })).filter(k => k.f);
       if (first.of && known.some(k => !k.f!.has(first.of!))) continue; // the thing itself is missing in one: that is said once
-      const onOff = got.some(x => x?.value === 'on' || x?.value === 'off'), gone = key.split('/').length === 2 && !first.of ? 'not there' : onOff ? 'off' : 'none';
+      const onOff = got.some(x => x?.value === 'on' || x?.value === 'off'), gone = got.some(x => x?.value === 'there') ? 'not there' : onOff ? 'off' : 'none';
       const values = facts.map((f, i) => (!f ? 'not known' : got[i]?.value ?? gone));
       if (new Set(got.flatMap((x, i) => (facts[i] ? [x?.raw ?? gone] : []))).size < 2) continue;
       const versions = [...new Set(values.filter(v => v.startsWith(OPAQUE)))];

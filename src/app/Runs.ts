@@ -67,7 +67,7 @@ export async function scoreAgain(run: SavedRun) {
   const shape = brainShape(a), bad = misfit(run.champion, shape.inputs, shape.outputs);
   if (bad?.fatal) throw new Error(`This run cannot be scored again: ${bad.text}`);
   await initPhysics();
-  const { fitness } = evaluate(p, a.id, run.champion, championSeed(run), spawnJitter(a, run.config));
+  const { fitness } = evaluate(p, a.id, run.champion, championSeed(run), spawnJitter(a, run.config), run.config.attempts);
   run.again = [...(run.again ?? []).filter(s => s.simulation !== SIMULATION), { simulation: SIMULATION, fitness, at: Date.now() }];
   await write(run);
   return fitness;

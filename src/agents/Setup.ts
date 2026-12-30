@@ -1,10 +1,11 @@
 // One check of whether an agent is ready: what stops a preview or a training, and what will probably not do what was meant.
 // The panels, the status bar, previews and training all ask here, so they always say the same. A fault that can be repaired
 // in one step brings the repair along; it changes the project and is meant to run inside a commit.
-import type { AgentDef, JointDef, Project, RewardRule, RewardType, SceneObject, SensorType, Vec3, ZoneRole } from '../model/types';
-import { dofLabel, leafJoints, undrivenDofs } from './AgentIO';
+import type { AgentDef, JointDef, Project, Ref, RewardRule, RewardType, SceneObject, SensorType, Vec3, ZoneRole } from '../model/types';
+import { brainShape, dofLabel, leafJoints, sensorVars, undrivenDofs } from './AgentIO';
 import { LIMITS, layPath, newAction, newReward, newSensor } from '../model/defaults';
-import { compileExpr, FORMULA_VARS } from '../rewards/Expr';
+import { compileExpr, FORMULA_VARS, RULE_VARS } from '../rewards/Expr';
+import { misfit } from '../training/NeuralNetwork';
 import { rangeActive, trackValue } from '../animation/Timeline';
 import { findObject, polylineInfo, toLocal, toWorld, worldTransform, zoneCenter, zoneContains, zoneGap } from '../scene/SceneUtil';
 import { quat, v3 } from '../util/math';
@@ -16,13 +17,33 @@ export interface Issue { level: 'error' | 'warn'; text: string; fix?: { label: s
 const NEEDS_JOINT = ['jointTarget', 'jointTorque', 'jointSpeed', 'flap', 'extend', 'retract'];
 /** What a rule or sensor measures; without any such zone it stays at nothing. */
 const NEEDS_ZONE: Partial<Record<RewardType | SensorType, { roles: ZoneRole[]; none: string }>> = {
-  goalEnter: { roles: ['goal', 'finish'], none: 'goal zone' }, targetDistance: { roles: ['goal', 'finish'], none: 'target chosen and no goal zone' }, completionTime: { roles: ['goal', 'finish', 'path'], none: 'goal zone or path' },
+  goalEnter: { roles: ['goal', 'finish'], none: 'goal zone' }, targetDistance: { roles: ['goal', 'finish'], none: 'target chosen and no goal zone' }, relativePosition: { roles: ['goal', 'finish'], none: 'target chosen and no goal zone' }, completionTime: { roles: ['goal', 'finish', 'path'], none: 'goal zone or path' },
   hazardTouch: { roles: ['hazard'], none: 'hazard zone' }, boundaryLeave: { roles: ['boundary'], none: 'boundary zone' }, boundaryProximity: { roles: ['boundary'], none: 'boundary zone' }, pathProgress: { roles: ['path'], none: 'path' },
 };
-const FAST = 6; // m/s; nothing here runs or flies that fast on average
+const FAST = 25; // m/s, the average of a fast car or drone; whatever needs more than this is out of reach
 const PAYS = ['goal', 'finish', 'reward', 'path', 'hazard', 'penalty', 'boundary'];
 /** Paid for being there, whatever the agent does. */
 export const IDLE: RewardType[] = ['survival', 'upright', 'stability', 'groundContact'];
+
+/** Every team in use. */
+export const teamsOf = (p: Project): string[] => [...new Set([...p.objects, ...p.agents].flatMap(x => (x.team ? [x.team] : [])))].sort();
+/** What a reference is called; null when it points at nothing. */
+export const refName = (p: Project, ref: Ref | null | undefined): string | null => (!ref ? null : ref.startsWith('team:') ? (teamsOf(p).includes(ref.slice(5)) ? `Team ${ref.slice(5)}` : null) : [...p.objects, ...p.agents, ...p.agents.flatMap(a => a.joints)].find(x => x.id === ref)?.name ?? null);
+/** Where the things a reference stands for are when an attempt begins. */
+export const placesOf = (p: Project, ref: Ref | null | undefined): Vec3[] => { const is = (x: { id: string; team?: string }) => x.id === ref || (!!x.team && ref === `team:${x.team}`); return [...p.objects.filter(is).map(o => worldTransform(p, o).p), ...p.agents.filter(is).map(a => a.spawn.p)]; };
+/** The names a rule's formula and an action's script can use. */
+export const RULE_NAMES = new Set([...FORMULA_VARS, ...Object.keys(RULE_VARS)]);
+export const SCRIPT_NAMES = (a: AgentDef) => new Set([...sensorVars(a), 't']);
+/** A condition or contact: it is met or not, and others can wait for it. */
+const isStage = (r: RewardRule) => r.type === 'condition' || r.type === 'contact';
+/** Whether a rule waits for `on`, directly or through others. */
+const waitsFor = (p: Project, r: RewardRule | undefined, on: RewardRule, steps = 0): boolean => !!r?.after && steps <= p.rewards.length && (r.after === on.id || waitsFor(p, p.rewards.find(x => x.id === r.after), on, steps + 1));
+/** What a rule can wait for: every condition and contact that does not wait for it. */
+export const stageOptions = (p: Project, r: RewardRule) => p.rewards.filter(x => x !== r && isStage(x) && !waitsFor(p, x, r)).map(x => [x.id, x.name] as [string, string]);
+/** Rules that make an attempt a success. */
+export const winningRules = (p: Project) => p.rewards.filter(r => r.enabled && isStage(r) && r.ends === 'success');
+/** What is another one in each attempt, besides the start of the agent and noise. */
+export const differing = (p: Project): string[] => [...p.objects.filter(o => o.vary).map(o => `“${o.name}”`), ...([p.settings.air, ...p.objects.map(o => o.zone?.air)].some(a => a && (a.gust || a.turbulence)) ? ['the wind'] : [])];
 
 /** The farthest a body can get from the root it hangs on: the length of the chain between them. */
 export function reachOf(a: AgentDef, j: JointDef): number {
@@ -55,15 +76,17 @@ function paid(p: Project, a: AgentDef, r: RewardRule, off: Vec3, by: Vec3, T: nu
   const o = findObject(p, r.targetId), middle = (x: SceneObject) => (x.zone ? zoneCenter(x.zone, worldTransform(p, x)) : worldTransform(p, x).p);
   const aim = o ? middle(o) : p.objects.filter(isGoal).map(middle).sort((x, y) => v3.dist(x, a.spawn.p) - v3.dist(y, a.spawn.p))[0];
   const far = (x: Vec3) => (!aim ? 0 : r.height || r.type === 'formula' ? v3.dist(aim, x) : Math.hypot(aim[0] - x[0], aim[2] - x[2]));
-  let fn: ReturnType<typeof compileExpr> | null = null; if (r.type === 'formula') try { fn = compileExpr(r.formula); } catch { return 0; } // has its own message
+  const measured = startOf(a, r.jointId ?? root); let fn: ReturnType<typeof compileExpr> | null = null; if (r.type === 'formula') try { fn = compileExpr(r.formula); } catch { return 0; } // has its own message
   const line = fn && linesOf(p)[0], dt = T / STEPS; let sum = 0;
+  const result = (k: number, t: number) => { const x = at(k); return fn!({ x: x[0] - start[0], y: x[1], z: x[2] - start[2], vx: v[0], vy: v[1], vz: v[2], speed: v3.len(v), height: x[1], upright: up, energy: 0, t, dt: 1 / p.settings.physicsHz, dist: far(x), progress: line ? alongLine(p, line, x).arc : 0, contacts: 1, collisions: 0,
+    gap: far(v3.add(measured, v3.sub(x, start))), targetHeight: aim?.[1] ?? 0 }); }; // the other names read 0: nothing is held, thrown or turned over on such a way
   for (let k = 0; k < STEPS; k++) {
-    const t = (k + 0.5) * dt, x = at(k + 0.5); if (!on(p, `reward:${r.id}`, r.rangeId, t)) continue;
+    const t = (k + 0.5) * dt; if (!on(p, `reward:${r.id}`, r.rangeId, t)) continue;
     if (r.type === 'targetDistance') sum += far(at(k)) - far(at(k + 1));
     else if (r.type === 'velocity') sum += dt * (r.axis === 'forward' ? v3.dot(v, quat.rotate(turn, [1, 0, 0])) : v['xyz'.indexOf(r.axis)]);
     else if (r.type === 'survival' || r.type === 'stability') sum += dt;
     else if (r.type === 'upright') sum += dt * up;
-    else if (fn) sum += dt * fn({ x: x[0] - start[0], y: x[1], z: x[2] - start[2], vx: v[0], vy: v[1], vz: v[2], speed: v3.len(v), height: x[1], upright: up, energy: 0, t, dt: 1 / p.settings.physicsHz, dist: far(x), progress: line ? alongLine(p, line, x).arc : 0, contacts: 1, collisions: 0 });
+    else if (fn) sum += r.change ? result(k + 1, t + dt / 2) - result(k, t - dt / 2) : dt * result(k + 0.5, t);
   }
   return Number.isFinite(sum) ? sum * r.value : 0;
 }
@@ -119,7 +142,7 @@ function guideTo(p: Project, a: AgentDef, g: Goal): NonNullable<Issue['fix']> {
     return { label: turned ? `Make “${r.name}” +${x.value}` : `Turn on “${r.name}”`, run: () => { r.enabled = true; r.value = x.value; } };
   }
   // the whole way pays at least as much as arriving, as doing nothing for a whole episode, and as going as far in another direction
-  const active = p.rewards.filter(r => r.enabled), idle = active.reduce((s, r) => s + Math.max(0, paid(p, a, r, HERE, HERE, T)), 0), far = v3.len(g.way);
+  const active = p.rewards.filter(r => r.enabled), idle = active.reduce((s, r) => r.after ? s : s + Math.max(0, paid(p, a, r, HERE, HERE, T)), 0), far = v3.len(g.way);
   const value = tidy(Math.max(g.pays, idle, ...active.map(r => bestGain(p, a, r, far, T))) / (line ? lineTo(p, line, g) : far));
   return line ? { label: `Reward progress along “${line.name}”`, run: () => { p.rewards.push(Object.assign(newReward('pathProgress', value, 'Path progress'), { targetId: line.id })); } }
     : { label: 'Reward getting nearer', run: () => { p.rewards.push(Object.assign(newReward('targetDistance', value, `Approach ${g.zone.name}`), { targetId: g.zone.id, jointId: g.body === rootOf(a)!.id ? null : g.body })); } };
@@ -127,7 +150,7 @@ function guideTo(p: Project, a: AgentDef, g: Goal): NonNullable<Issue['fix']> {
 
 /** Setups in which a brain scores best by not trying: by waiting outside the goal, or by giving up at once. */
 function betterNotToTry(p: Project, a: AgentDef): Issue[] {
-  const T = p.training.episodeSeconds, F = a.failure, goals = goalsOf(p, a), rules = p.rewards.filter(r => r.enabled), out: Issue[] = [];
+  const T = p.training.episodeSeconds, F = a.failure, goals = goalsOf(p, a), rules = p.rewards.filter(r => r.enabled && !r.after), out: Issue[] = []; // whoever only waits meets no stage, so what comes after one pays it nothing
   const total = (off: Vec3, by: Vec3) => rules.reduce((s, r) => s + paid(p, a, r, off, by, T), 0), names = (xs: RewardRule[]) => xs.map(r => `“${r.name}”`).join(' and '), rate = (v: number) => (Math.abs(v) / T).toFixed(2);
   const ends = goals.filter(g => g.zone.zone!.endEpisode && F.goalEnds);
   for (const g of ends) {
@@ -142,10 +165,59 @@ function betterNotToTry(p: Project, a: AgentDef): Issue[] {
   for (const o of p.objects) if (o.zone?.role === 'hazard' && o.zone.endEpisode && F.hazardEnds) exits.push([`touching “${o.name}”`, cost(o, 'hazardTouch')]); else if (o.zone?.role === 'boundary' && F.boundaryEnds) exits.push([`leaving “${o.name}”`, cost(o, 'boundaryLeave')]);
   const [how, price] = exits.sort((x, y) => x[1] - y[1])[0] ?? ['', Infinity], stay = -total(HERE, HERE);
   if (stay > price + 0.05) {
-    const half = goals.length ? [v3.mul(goals[0].way, 0.5)] : AXES.map(d => v3.mul(d, T / 2)), line = linesOf(p).reduce((s, o) => s + Math.max(0, linePays(p, o)) * alongLine(p, o, HERE).total / 2, 0); // a beginner's try: half of the way
+    const half = goals.length ? [v3.mul(goals[0].way, 0.5)] : AXES.map(d => v3.mul(d, T / 2)), line = linesOf(p).reduce((s, o) => s + Math.max(0, linePays(p, o)) * alongLine(p, o, HERE).total / 2, 0) + rules.reduce((s, r) => s + (isStage(r) ? Math.max(0, r.value) : 0), 0); // a beginner's try: half of the way, and the first stages
     const by = rules.filter(r => paid(p, a, r, HERE, HERE, T) < 0), r = by.length === 1 && IDLE.includes(by[0].type) ? by[0] : null;
     if (Math.max(...half.map(d => total(HERE, d))) + line < -price) out.push({ level: 'warn', text: `${names(by)} ${by.length > 1 ? 'take' : 'takes'} ${rate(stay)} each second, and ${how} ends that. Giving up at once scores better than trying without arriving.`,
       fix: !r ? undefined : r.type === 'survival' && ends.length ? { label: 'Reward arriving early instead', run: () => { const v = tidy(-r.value * T), c = p.rewards.find(x => x.enabled && x.type === 'completionTime'); r.enabled = false; if (c) c.value += v; else p.rewards.push(newReward('completionTime', v, 'Arrive early')); } } : { label: 'Turn the rule off', run: () => { r.enabled = false; } } });
+  }
+  return out;
+}
+
+const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] ?? '');
+/** The bodies behind a reference that others can touch, and for each whether it moves freely. Static and keyframed bodies pass through each other. `ref` null: `all`. */
+function solids(p: Project, a: AgentDef, ref: Ref | null, all: 'body' | 'thing'): boolean[] {
+  const of = (x: AgentDef) => (x === a || x.joins ? x.joints.map(j => !(x.rootFixed && !j.parentId)) : []), inside = (o: SceneObject): SceneObject[] => [o, ...p.objects.filter(c => c.parentId === o.id).flatMap(inside)];
+  const from = (os: SceneObject[]) => os.flatMap(o => (o.type === 'mesh' && o.physics.body !== 'none' ? [o.physics.body === 'dynamic'] : []));
+  if (!ref) return all === 'body' ? of(a) : [...from(p.objects), ...p.agents.filter(x => x !== a).flatMap(of)];
+  const joint = a.joints.find(j => j.id === ref); if (joint) return [!(a.rootFixed && !joint.parentId)];
+  const mine = (x: { id: string; team?: string }) => x.id === ref || (!!x.team && ref === `team:${x.team}`);
+  return [...from(p.objects.filter(mine).flatMap(inside)), ...p.agents.filter(mine).flatMap(of)];
+}
+
+/** Rules that wait for something, and rules about a touch or a target that cannot happen. */
+function stageIssues(p: Project, a: AgentDef): Issue[] {
+  const out: Issue[] = [], off = (r: RewardRule) => ({ label: 'Turn the rule off', run: () => { r.enabled = false; } });
+  for (const r of p.rewards) if (r.enabled) {
+    const stage = r.after ? p.rewards.find(x => x.id === r.after && isStage(x)) : null, free = { label: 'Count it from the start', run: () => { delete r.after; } };
+    if (r.after && !stage) out.push({ level: 'warn', text: `The rule “${r.name}” waits for a stage that is gone, so it never counts.`, fix: free });
+    else if (stage && waitsFor(p, stage, stage)) out.push({ level: 'warn', text: `The rule “${r.name}” waits for “${stage.name}”, which waits for itself, so neither ever counts.`, fix: free });
+    else if (stage && !stage.enabled) out.push({ level: 'warn', text: `The rule “${r.name}” waits for “${stage.name}”, which is turned off, so it never counts.`, fix: { label: `Turn on “${stage.name}”`, run: () => { stage.enabled = true; } } });
+    const asks = (r.type === 'formula' || r.type === 'condition') && !refName(p, r.targetId) ? r.formula.match(/\b(touch|held|lift|targetSpeed)\b/)?.[0] : null; // nobody touches or lifts the nearest goal, which is what no target means
+    if (asks) out.push({ level: 'warn', text: `The rule “${r.name}” asks for “${asks}”, but no target is chosen, so that is always 0. Choose its target in Experiment mode.` });
+    if (r.type !== 'contact') continue;
+    const gone = [r.jointId, r.targetId].some(x => x && !refName(p, x)), who = solids(p, a, r.jointId, 'body'), what = solids(p, a, r.targetId, 'thing'), names = [refName(p, r.jointId) ?? a.name, refName(p, r.targetId) ?? 'anything'].map(n => `“${n}”`);
+    if (gone) out.push({ level: 'warn', text: `The rule “${r.name}” is about a touch of something that is gone, so it can never pay.`, fix: off(r) });
+    else if (!who.length || !what.length) { if (r.targetId || !who.length) out.push({ level: 'warn', text: `The rule “${r.name}” can never pay, because ${who.length ? names[1] : names[0]} has nothing that can be touched.` }); }
+    else if (!who.includes(true) && !what.includes(true)) {
+      const o = findObject(p, r.targetId) ?? findObject(p, r.jointId);
+      out.push({ level: 'warn', text: `The rule “${r.name}” can never pay: neither ${names[0]} nor ${names[1]} moves freely, and such things pass through each other.`, fix: o?.type === 'mesh' ? { label: `Make “${o.name}” dynamic`, run: () => { o.physics.body = 'dynamic'; } } : undefined });
+    }
+  }
+  return out;
+}
+
+/** The agents that join a run, and those that something waits for although they stay out. */
+function companyIssues(p: Project, a: AgentDef): Issue[] {
+  const out: Issue[] = [], scripted = (x: AgentDef) => x.actions.some(y => y.enabled && y.formula);
+  for (const x of p.agents) {
+    if (x === a || x.joins) for (const y of x.actions) if (y.enabled && y.formula) try { compileExpr(y.formula, SCRIPT_NAMES(x)); } catch (e) { out.push({ level: 'error', text: `The script of the action “${y.name}” of “${x.name}” cannot be used. ${(e as Error).message}` }); }
+    if (x === a) continue;
+    if (x.joins === 'brain' && x.joints.length) {
+      const shape = brainShape(x), bad = x.savedBrain && misfit(x.savedBrain, shape.inputs, shape.outputs);
+      if (!x.savedBrain || bad?.fatal) out.push({ level: 'warn', text: `“${x.name}” joins with its saved brain, but ${bad ? `it no longer fits: ${bad.text}` : 'it has none, so it only holds its default outputs.'}`, fix: scripted(x) ? { label: 'Use its script', run: () => { x.joins = 'formulas'; } } : undefined });
+    } else if (x.joins === 'formulas' && !scripted(x)) out.push({ level: 'warn', text: `“${x.name}” joins with its script, but none of its actions has one.` });
+    const by = x.joins ? null : [...a.sensors, ...p.rewards].find(y => y.enabled && (y.targetId === x.id || (y.jointId === x.id && y.type === 'contact')));
+    if (by) out.push({ level: 'warn', text: `“${by.name}” is about “${x.name}”, which does not take part in the runs of “${a.name}”.`, fix: { label: `Let “${x.name}” join`, run: () => { x.joins = x.savedBrain ? 'brain' : scripted(x) ? 'formulas' : 'still'; } } });
   }
   return out;
 }
@@ -178,7 +250,8 @@ export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'
     if (NEEDS_JOINT.includes(x.type) && !x.jointIds.some(id => a.joints.some(j => j.id === id))) add(false, `The action “${x.name}” has no joint to move.`);
     if (x.min > x.max) add(false, `The minimum of the action “${x.name}” is above its maximum, so it works backwards.`, { label: 'Swap them', run: () => { [x.min, x.max] = [x.max, x.min]; } });
   }
-  if (a.joints.length && !a.sensors.some(s => s.enabled)) add(false, `“${a.name}” has no sensors, so its brain cannot notice anything.`,
+  const script = a.actions.some(x => x.enabled && x.formula);
+  if (a.joints.length && !a.sensors.some(s => s.enabled) && (use === 'train' || a.savedBrain || !script)) add(false, `“${a.name}” has no sensors, so its brain cannot notice anything.`,
     { label: 'Add body sensors', run: () => { a.sensors.push(newSensor('rotation', 'Body tilt'), newSensor('velocity', 'Body velocity')); a.savedBrain = null; } });
   for (const s of a.sensors) if (s.enabled && s.type === 'raycast' && !s.direction.some(Boolean)) add(false, `The rays of “${s.name}” have no direction, so they always read 0.`,
     { label: 'Point them forward', run: () => { s.direction = [1, 0, 0]; } });
@@ -208,12 +281,12 @@ export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'
   }
   for (const [what, x] of [...p.rewards.map(r => ['rule', r] as const), ...a.sensors.map(s => ['sensor', s] as const)]) {
     const need = x.enabled && NEEDS_ZONE[x.type]; if (!need) continue;
-    const target = x.type === 'targetDistance' || x.type === 'pathProgress' ? findObject(p, x.targetId) : null;
-    if (x.type === 'targetDistance' && target) continue;
+    const aims = x.type === 'targetDistance' || x.type === 'relativePosition', target = x.type === 'pathProgress' ? findObject(p, x.targetId) : null;
+    if ((aims && refName(p, x.targetId)) || (x.type === 'completionTime' && winningRules(p).length)) continue;
     if (!zones.some(o => need.roles.includes(o.zone!.role) && (!target || o === target))) add(false, `The ${what} “${x.name}” ${what === 'rule' ? 'can never pay' : 'has nothing to measure'}, because there is no ${need.none}.`, what === 'rule' ? { label: 'Turn the rule off', run: () => { x.enabled = false; } } : undefined);
   }
   // rules belong to the project, so a copied agent is measured by rules that name a body of the original
-  for (const r of p.rewards) if (root && r.enabled && r.jointId && !a.joints.some(j => j.id === r.jointId)) {
+  for (const r of p.rewards) if (root && r.enabled && r.jointId && r.type !== 'contact' && !a.joints.some(j => j.id === r.jointId)) {
     const other = p.agents.flatMap(x => x.joints).find(j => j.id === r.jointId), twin = other && a.joints.find(j => j.name === other.name);
     add(false, `The rule “${r.name}” measures ${other ? `“${other.name}” of another agent` : 'a body that is gone'}, so for “${a.name}” it uses the root.`, twin && { label: `Measure “${twin.name}” of “${a.name}”`, run: () => { r.jointId = twin.id; } });
   }
@@ -227,9 +300,12 @@ export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'
     });
     if (flat.length) add(false, `${flat.map(x => `“${x.name}”`).join(' and ')} ${flat.length > 1 ? 'measure' : 'measures'} over the ground only, although the target is higher or lower.`, { label: 'Count height', run: () => { for (const x of flat) x.height = true; } });
   }
-  for (const r of p.rewards) if (r.enabled && r.type === 'formula') {
-    try { compileExpr(r.formula, new Set(FORMULA_VARS)); } catch (e) { add(true, `The formula of the reward rule “${r.name}” cannot be used. ${(e as Error).message}`); }
+  for (const r of p.rewards) if (r.enabled && (r.type === 'formula' || r.type === 'condition')) {
+    try { compileExpr(r.formula, RULE_NAMES); } catch (e) { add(true, `The formula of the reward rule “${r.name}” cannot be used. ${(e as Error).message}`); }
   }
+  out.push(...stageIssues(p, a), ...companyIssues(p, a));
+  if (use === 'train' && !p.training.randomizeSpawn && (p.training.attempts ?? 1) < 2 && differing(p).length) add(false, `${list(differing(p))} can differ from attempt to attempt, but every generation meets the same conditions. A brain then learns only that one case.`, { label: 'New conditions each generation', run: () => { p.training.randomizeSpawn = true; } });
+  if (use === 'train' && (p.training.attempts ?? 1) > 1 && !differing(p).length && !a.spawn.jitter && !p.training.randomizeSpawn && !a.sensors.some(s => s.enabled && s.noise)) add(false, `Each brain gets ${p.training.attempts} attempts, but they are all the same, because nothing is left to chance.`, { label: 'One attempt per brain', run: () => { delete p.training.attempts; } });
   if (use === 'train' && !p.rewards.some(r => r.enabled) && !zones.some(o => PAYS.includes(o.zone!.role) && o.zone!.value)) {
     const line = linesOf(p)[0]; // a new path pays nothing by itself
     add(true, `Nothing gives a reward yet, so training cannot tell a good brain from a bad one. ${line ? `Add a rule that pays for progress along “${line.name}”.` : 'Add a reward rule in Experiment mode, or a goal zone.'}`,

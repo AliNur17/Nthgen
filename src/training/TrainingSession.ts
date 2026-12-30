@@ -7,6 +7,7 @@ import { brainShape } from '../agents/AgentIO';
 import { evaluate, spawnJitter, type EpisodeResult } from './Episode';
 import type { Snapshot } from './Checkpoint';
 import { initPhysics, SIMULATION } from '../physics/Sim';
+import { differing } from '../agents/Setup';
 
 export type TrainState = 'idle' | 'running' | 'paused' | 'stopped' | 'finished' | 'error';
 export interface Individual { genome: Genome; result: EpisodeResult; seed: number }
@@ -94,6 +95,9 @@ export class TrainingSession {
 
   /** All brains of a generation run under the same conditions: with a random start or noisy sensors, luck would otherwise pick the winner. */
   private seedBase() { return this.cfg.randomizeSpawn ? this.cfg.seed * 100003 + this.gen * 7919 : this.cfg.seed * 100003; }
+  /** The generations meet conditions that differ too much to compare their scores: an easy one would keep its winner for good. The brains that are kept run
+   *  again in the newest generation, so its best has beaten them under the same conditions. */
+  get unlike() { return this.cfg.randomizeSpawn && ((this.cfg.attempts ?? 1) > 1 || differing(this.project).length > 0); }
   private jitter() { return spawnJitter(this.project.agents.find(x => x.id === this.cfg.agentId)!, this.cfg); }
 
   private runGeneration() {
@@ -105,7 +109,7 @@ export class TrainingSession {
       const chunk = Math.ceil(pop.length / this.workers.length);
       this.workers.forEach((w, i) => {
         const part = pop.slice(i * chunk, (i + 1) * chunk);
-        if (part.length) w.postMessage({ type: 'eval', job, offset: i * chunk, genomes: part, agentId: this.cfg.agentId, seed: seedBase, jitter });
+        if (part.length) w.postMessage({ type: 'eval', job, offset: i * chunk, genomes: part, agentId: this.cfg.agentId, seed: seedBase, jitter, attempts: this.cfg.attempts });
       });
     } else this.evalOnMainThread(job, 0, seedBase, jitter);
   }
@@ -115,7 +119,7 @@ export class TrainingSession {
     const pop = this.evolver.population, t0 = performance.now();
     while (i < pop.length && performance.now() - t0 < 30) { // ~30 ms slices keep the UI responsive
       if (job !== this.job || !this.pending) return;
-      this.pending.results[i] = evaluate(this.project, this.cfg.agentId, pop[i], seedBase, jitter); this.pending.left--; i++;
+      this.pending.results[i] = evaluate(this.project, this.cfg.agentId, pop[i], seedBase, jitter, this.cfg.attempts); this.pending.left--; i++;
     }
     if (this.completeIfDone()) return;
     setTimeout(() => this.evalOnMainThread(job, i, seedBase, jitter), 0);
@@ -138,7 +142,7 @@ export class TrainingSession {
     const results = run.map(x => x.result), scores = results.map(r => r.fitness), worst = Math.min(...scores), below = worst - (Math.max(...scores) - worst) * 0.01 - 1e-6;
     this.lastGeneration = run.map(x => ({ genome: cloneGenome(x.genome), result: x.result, seed: p.seedBase }));
     const bestIdx = results.reduce((b, r, i) => (r.fitness > results[b].fitness ? i : b), 0);
-    if (!this.champion || results[bestIdx].fitness > this.champion.result.fitness || !this.cfg.preserveChampion) this.champion = this.lastGeneration[bestIdx];
+    if (!this.champion || results[bestIdx].fitness > this.champion.result.fitness || !this.cfg.preserveChampion || this.unlike) this.champion = this.lastGeneration[bestIdx];
     this.stats.push(this.summarize(results, bestIdx, performance.now() - p.t0));
     this.gen++;
     this.evolver.tell(p.results.map(r => r?.fitness ?? (this.cfg.learner! > 1 ? -Infinity : below)));

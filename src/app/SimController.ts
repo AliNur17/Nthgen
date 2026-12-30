@@ -34,6 +34,8 @@ export class SimController {
   brainLabel = '';
   /** The fitness the watched individual got in training; null for previews and groups. */
   watchScore: number | null = null;
+  /** From how many attempts that score is the mean. The first of them is shown. */
+  get tries() { return (this.items[0]?.config ?? store.project.training).attempts ?? 1; }
   lastOutcome = '';
   loopWatch = true;
   particlePreview = false;
@@ -94,6 +96,7 @@ export class SimController {
     else if ((source === 'saved' || source === 'auto') && fits(a.savedBrain)) { g = a.savedBrain; this.brainLabel = 'Saved brain'; this.warnAbout(a.savedBrain!, a); }
     else if ((source === 'champion' || source === 'auto') && fits(champ)) { g = champ; this.brainLabel = 'Training champion'; }
     else if (!outs.length) this.brainLabel = 'Timeline only';
+    else if ((source === 'default' || source === 'auto') && outs.some(x => x.formula)) this.brainLabel = 'Script';
     else if (source === 'default' || (source === 'auto' && outs.some(x => x.defaultValue))) this.brainLabel = 'Default outputs';
     else { g = createMLP(shape.inputs, shape.outputs, shape.hidden, shape.activation, rng(p.training.seed)); this.brainLabel = 'Random (untrained) brain'; if (source !== 'random' && source !== 'auto') toast('No compatible trained brain yet; using a random brain.', 'info'); }
     try {
@@ -153,7 +156,7 @@ export class SimController {
   }
   restart() {
     if (this.kind === 'watch') this.replay(this.nextWatchProvider?.() ?? this.items); // the newest there is, also when training has ended
-    else if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : this.brainLabel === 'Default outputs' ? 'default' : 'random');
+    else if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : this.brainLabel === 'Default outputs' || this.brainLabel === 'Script' ? 'default' : 'random');
   }
   togglePause() {
     if (this.paused && !this.lookingBack && this.sims.every(s => s.done)) this.restart(); // at the end there is nothing left to go on with

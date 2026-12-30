@@ -3,8 +3,8 @@ import { h, section, btn, note, guard, toast, selectField, numField, checkField,
 import { store } from '../app/Store';
 import { TrainingSession, type Individual } from '../training/TrainingSession';
 import { lineChart, barChart } from './Charts';
-import { issueNotes } from './Cards';
-import { diagnose, type Finding } from '../training/diagnosis';
+import { conditionsField, issueNotes } from './Cards';
+import { diagnose, ending, type Finding } from '../training/diagnosis';
 import { brainShape } from '../agents/AgentIO';
 import { setupIssues } from '../agents/Setup';
 import { misfit } from '../training/NeuralNetwork';
@@ -179,7 +179,7 @@ export class TrainController {
     const { stats, cfg, champion: c } = this.session, gen = (stats.at(-1)?.gen ?? 0) + 1; // the generation these came from, counted from 1
     const item = (x: Individual, label: string): WatchItem => ({ genome: x.genome, seed: x.seed, label, score: x.result.fitness, gen, config: cfg });
     if (which === 'champion') {
-      const from = !c ? -1 : cfg.preserveChampion ? stats.findIndex(s => s.best === c.result.fitness) : stats.length - 1;
+      const from = !c ? -1 : cfg.preserveChampion && !this.session.unlike ? stats.findIndex(s => s.best === c.result.fitness) : stats.length - 1;
       return c ? [item(c, from < 0 ? 'Champion' : `Champion · from generation ${stats[from].gen + 1}`)] : [];
     }
     const g = ranked(this.session.lastGeneration), n = g.length, mid = middle(n); if (!n) return [];
@@ -267,7 +267,7 @@ export class TrainPanel {
         s.stats.length > 1 && s.stats.length <= 10 ? h('p', { class: 'sec-help', style: 'padding:0' }, own.algorithm === 'es' ? CURVES_ES : CURVES) : null, // read once, then it only takes room
         last ? this.values(last) : null,
         last ? findings(diagnose(s.stats, s.project)) : null,
-        last && last.ms / Math.max(1, own.populationSize) > 400 ? note(`Each episode takes ~${(last.ms / own.populationSize / 1000 * Math.max(1, s.workerCount)).toFixed(1)}s of CPU. Shorter episodes, fewer rays or a lower physics rate will train faster.`, 'warn') : null,
+        last && last.ms / Math.max(1, own.populationSize * (own.attempts ?? 1)) > 400 ? note(`Each episode takes ~${(last.ms / own.populationSize / (own.attempts ?? 1) / 1000 * Math.max(1, s.workerCount)).toFixed(1)}s of CPU. Shorter episodes, fewer rays or a lower physics rate will train faster.`, 'warn') : null,
         !s.lastGeneration.length && !s.champion ? null : h('div', { class: 'watch-row' }, h('span', { class: 'field-label' }, 'Watch'),
           h('div', { class: 'modes', role: 'group', 'aria-label': 'Watch' }, WATCH.map(([id, label, title]) => h('button', { class: watching === id ? 'active' : '', 'aria-pressed': String(watching === id), title, disabled: id === 'champion' ? !s.champion : !s.lastGeneration.length, onclick: () => this.tc.watch(id) }, label)))),
         !running && !s.stats.length && !s.champion ? null : h('div', { class: 'watch-row' },
@@ -290,6 +290,7 @@ export class TrainPanel {
         cfg.populationSize > 300 ? note('Large populations are slow on ordinary laptops.', 'warn') : null,
         numField('Generations', cfg.generations, v => upd('Generations', () => { cfg.generations = v; }), { min: 0, int: true, step: 10, help: '0 = keep going until you stop.' }),
         numField('Episode length', cfg.episodeSeconds, v => upd('Episode length', () => { cfg.episodeSeconds = v; }), { min: LIMITS.episode[0], max: LIMITS.episode[1], step: 0.5, unit: 's' }),
+        numField('Attempts per brain', cfg.attempts ?? 1, v => upd('Attempts per brain', () => { if (v > 1) cfg.attempts = v; else delete cfg.attempts; }), { min: LIMITS.attempts[0], max: LIMITS.attempts[1], int: true, help: 'Each brain is tried this many times in a generation, every time under other random conditions, and its score is the mean. That tells skill from luck, but a generation takes that many times as long.' }),
         checkField('Watch the best', store.prefs.autoWatch, v => { store.prefs.autoWatch = v; store.savePrefs(); }, { help: 'Replay the best agent as soon as the first generation is done, and change to a clearly better one soon after it is found. Compare it with Typical in the Watch row: when both improve, the whole population learns. Turn this off if training or the picture is slow on your computer.' }),
       ], { open: !running && !s.gen }),
       section('Advanced', [
@@ -303,7 +304,7 @@ export class TrainPanel {
         h('div', { class: 'btn-row' }, btn('New seed', () => upd('Seed', () => { cfg.seed = Math.floor(rng(Date.now()).next() * 1e6); }), { cls: 'small' })),
         numField('Workers', cfg.workers, v => upd('Workers', () => { cfg.workers = v; }), { min: LIMITS.workers[0], max: LIMITS.workers[1], int: true, help: 'Parallel evaluation threads. 0 = automatic: one less than the CPU has cores, at most 8.' }),
         checkField('Keep champion', cfg.preserveChampion, v => upd('Keep champion', () => { cfg.preserveChampion = v; }), { help: 'The champion is the best brain across all generations, not just the latest. It also stays in every generation, where it is tested again.' }),
-        checkField('Vary spawn each generation', cfg.randomizeSpawn, v => upd('Randomize spawn', () => { cfg.randomizeSpawn = v; })),
+        conditionsField(),
       ], { id: 'train.advanced', open: false }),
     );
   }
@@ -315,9 +316,9 @@ export class TrainPanel {
     return h('dl', { class: 'values' },
       v('Best', l.best.toFixed(2), 'Highest score of the last generation, and the change since the one before', since(l.best, prev?.best)),
       v('Average', l.avg.toFixed(2), 'Average score of the last generation, and the change since the one before', since(l.avg, prev?.avg)),
-      v('Champion', (s.champion?.result.fitness ?? 0).toFixed(2), `Best score of all generations${s.champion ? `. Its episode ended: ${s.champion.result.outcome}` : ''}`),
+      v('Champion', (s.champion?.result.fitness ?? 0).toFixed(2), `${s.unlike ? 'Best score of the newest generation: the generations meet different conditions, so their scores cannot be compared' : 'Best score of all generations'}${s.champion ? `. Its episode ended: ${s.champion.result.outcome}` : ''}`),
       v('Time', `${(l.ms / 1000).toFixed(1)} s`, 'How long the last generation took'),
-      v('Completed', pct(l.completion), 'Share that reached the goal', '', l.completion > 0 ? 'good' : ''),
+      v('Completed', pct(l.completion), s.cfg.attempts! > 1 ? 'Share of the brains that succeeded in more than half of their attempts' : 'Share that succeeded', '', l.completion > 0 ? 'good' : ''),
       v('Survived', pct(l.survival), 'Share that did not fail', '', l.survival < 0.2 ? 'bad' : ''),
       v('Diversity', l.diversity.toFixed(2), 'How different the brains are from each other', l.species > 1 ? `${l.species} species` : ''),
     );
@@ -326,7 +327,7 @@ export class TrainPanel {
     const entries = Object.entries(l.failures).sort((a, b) => b[1] - a[1]);
     const n = entries.reduce((a, [, v]) => a + v, 0) || 1;
     return h('div', {}, h('div', { class: 'field-label', style: 'margin-bottom:4px' }, 'How episodes ended (last generation)'),
-      h('div', { class: 'failures' }, entries.map(([k, v]) => h('div', {}, h('span', {}, k), h('span', { class: 'bar' }, h('i', { style: `width:${(v / n) * 100}%;background:${/goal|finish|reached/i.test(k) ? 'var(--ok)' : /timed/i.test(k) ? 'var(--text-2)' : 'var(--err)'}` })), h('span', { style: 'font:var(--fs-s) var(--mono);text-align:right' }, String(v))))));
+      h('div', { class: 'failures' }, entries.map(([k, v]) => h('div', {}, h('span', {}, k), h('span', { class: 'bar' }, h('i', { style: `width:${(v / n) * 100}%;background:${{ success: 'var(--ok)', time: 'var(--text-2)', failure: 'var(--err)' }[ending(this.tc.session.project, k)]}` })), h('span', { style: 'font:var(--fs-s) var(--mono);text-align:right' }, String(v))))));
   }
 }
 
