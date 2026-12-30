@@ -1,6 +1,6 @@
 // What a training shows, in plain words: how the episodes ended, whether the population learns, what outweighs the rest, and what never paid.
 import type { AgentDef, GenerationStats, Project, RewardType } from '../model/types';
-import { IDLE, goalsOf, unguided } from '../agents/Setup';
+import { IDLE, goalsOf, unguided, winningRules } from '../agents/Setup';
 import { payNames } from '../physics/Sim';
 
 export interface Finding { level: 'good' | 'info' | 'warn'; text: string }
@@ -9,6 +9,13 @@ const ENDED: Record<string, string> = {
   'Timed out': 'ran until the time was up', 'Reached goal': 'reached the goal', 'Fell over': 'fell over', 'Hit hazard': 'hit a hazard', 'Left boundary': 'left the boundary',
   'Physics instability': 'were stopped because the physics became unstable', 'Invalid action': 'were stopped because the brain gave no usable number',
 };
+/** The rule that gave its name to an end, for the words only. */
+const endedBy = (p: Project, what: string) => { const names = payNames(p); return p.rewards.find(r => r.enabled && r.ends && (r.type === 'condition' || r.type === 'contact') && names.get(r.id) === what); };
+/** How the attempts that ended like this went: with success, until the time was up, or with a failure. A rule can have any name, so the text does not tell; only runs without `won` had no other success than the goal. */
+export function ending(g: Pick<GenerationStats, 'failures' | 'won'>, what: string): 'success' | 'time' | 'failure' {
+  const won = g.won ? (g.won[what] ?? 0) : what === 'Reached goal' ? g.failures[what] : 0;
+  return won * 2 > g.failures[what] ? 'success' : what === 'Timed out' ? 'time' : 'failure';
+}
 /** Good when it stays at nothing. */
 const MISHAPS: RewardType[] = ['hazardTouch', 'boundaryLeave', 'collisionCount'];
 const ENOUGH = 5; // generations before "never" means something
@@ -49,8 +56,8 @@ function progress(stats: GenerationStats[], p: Project, a: AgentDef | undefined)
   if (!stands && up.way > 0 && all.way === 0) return { is: 'learning', level: 'info', text: `The best score rose from ${s2(up.from)} to ${s2(up.to)} over the last ${w} generations, but the average has not followed yet: a few brains found something, and most changes to them still make it worse.` };
   if (!stands) return null;
   const still = `for ${wait} generations: the best stays at ${s2(Math.max(...best.slice(-wait)))} and the average near ${s2(mean(avg.slice(-wait)))}.`;
-  if (mean(stats.slice(-ENOUGH).map(g => g.completion)) >= 0.5) return { is: 'solved', level: 'good', text: `Most agents reach the goal, and nothing has improved ${still} The task is learned; more training will change little.` };
-  const goal = a && goalsOf(p, a)[0], senses = a?.sensors.some(s => s.enabled && ['targetDistance', 'raycast', 'position', 'objectProximity'].includes(s.type));
+  if (mean(stats.slice(-ENOUGH).map(g => g.completion)) >= 0.5) return { is: 'solved', level: 'good', text: `Most agents ${winningRules(p).length ? 'succeed' : 'reach the goal'}, and nothing has improved ${still} The task is learned; more training will change little.` };
+  const goal = a && goalsOf(p, a)[0], senses = a?.sensors.some(s => s.enabled && ['targetDistance', 'relativePosition', 'raycast', 'position', 'objectProximity'].includes(s.type));
   return { is: 'stalled', level: 'warn', text: `No progress ${still} ${
     lost ? `No rule pays for getting nearer to “${lost.zone.name}”. Add one, such as Target distance.`
       : goal && !last.completion && !senses ? `The brain has no sensor that tells it where “${goal.zone.name}” is. Add Target distance as a sensor.`
@@ -65,32 +72,32 @@ export function diagnose(stats: GenerationStats[], p: Project, episodeSeconds = 
 
   const ends = Object.entries(g.failures).sort((x, y) => y[1] - x[1]), total = ends.reduce((s, e) => s + e[1], 0);
   if (total) {
-    const [what, count] = ends[0], share = count / total, bad = what !== 'Timed out' && what !== 'Reached goal';
-    const tip = share < 0.5 ? '' : what === 'Fell over' ? ' Pay for staying upright, or allow a larger tilt in the failure conditions.'
+    const [what, count] = ends[0], share = count / total, how = ending(g, what), by = endedBy(p, what);
+    const tip = share < 0.5 || by ? '' : what === 'Fell over' ? ' Pay for staying upright, or allow a larger tilt in the failure conditions.'
       : what === 'Left boundary' && !a?.sensors.some(s => s.enabled && s.type === 'boundaryProximity') ? ' It has no sensor that notices the edge: add Boundary proximity.'
         : what === 'Physics instability' ? ' Raise the physics rate, or make very light bodies heavier.' : '';
-    add(what === 'Reached goal' ? 'good' : bad && share >= 0.5 ? 'warn' : 'info', `${count === total ? `All ${total}` : `${count} of ${total}`} ${ENDED[what] ?? `ended with “${what}”`}. An episode lasted ${g.avgDuration.toFixed(1)} of ${episodeSeconds} s on average.${tip}`);
+    add(how === 'success' ? 'good' : how === 'failure' && share >= 0.5 ? 'warn' : 'info', `${count === total ? `All ${total}` : `${count} of ${total}`} ${by ? `met “${what}”, which ends an attempt` : ENDED[what] ?? `ended with “${what}”`}. An episode lasted ${g.avgDuration.toFixed(1)} of ${episodeSeconds} s on average.${tip}`);
   }
 
   const state = progress(stats, p, a); if (state) add(state.level, state.text);
 
   // what each rule and zone gave: names are unique within a project
-  const zones = p.objects.filter(o => o.zone), goals = zones.filter(o => ['goal', 'finish'].includes(o.zone!.role));
+  const zones = p.objects.filter(o => o.zone), goals = zones.filter(o => ['goal', 'finish'].includes(o.zone!.role)), wins = winningRules(p);
   const pays = [...p.rewards.filter(r => r.enabled && r.value > 0 && !MISHAPS.includes(r.type) && r.type !== 'energy'), ...zones.filter(o => o.zone!.value > 0 && ['goal', 'finish', 'reward', 'path'].includes(o.zone!.role))].map(x => names.get(x.id)!);
   const paid = Object.entries(g.breakdown).filter(e => Number.isFinite(e[1])), plus = paid.reduce((s, e) => s + Math.max(0, e[1]), 0), worst = paid.reduce((m, e) => (e[1] < m[1] ? e : m), ['', 0] as [string, number]);
   const meant = p.rewards.find(r => names.get(r.id) === worst[0]), away = meant && meant.value > 0 && (meant.type === 'targetDistance' || meant.type === 'velocity' || meant.type === 'pathProgress');
   if (-worst[1] > Math.max(plus, 0.05)) add('warn', away ? `“${worst[0]}” is below zero, at ${n(worst[1])} per episode on average: most agents move the wrong way.` : `“${worst[0]}” takes away more than everything else gives: ${n(worst[1])} against ${n(plus)} per episode. The best way to score may be to do as little as possible.`);
 
-  const idle = new Set(p.rewards.filter(r => IDLE.includes(r.type)).map(r => names.get(r.id)!)), best = Object.entries(g.bestBreakdown), up = best.reduce((s, e) => s + Math.max(0, e[1]), 0);
+  const idle = new Set(p.rewards.filter(r => IDLE.includes(r.type) && !r.after).map(r => names.get(r.id)!)), best = Object.entries(g.bestBreakdown), up = best.reduce((s, e) => s + Math.max(0, e[1]), 0);
   const free = best.filter(e => idle.has(e[0]) && e[1] > 0).sort((x, y) => y[1] - x[1]), share = up > 0 ? free.reduce((s, e) => s + e[1], 0) / up : 0;
   if (share >= 0.8 && pays.some(x => !idle.has(x))) add('info', `${Math.round(share * 100)} % of what the best agent earned came from ${list(free.map(e => `“${e[0]}”`))}, which also pays an agent that stands still. Give the rules for what it should do more weight.`);
 
   // what never happened, once there were enough generations to say so; the first finding may have said it already
   if (stats.length < ENOUGH || state?.is === 'equal') return out.slice(0, MOST);
-  const missed = goals.length > 0 && stats.every(s => !s.completion), quote = (xs: string[]) => list(xs.map(x => `“${x}”`)), have = (xs: string[]) => (xs.length > 1 ? 'have' : 'has');
-  const arrive = new Set([...goals, ...p.rewards.filter(r => r.type === 'goalEnter' || r.type === 'completionTime')].map(x => names.get(x.id)!)), never = pays.filter(x => !stats.some(s => s.breakdown[x] || s.bestBreakdown[x]));
-  const due = missed ? never.filter(x => arrive.has(x)) : [], rest = never.filter(x => !due.includes(x));
-  if (missed) add(state?.is === 'learning' ? 'info' : 'warn', `No agent has reached the goal in ${stats.length} generations${due.length ? `, so ${quote(due)} ${have(due)} not paid yet` : ''}.`);
+  const missed = goals.length + wins.length > 0 && stats.every(s => !s.completion), quote = (xs: string[]) => list(xs.map(x => `“${x}”`)), have = (xs: string[]) => (xs.length > 1 ? 'have' : 'has');
+  const arrive = new Set([...goals, ...wins, ...p.rewards.filter(r => r.type === 'goalEnter' || r.type === 'completionTime')].map(x => names.get(x.id)!)), never = pays.filter(x => !stats.some(s => s.breakdown[x] || s.bestBreakdown[x]));
+  const due = missed ? never.filter(x => arrive.has(x)) : [], waits = new Set(p.rewards.filter(r => never.includes(names.get(r.after ?? '') ?? '')).map(r => names.get(r.id)!)), rest = never.filter(x => !due.includes(x) && !waits.has(x)); // a later stage cannot pay before the earlier one has
+  if (missed) add(state?.is === 'learning' ? 'info' : 'warn', `No agent has ${wins.length ? 'succeeded' : 'reached the goal'} in ${stats.length} generations${due.length ? `, so ${quote(due)} ${have(due)} not paid yet` : ''}.`);
   if (rest.length) add('warn', `${quote(rest)} ${have(rest)} not paid once in ${stats.length} generations, so ${rest.length > 1 ? 'they teach' : 'it teaches'} nothing yet.`);
   return out.slice(0, MOST);
 }

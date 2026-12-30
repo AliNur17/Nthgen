@@ -84,18 +84,18 @@ const middleSign = () => disc((g, n) => {
 /** Collision shapes as the engine has them, the middle of each body's mass, and the point each agent balances on. */
 export class PhysicsLayer {
   readonly group = new THREE.Group();
-  private bodies = new Map<string, THREE.Group>(); private masses: Mass[] = []; private agents: { id: string; sign: THREE.Points; drop: THREE.Line; at: Vec3 | null; mass: number }[] = [];
+  private bodies = new Map<string, THREE.Group>(); private parts: { of: string; is: THREE.Object3D }[] = []; private masses: Mass[] = []; private agents: { id: string; sign: THREE.Points; drop: THREE.Line; at: Vec3 | null; mass: number }[] = [];
   private sign: THREE.CanvasTexture | null = null;
 
   set(view: PhysicsView | null) {
-    disposeTree(this.group); this.group.clear(); this.bodies.clear(); this.masses = view?.masses ?? []; this.agents = []; if (!view) return;
+    disposeTree(this.group); this.group.clear(); this.bodies.clear(); this.parts = []; this.masses = view?.masses ?? []; this.agents = []; if (!view) return;
     for (const s of view.shapes) {
       const home = this.home(s.body), solid = solidOf(s), color = COLOR[s.kind], g = new THREE.Group();
       const face = new THREE.Mesh(solid, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide })), edge = new THREE.LineSegments(outline(s, solid), new THREE.LineBasicMaterial({ color }));
-      face.renderOrder = 16; edge.renderOrder = 17; g.add(face, edge); g.position.set(...s.pose.p); g.quaternion.set(...s.pose.q); home.add(g);
+      face.renderOrder = 16; edge.renderOrder = 17; g.add(face, edge); g.position.set(...s.pose.p); g.quaternion.set(...s.pose.q); home.add(g); this.parts.push({ of: s.of, is: g });
     }
     for (const m of this.masses) {
-      const dot = new THREE.Points(new THREE.BufferGeometry().setFromPoints([v3t(m.com)]), new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false, depthTest: false, transparent: true })); dot.renderOrder = 24; dot.name = 'middle'; this.home(m.body).add(dot);
+      const dot = new THREE.Points(new THREE.BufferGeometry().setFromPoints([v3t(m.com)]), new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false, depthTest: false, transparent: true })); dot.renderOrder = 24; dot.name = 'middle'; this.home(m.body).add(dot); this.parts.push({ of: m.agent, is: dot });
     }
     for (const id of new Set(this.masses.map(m => m.agent))) {
       const sign = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]), new THREE.PointsMaterial({ map: (this.sign ??= middleSign()), size: 20, sizeAttenuation: false, depthTest: false, transparent: true })), drop = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, -1, 0)]), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthTest: false }));
@@ -105,10 +105,12 @@ export class PhysicsLayer {
   }
   private home(body: string | null) { const key = body ?? ''; let g = this.bodies.get(key); if (!g) { g = new THREE.Group(); this.bodies.set(key, g); this.group.add(g); } return g; }
 
-  pose(of: (id: string) => Pose | undefined) {
+  /** `gone`: objects and agents that were taken out of the scene. */
+  pose(of: (id: string) => Pose | undefined, gone: ReadonlySet<string> = new Set()) {
+    for (const x of this.parts) x.is.visible = !gone.has(x.of);
     for (const [id, g] of this.bodies) { const t = id ? of(id) : null; if (t) { g.position.set(...t.p); g.quaternion.set(...t.q); } }
     for (const a of this.agents) {
-      const at = (a.at = middleOf(this.masses.filter(m => m.agent === a.id), of)); a.sign.visible = a.drop.visible = !!at; if (!at) continue;
+      const at = (a.at = gone.has(a.id) ? null : middleOf(this.masses.filter(m => m.agent === a.id), of)); a.sign.visible = a.drop.visible = !!at; if (!at) continue;
       a.sign.position.set(...at); a.drop.position.set(...at); a.drop.scale.y = Math.max(1e-3, at[1]);
     }
   }

@@ -98,7 +98,7 @@ export class AnalyzePanel {
       shows ? panel('whole', shows) : null,
       panel('span2', lineChart('Fitness per generation', [{ name: 'Best', values: fit, slot: 0 }, { name: 'Average', values: stats.map(s => s.avg), slot: 1 }, { name: 'Median', values: stats.map(s => s.median), slot: 3, color: 'var(--text-1)', dash: '4 3' }, { name: 'Worst', values: stats.map(s => s.worst), slot: 2 }], { xLabel: 'Generation', xOffset: 1, height: 190, marker: gi }),
         fit.length > 15 && Math.abs(improving) < 1e-3 * Math.max(1, Math.abs(fit[fit.length - 1])) ? note('Best fitness has not improved for 10 generations. Try a larger mutation amount, a different reward, or a new seed.', 'warn') : null),
-      panel('', lineChart('Success rates (%)', [{ name: 'Survival', values: stats.map(s => s.survival * 100), slot: 0 }, { name: 'Goal reached', values: stats.map(s => s.completion * 100), slot: 1 }], { xLabel: 'Generation', xOffset: 1, marker: gi })),
+      panel('', lineChart('Success rates (%)', [{ name: 'Survival', values: stats.map(s => s.survival * 100), slot: 0 }, { name: 'Success', values: stats.map(s => s.completion * 100), slot: 1 }], { xLabel: 'Generation', xOffset: 1, marker: gi })),
       panel('', barChart(`Fitness distribution (gen ${g.gen + 1})`, bins.map((label, i) => ({ label, value: g.histogram[i], fmt: String(g.histogram[i]) }))),
         h('p', { class: 'sec-help', style: 'padding:4px 0 0' }, 'How many individuals scored in each range.')),
       panel('', barChart(`Average reward by rule (gen ${g.gen + 1})`, Object.entries(g.breakdown).map(([k, v]) => ({ label: k, value: v })), { scale: rewards }), sameScale()),

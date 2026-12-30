@@ -2,10 +2,11 @@
 import { h, clear, section, btn, note, guard, selectField, numField, checkField, icon, listen, patch, say } from './dom';
 import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
-import { sensorCard, actionCard, rewardCard, issueNotes, SENSOR_HELP, ACTION_HELP, REWARD_HELP } from './Cards';
+import { sensorCard, actionCard, rewardCard, issueNotes, conditionsField, SENSOR_HELP, ACTION_HELP, REWARD_HELP } from './Cards';
 import { channelName } from './chartMath';
 import { EpisodePlot } from './EpisodePlot';
 import { setupIssues } from '../agents/Setup';
+import { READY } from '../rewards/Ready';
 import type { Sim } from '../physics/Sim';
 import { brainShape, dofCount, dofLabel, jointDofs, undrivenDofs } from '../agents/AgentIO';
 import { LIMITS } from '../model/defaults';
@@ -30,8 +31,8 @@ export class ExperimentPanel {
     const p = store.project, a = Ops.currentAgent();
     if (!a) { patch(this.el, h('div', { class: 'empty' }, 'There is no agent yet. Create one in Rig mode (Joint tool) or start from a template.', h('br'), btn('Go to Rig mode', () => store.setMode('rig'), { cls: 'small' }))); return; }
     const shape = brainShape(a), issues = setupIssues(p, a);
-    const addMenu = <T extends string>(label: string, help: Record<T, string>, add: (t: T) => void) => {
-      const sel = h('select', { 'aria-label': label, style: 'width:auto;flex:1' }, h('option', { value: '' }, label), Object.keys(help).map(k => h('option', { value: k, title: help[k as T] }, Ops.prettyType(k))));
+    const addMenu = <T extends string>(label: string, help: Record<T, string>, add: (t: T) => void, more: Node[] = []) => {
+      const sel = h('select', { 'aria-label': label, style: 'width:auto;flex:1' }, h('option', { value: '' }, label), Object.keys(help).map(k => h('option', { value: k, title: help[k as T] }, Ops.prettyType(k))), more);
       listen(sel, 'change', e => { const s = e.currentTarget as HTMLSelectElement, t = s.value as T; s.value = ''; if (t) guard(() => add(t)); });
       return sel;
     };
@@ -55,7 +56,11 @@ export class ExperimentPanel {
       section(`Rewards (${p.rewards.length})`, [
         ...p.rewards.map(r => rewardCard(r, this.open.has(r.id), () => this.toggle(r.id))),
         !p.rewards.length && !p.objects.some(o => o.zone && ['goal', 'finish', 'reward', 'path'].includes(o.zone.role)) ? note('No reward rules and no goal zones: every agent will score 0 and nothing can be learned.', 'warn') : null,
-        h('div', { class: 'btn-row' }, addMenu<RewardRule['type']>('+ Add reward rule…', REWARD_HELP, t => { const r = Ops.addReward(t); if (r) this.open.add(r.id); store.check('reward'); })),
+        h('div', { class: 'btn-row' }, addMenu<RewardRule['type']>('+ Add reward rule…', REWARD_HELP, t => {
+          const ready = READY.find(x => x.name === t as string); if (!ready) { const r = Ops.addReward(t); if (r) this.open.add(r.id); return; }
+          const rules = ready.make(p, a), last = rules.at(-1)!; this.open.add(last.id);
+          store.commit('Add reward rule', pr => { pr.rewards.push(...rules); }); store.select({ kind: 'reward', id: last.id }); store.check('reward');
+        }, [h('optgroup', { label: 'Ready-made' }, READY.map(x => h('option', { value: x.name, title: x.help }, x.name)))])),
       ], { id: 'rewards', help: 'Fitness = the sum of these rules (plus the values of zones the agent triggers). Training maximizes it.' }),
       section('Failure conditions', [
         numField('Fall height', a.failure.fallHeight, v => guard(() => store.commit('Fall height', () => { a.failure.fallHeight = v; })), { min: 0, step: 0.05, unit: 'm', help: 'Ends the episode (“Fell over”) when the root body drops below this height. 0 = off.' }),
@@ -67,7 +72,7 @@ export class ExperimentPanel {
       ], { open: false }),
       section('Spawn', [
         numField('Random offset', a.spawn.jitter, v => guard(() => store.commit('Spawn jitter', () => { a.spawn.jitter = v; })), { min: 0, step: 0.05, unit: 'm', help: 'Random start position per episode for robustness.' }),
-        checkField('Vary every generation', p.training.randomizeSpawn, v => guard(() => store.commit('Randomize spawn', () => { p.training.randomizeSpawn = v; })), { help: 'Use a new random start each generation instead of always the same one.' }),
+        conditionsField(),
         h('p', { class: 'sec-help', style: 'padding:0' }, 'Move the spawn point by selecting the agent and using the Move tool.'),
       ], { open: false }),
       section('World physics', this.insp.physicsFields(), { open: false }),
@@ -101,10 +106,10 @@ export class TestPanel {
     this.built = this.key();
     const speed = h('select', { 'aria-label': 'Simulation speed', style: 'width:auto' }, [0.1, 0.25, 0.5, 1, 2, 4, 8].map(v => h('option', { value: String(v), selected: v === s.speed }, `${v}×`)));
     listen(speed, 'change', e => { s.speed = +(e.currentTarget as HTMLSelectElement).value; });
-    const brainSel = h('select', { 'aria-label': 'Brain', style: 'width:auto' }, ([['auto', 'Best available'], ['random', 'Random brain'], ['saved', 'Saved brain'], ['champion', 'Training champion'], ['default', 'Default outputs'], ['manual', 'Manual control']] as [BrainSource, string][]).map(([v, l]) => h('option', { value: v }, l)));
+    const brainSel = h('select', { 'aria-label': 'Brain', style: 'width:auto' }, ([['auto', 'Best available'], ['random', 'Random brain'], ['saved', 'Saved brain'], ['champion', 'Training champion'], ['default', s.primary!.agent.actions.some(x => x.enabled && x.formula) ? 'Script' : 'Default outputs'], ['manual', 'Manual control']] as [BrainSource, string][]).map(([v, l]) => h('option', { value: v }, l)));
     listen(brainSel, 'change', e => s.preview((e.currentTarget as HTMLSelectElement).value as BrainSource));
     const manual = s.brainLabel === 'Manual control';
-    brainSel.value = manual ? 'manual' : s.brainLabel === 'Saved brain' ? 'saved' : s.brainLabel === 'Training champion' ? 'champion' : s.brainLabel === 'Default outputs' ? 'default' : s.brainLabel === 'Timeline only' ? 'auto' : 'random';
+    brainSel.value = manual ? 'manual' : s.brainLabel === 'Saved brain' ? 'saved' : s.brainLabel === 'Training champion' ? 'champion' : s.brainLabel === 'Default outputs' || s.brainLabel === 'Script' ? 'default' : s.brainLabel === 'Timeline only' ? 'auto' : 'random';
     patch(this.el,
       h('div', { class: 'panel-head' }, icon(s.paused ? 'pause' : 'play', 13), `${s.kind === 'watch' ? 'Watching' : 'Preview'}${s.paused ? ' (paused)' : ''}`, h('span', { class: 'spacer' }),
         h('button', { class: 'node-btn on', title: 'Close (Esc)', 'aria-label': 'Close simulation', onclick: () => s.stop() }, icon('x', 13))),
@@ -206,7 +211,7 @@ export class TestPanel {
     this.caption.children[0].textContent = s.brainLabel;
     this.caption.children[1].textContent = s.sims.length > 1
       ? `${sim.t.toFixed(1)} s · ${done} of ${s.sims.length} finished · best so far ${Math.max(...s.sims.map(x => x.reward)).toFixed(2)}`
-      : `${m.t.toFixed(1)} of ${sim.T} s · reward ${m.reward.toFixed(2)}${s.watchScore === null ? '' : ` (${s.watchScore.toFixed(2)} in training)`}${s.lookingBack ? ' · looking back' : sim.done ? ` · ${sim.outcome}` : s.paused ? ' · paused' : ''}`;
+      : `${m.t.toFixed(1)} of ${sim.T} s · reward ${m.reward.toFixed(2)}${s.watchScore === null ? '' : ` (${s.watchScore.toFixed(2)} in training${s.tries > 1 ? `, mean of ${s.tries} attempts` : ''})`}${s.lookingBack ? ' · looking back' : sim.done ? ` · ${sim.outcome}` : s.paused ? ' · paused' : ''}`;
     if (s.sims.length !== 1) return;
     this.showBreakdown(m.breakdown, m.reward, sim);
     const at = s.tape.shown; if (!at) return;

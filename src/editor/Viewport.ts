@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { isTouch } from '../ui/phone';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import type { Project, SceneObject, Vec3 } from '../model/types';
+import type { AgentDef, Project, SceneObject, Vec3 } from '../model/types';
 import type { Sel, Store } from '../app/Store';
 import { AgentVisual } from './AgentVisual';
 import { trackedJoints } from './Belt';
@@ -19,11 +19,12 @@ import { ParticleField } from '../particles/ParticleSystem';
 import { AirView } from './AirView';
 import { drawThumbnail } from './Thumbnail';
 import { isShown, worldTransform } from '../scene/SceneUtil';
+import { placesOf } from '../agents/Setup';
 import { DEG, quat, v3, type Quat } from '../util/math';
 import { flyPose, focusPose, framePose, wheelNotches, zoomOrtho, zoomPose, type Pose } from './nav';
 import { dragShift, type Spot } from './Walk';
 import type { Sim } from '../physics/Sim';
-import { limitMarks, physicsView, plannedView, type Moment, type PhysicsView } from '../physics/Moment';
+import { allBodies, limitMarks, physicsView, plannedView, type Moment, type PhysicsView } from '../physics/Moment';
 import { MarkLayer, PhysicsLayer, type Drawn } from './Marks';
 
 export type DrawPlane = 'ground' | 'top' | 'front' | 'side' | 'camera';
@@ -33,7 +34,7 @@ export type ViewName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 
 const VIEW_DIR: Record<ViewName, Vec3> = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0.0001], bottom: [0, -1, 0.0001], persp: [0.6, 0.5, 0.75] };
 const FLY_SECONDS = 0.35;
 
-interface SimView { sim: Sim; vis: AgentVisual; trail: GroundTrail }
+interface SimView { sim: Sim; vis: AgentVisual; /** The other agents in its scene, as in sim.others. */ others: AgentVisual[]; trail: GroundTrail }
 
 export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
@@ -297,7 +298,7 @@ export class Viewport {
   private sizeMarkers() {
     this.camera.updateMatrixWorld(); // also sets its inverse
     const size = (v: AgentVisual, px: number) => v.sizeMarkers(px, at => this.metersPerPixel(at));
-    if (this.sims.length) size(this.sims[0].vis, 8); else for (const e of this.agentCache.values()) if (e.vis.group.visible) size(e.vis, this.store.mode === 'rig' ? 15 : 10); // in Rig they carry letters
+    if (this.sims.length) for (const v of [this.sims[0].vis, ...this.sims[0].others]) size(v, 8); else for (const e of this.agentCache.values()) if (e.vis.group.visible) size(e.vis, this.store.mode === 'rig' ? 15 : 10); // in Rig they carry letters
   }
 
   /** Sunlight only casts shadows in a 30 m square, so during a run the square follows the agent. Light and target
@@ -368,7 +369,7 @@ export class Viewport {
   sync() {
     const p = this.store.project, look = this.look, lookKey = JSON.stringify(look);
     this.ground.visible = p.settings.ground;
-    if (this.sims.length && lookKey !== this.simLook) this.sims.forEach((s, i) => { this.simRoot.remove(s.vis.group); disposeTree(s.vis.group); s.vis = this.simVisual(s.sim, i); this.simRoot.add(s.vis.group); });
+    if (this.sims.length && lookKey !== this.simLook) this.sims.forEach((s, i) => { for (const v of [s.vis, ...s.others]) { this.simRoot.remove(v.group); disposeTree(v.group); } s.vis = this.simVisual(s.sim, i); s.others = s.others.map(v => this.guestVisual(v.agent)); this.simRoot.add(...[s.vis, ...s.others].map(v => v.group)); });
     // scene objects
     const seen = new Set<string>();
     for (const o of p.objects) {
@@ -483,6 +484,7 @@ export class Viewport {
     // animated objects follow their tracks while scrubbing
     for (const o of p.objects) {
       const e = this.objCache.get(o.id); if (!e) continue;
+      const out = this.gone.has(o.id); if (out !== !!e.obj.userData.out) { e.obj.userData.out = out; e.obj.visible = !out && isShown(p, o); }
       const pv = trackValue(p.animation, `obj:${o.id}:position`, this.store.frame), rv = trackValue(p.animation, `obj:${o.id}:rotation`, this.store.frame), sv = trackValue(p.animation, `obj:${o.id}:scale`, this.store.frame);
       const ov = this.envOverride.get(o.id);
       if (ov) { e.obj.position.set(...ov.p); e.obj.quaternion.set(...ov.q); continue; }
@@ -512,7 +514,7 @@ export class Viewport {
     disposeTree(this.overlayRoot); this.overlayRoot.clear();
     this.grid.visible = !!this.overlays.grid;
     const p = this.store.project;
-    this.labels.set('zones', this.overlays.names ? p.objects.filter(o => o.zone && isShown(p, o)).map(o => this.zoneLabel(o)) : []);
+    this.labels.set('zones', this.overlays.names ? p.objects.filter(o => o.zone && isShown(p, o) && !this.gone.has(o.id)).map(o => this.zoneLabel(o)) : []);
     const limits: Label[] = [];
     // Rig mode: every mesh object shows its centre-of-mass node, the point a body built from it is jointed at
     if (this.store.mode === 'rig' && this.overlays.skeleton === true && !this.sims.length) for (const o of p.objects) {
@@ -581,14 +583,13 @@ export class Viewport {
           this.overlayRoot.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x38d1c4, transparent: true, opacity: strong ? 1 : 0.35 })));
         }
       }
-      if (this.overlays.rewards) {
+      if (this.overlays.rewards && (!a.joins || a === (p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0]))) { // agents that only join are not rewarded
         const root = fk.get(ordered(a)[0]?.id ?? '');
         for (const r of p.rewards) {
-          if (!r.enabled || !['targetDistance', 'pathProgress', 'goalEnter'].includes(r.type) || !root) continue;
+          if (!r.enabled || !(['targetDistance', 'pathProgress', 'goalEnter'].includes(r.type) || (['condition', 'contact'].includes(r.type) && r.targetId)) || !root) continue;
           const strong = this.strong(r.id); if (!shows(this.overlays.rewards, strong)) continue;
-          const tgt = p.objects.find(o => o.id === r.targetId) ?? p.objects.find(o => o.zone?.role === 'goal' || o.zone?.role === 'finish');
-          if (!tgt) continue;
-          const tp = worldTransform(p, tgt).p;
+          const tp = placesOf(p, r.targetId).sort((x, y) => v3.dist(x, root.p) - v3.dist(y, root.p))[0] ?? placesOf(p, p.objects.find(o => o.zone?.role === 'goal' || o.zone?.role === 'finish')?.id)[0];
+          if (!tp) continue;
           const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([v3t(root.p), v3t(tp)]), new THREE.LineDashedMaterial({ color: 0x3ecf6e, dashSize: 0.15, gapSize: 0.12, transparent: true, opacity: strong ? 1 : 0.4 }));
           ln.computeLineDistances(); this.overlayRoot.add(ln);
         }
@@ -624,7 +625,7 @@ export class Viewport {
       return out;
     }
     if (s.kind !== 'agent' && s.kind !== 'joint' && s.kind !== 'part') return [];
-    const id = s.kind === 'agent' ? s.id : s.agentId, run = this.sims[0]?.sim.agent.id === id ? this.sims[0].vis : null, vis = run ?? this.agentCache.get(id ?? '')?.vis;
+    const id = s.kind === 'agent' ? s.id : s.agentId, run = this.sims[0] && [this.sims[0].vis, ...this.sims[0].others].find(v => v.agent.id === id), vis = run ?? this.agentCache.get(id ?? '')?.vis;
     if (!vis) return [];
     if (s.kind === 'joint') return [...(shows(this.overlays.skeleton, this.about(id ?? '')) ? [vis.markers.get(s.id)] : []), ...vis.solids.filter(x => x.joint === s.id && !x.part).map(x => x.mesh)].filter(x => !!x);
     return vis.solids.filter(x => s.kind === 'agent' || x.part === s.id).map(x => x.mesh);
@@ -677,14 +678,15 @@ export class Viewport {
 
   private simLook = '';
   private simVisual(sim: Sim, i: number) { this.simLook = JSON.stringify(this.look); return new AgentVisual(sim.agent, { ghost: i === 0 ? 1 : 0.2, look: this.look }); }
+  private guestVisual(a: AgentDef) { return new AgentVisual(a, { look: this.look }); }
   setSims(sims: Sim[], now: Moment | null = null) {
     this.now = now;
-    for (const s of this.sims) { this.simRoot.remove(s.vis.group, s.trail); for (const o of [s.vis.group, s.trail]) disposeTree(o); }
+    for (const s of this.sims) for (const o of [s.vis.group, ...s.others.map(v => v.group), s.trail]) { this.simRoot.remove(o); disposeTree(o); }
     this.sims = sims.map((sim, i) => {
-      const vis = this.simVisual(sim, i);
+      const vis = this.simVisual(sim, i), others = i ? [] : sim.others.map(o => this.guestVisual(o.agent)); // further simulations show only the agent they score
       const trail = new GroundTrail(i === 0 ? 0xe9edf2 : 0x4c9aff, i === 0 ? 0.9 : 0.3);
-      this.simRoot.add(vis.group, trail);
-      return { sim, vis, trail };
+      this.simRoot.add(vis.group, ...others.map(v => v.group), trail);
+      return { sim, vis, others, trail };
     });
     this.updatePhysics();
     if (sims.length) this.followNew(sims[0].rootPos()); else this.followAgent(0); // undo the shift now: a project opened next sets its own camera
@@ -697,18 +699,23 @@ export class Viewport {
   /** Draw the simulations as they are, or the first one at another moment of its run. */
   updateSims(now: Moment | null = this.now, extend = true) {
     this.envOverride.clear(); this.now = now;
+    const gone = new Set(now?.gone ?? this.sims[0]?.sim.gone), changed = gone.size !== this.gone.size || [...gone].some(id => !this.gone.has(id)); this.gone = gone;
     this.sims.forEach((s, i) => {
       s.vis.setPose((!i && now?.bodies) || s.sim.transforms());
       s.vis.showSkeleton(i === 0 && shows(this.overlays.skeleton, this.about(s.sim.agent.id)));
       if (this.overlays.paths && extend) { const r = s.sim.rootPos(); s.trail.extend(r[0], r[2]); }
       s.trail.visible = !!this.overlays.paths;
+      s.others.forEach((v, k) => { v.group.visible = !gone.has(v.agent.id); v.setPose(now?.bodies ?? s.sim.others[k].transforms()); v.showSkeleton(shows(this.overlays.skeleton, this.about(v.agent.id))); });
       if (i === 0) for (const [id, t] of now?.env ?? s.sim.envTransforms()) this.envOverride.set(id, t);
     });
-    if (this.sims.length) this.updatePose();
+    if (this.sims.length || changed) this.updatePose();
+    if (changed) this.updateOverlays(); // the names of zones
     this.drawMarks();
   }
   /** What the first agent did at the moment on show. */
   private now: Moment | null = null;
+  /** What was taken out of the scene by then. */
+  private gone: ReadonlySet<string> = new Set();
   private runRoot() { return this.now?.root ?? this.sims[0].sim.rootPos(); }
   /** Whether anything needs the marks of a moment, which cost some time to work out. */
   get marking() { return !!(this.overlays.sensors || this.overlays.rewards || this.overlays.limits || this.overlays.collision); }
@@ -718,7 +725,7 @@ export class Viewport {
   private drawMarks() {
     const m = this.sims.length ? this.now : null, a = this.sims[0]?.sim.agent, o = this.overlays, all: Drawn[] = [], rays: Drawn[] = [], labels: Label[] = [];
     if (m && a) {
-      const sensors = new Set(a.sensors.map(s => s.id)), seen = new Map<string, [show: boolean, strong: boolean]>(), top = Math.max(m.root[1], ...[...m.bodies.values()].map(b => b.p[1])), casts = new Set(a.sensors.filter(s => s.type === 'raycast').map(s => s.id));
+      const sensors = new Set(a.sensors.map(s => s.id)), seen = new Map<string, [show: boolean, strong: boolean]>(), top = Math.max(m.root[1], ...a.joints.map(j => m.bodies.get(j.id)?.p[1] ?? m.root[1])), casts = new Set(a.sensors.filter(s => s.type === 'raycast').map(s => s.id));
       let row = 0;
       for (const k of m.marks) {
         const sensor = sensors.has(k.of); let v = seen.get(k.of);
@@ -750,8 +757,8 @@ export class Viewport {
   private posePhysics() {
     if (this.overlays.collision) {
       const m = this.now, run = this.sims.length > 0, frames = new Map(run ? [] : [...this.agentCache.values()].flatMap(a => [...a.vis.frames])), pose = (o?: THREE.Object3D) => (o ? { p: o.position.toArray() as Vec3, q: o.quaternion.toArray() as Quat } : undefined);
-      const live = run && !m ? this.sims[0].sim.transforms() : m?.bodies;
-      this.physics.pose(id => (run ? live?.get(id) ?? this.envOverride.get(id) ?? pose(this.objCache.get(id)?.obj) : pose(frames.get(id) ?? this.objCache.get(id)?.obj)));
+      const live = run && !m ? allBodies(this.sims[0].sim) : m?.bodies;
+      this.physics.pose(id => (run ? live?.get(id) ?? this.envOverride.get(id) ?? pose(this.objCache.get(id)?.obj) : pose(frames.get(id) ?? this.objCache.get(id)?.obj)), this.gone);
     }
     this.labels.set('mass', this.overlays.collision ? this.physics.labels : []);
   }
