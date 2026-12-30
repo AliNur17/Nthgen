@@ -298,7 +298,7 @@ export function modal(title: string, body: Child[], buttons: { label: string; cl
     dlg.querySelector<HTMLElement>('.modal-foot .primary')?.click();
   });
   document.body.appendChild(back);
-  setTimeout(() => (dlg.contains(document.activeElement) ? null : dlg.querySelector<HTMLElement>('input, select, .primary') ?? dlg.querySelector<HTMLElement>('button'))?.focus(), 0);
+  setTimeout(() => (dlg.contains(document.activeElement) ? null : dlg.querySelector<HTMLElement>('input, select, .primary') ?? dlg.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true }), 0);
   return { close, el: dlg };
 }
 

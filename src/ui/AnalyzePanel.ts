@@ -44,7 +44,7 @@ export class AnalyzePanel {
   /** Another project opens: show its own session, not a generation or run picked in the last one. */
   reset() { this.source = 'session'; this.gen = -1; this.compare.clear(); this.trained.clear(); this.nn.reset(); }
   /** What leaving the project would lose here, in words; empty when nothing. */
-  get unsaved() { return this.nn.edited ? 'Your changes to a brain in Analyze are not saved. To keep them, choose Cancel, then “Save into agent” in Analyze.' : ''; }
+  get unsaved() { return this.nn.edited ? 'Your changes to a brain in Analyze are not saved. To keep them, use “Save into agent” in Analyze first.' : ''; }
   private pending = false; private lastRender = 0;
   private queue() { if (this.pending) return; this.pending = true; setTimeout(() => requestAnimationFrame(() => { this.pending = false; this.lastRender = performance.now(); this.render(); }), Math.max(0, 500 - (performance.now() - this.lastRender))); }
 

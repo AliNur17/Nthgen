@@ -31,8 +31,11 @@ export class ProjectManager {
   private told = '';
   constructor() {
     holdTab();
-    let t = 0;
-    store.on('project', () => { clearTimeout(t); t = window.setTimeout(() => { if (store.dirty && store.prefs.autosave) this.keepCopy(); }, 1500); });
+    let t = 0, due = 0;
+    store.on('project', () => { // after a pause, and every 5 s while the work goes on without one
+      if (t) clearTimeout(t); else due = Date.now() + 5000;
+      t = window.setTimeout(() => { t = 0; if (store.dirty && store.prefs.autosave) this.keepCopy(); }, Math.max(0, Math.min(1500, due - Date.now())));
+    });
     window.addEventListener('beforeunload', e => {
       if (store.dirty) writeRecovery(store.project, store.savedAt, store.changedAt);
       if (store.dirty || this.unsavedTraining()) { e.preventDefault(); e.returnValue = ''; }
@@ -105,7 +108,7 @@ export class ProjectManager {
   private askConflict(at: number): Promise<'cancel' | 'copy' | 'replace'> {
     return new Promise(res => {
       let choice: 'cancel' | 'copy' | 'replace' = 'cancel';
-      modal('Changed in another tab', [h('p', {}, `“${store.project.meta.name}” was saved somewhere else at ${new Date(at).toLocaleString()}, after you opened it here. Saving now would replace that version.`)], [
+      modal('Saved again since you opened it', [h('p', {}, `“${store.project.meta.name}” was saved somewhere else at ${new Date(at).toLocaleString()}, after you opened it here. Saving now would replace that version.`)], [
         { label: 'Cancel' },
         { label: 'Replace that version', cls: 'danger', onClick: () => { choice = 'replace'; } },
         { label: 'Save as a copy', cls: 'primary', onClick: () => { choice = 'copy'; } },
@@ -217,7 +220,7 @@ export class ProjectManager {
       const ps = await listProjects();
       patch(list, ...(ps.length ? ps.map(s => h('div', { class: 'proj-item', 'data-key': s.id },
         icon('folder', 16),
-        h('div', { class: 'nm', tabIndex: 0, role: 'button', onclick: () => open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') open(s.id); } }, h('strong', {}, s.name, s.id === store.project.id ? ' (open)' : ''), h('span', {}, about(s))),
+        h('div', { class: 'nm', tabIndex: 0, role: 'button', onclick: () => open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(s.id); } } }, h('strong', {}, s.name, s.id === store.project.id ? ' (open)' : ''), h('span', {}, about(s))),
         btn('', () => duplicate(s.id), { icon: 'copy', iconOnly: true, cls: 'small', title: 'Duplicate' }),
         btn('', () => exportOne(s.id), { icon: 'download', iconOnly: true, cls: 'small', title: 'Export' }),
         btn('', () => del(s.id, s.name, s.runs), { icon: 'trash', iconOnly: true, cls: 'small danger', title: 'Delete' }),

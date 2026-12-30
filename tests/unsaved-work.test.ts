@@ -62,6 +62,14 @@ const runs = () => db.get('nthgen-runs/runs') ?? db.set('nthgen-runs/runs', new 
 beforeEach(() => { kept.clear(); locks.clear(); firsts.clear(); db.clear(); told.length = 0; room = Infinity; answer = ''; vi.useRealTimers(); });
 
 describe('work that was left', () => {
+  it('is copied while changes go on without a pause', async () => {
+    vi.useFakeTimers(); vi.stubGlobal('window', { addEventListener: () => {}, setTimeout: (...x: Parameters<typeof setTimeout>) => setTimeout(...x) });
+    const p = await page(); p.pm.load(p.newProject('Alpha'), 'new'); const change = (i: number) => { p.store.commit('Edit', q => { q.meta.description = `step ${i}`; }); vi.advanceTimersByTime(500); };
+    for (let i = 1; i <= 30; i++) change(i); // 15 s, never still for 1.5 s
+    p.leave(); vi.useRealTimers(); vi.stubGlobal('window', { addEventListener: () => {}, setTimeout: () => 0 });
+    const q = await page(), copy = await q.storage.readRecovery((await q.item('Alpha')).key);
+    expect(+copy!.project.meta.description.slice(5)).toBeGreaterThan(18);
+  });
   it('stays while other projects are started, opened and imported', async () => {
     await left('Alpha'); await left('Beta');
     const p = await page();

@@ -21,7 +21,7 @@ function piece(p: Project, look: string, name: string, [x, z]: [number, number],
   const a = Object.assign(newAgent(name, [x, TOP + 0.045, z]), { worth }, more), root = J(a, 'Foot', null, [0, 0, 0]);
   a.spawn.jitter = jitter; if (more.team === THEIRS) a.spawn.r = [0, 180, 0];
   a.parts.push(Object.assign(newPart(root.id, 'cylinder', [0.46, 0.09, 0.46], [0, 0, 0], color), { name: 'Foot', density: 2, friction: a.joins === 'still' ? 0.9 : 0 }));
-  for (const [shape, size, y] of LOOKS[look]) a.parts.push(Object.assign(newPart(root.id, shape, size, [look === 'knight' && size[0] > 0.3 ? 0.1 : 0, y - 0.045, 0], color), { density: 0.1, friction: 0.2 }));
+  for (const [i, [shape, size, y]] of LOOKS[look].entries()) a.parts.push(Object.assign(newPart(root.id, shape, size, [look === 'knight' && size[0] > 0.3 ? 0.1 : 0, y - 0.045, 0], color), { name: ['Body', 'Head', 'Top', 'Bar'][i], density: 0.1, friction: 0.2 }));
   p.agents.push(a); return a;
 }
 /** What a piece that moves sees, in meters, and what it does about it. */

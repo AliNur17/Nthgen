@@ -60,6 +60,6 @@ export function droneCourse(name: string, template: string, air: AirProps, scene
     newReward('stability', 0.2, 'Calm flight'),
   ];
   p.training = { ...p.training, agentId: a.id, episodeSeconds: 15, algorithm: 'es', populationSize: 64, attempts: 3, randomizeSpawn: true, generations: 172 };
-  p.editor.camera = { p: [-2.2, 3.7, 1.1], target: [0.4, 2.9, 0] }; // in the street, behind the start
+  p.editor.camera = { p: [-1.5, 3.9, 0.9], target: [0.15, 2.85, 0] }; // in the street, behind the start
   return p;
 }

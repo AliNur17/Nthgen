@@ -47,7 +47,7 @@ export function drawThumbnail(st: Studio, p: Project, w: number, h: number): HTM
   const lead = visuals[Math.max(0, p.agents.findIndex(a => a.id === p.training.agentId))], body = lead?.solids.map(s => s.mesh) ?? [];
   for (const m of body) box.expandByObject(m, true);
   // what stands close by is part of the picture while the agent stays large in it; walls and far goals may be cut
-  const room = lead ? radius(box) * 1.5 : Infinity, mid = box.getCenter(new THREE.Vector3()), points = body.flatMap(m => { m.geometry.computeBoundingBox(); return corners(m.geometry.boundingBox!).map(c => c.applyMatrix4(m.matrixWorld)); });
+  const room = lead ? radius(box) * 1.25 : Infinity, mid = box.getCenter(new THREE.Vector3()), points = body.flatMap(m => { m.geometry.computeBoundingBox(); return corners(m.geometry.boundingBox!).map(c => c.applyMatrix4(m.matrixWorld)); });
   const near = [...visuals.filter(v => v !== lead).map(v => v.group), ...things.map(t => t.group).filter(g => g.visible)].map(g => new THREE.Box3().setFromObject(g)).sort((a, b) => a.distanceToPoint(mid) - b.distanceToPoint(mid));
   for (const b of near) { const both = box.clone().union(b); if (radius(both) <= room) { box.copy(both); points.push(...corners(b)); } }
   if (!points.length) points.push(...corners(box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(2, 0.5, 2))));
