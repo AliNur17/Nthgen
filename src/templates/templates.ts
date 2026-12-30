@@ -9,17 +9,19 @@ import { customGoal } from './custom';
 import { flapper } from './flapper';
 import type { TemplateInfo } from './helpers';
 import { obstacles } from './obstacles';
+import { pickAndLift } from './pick-and-lift';
 import { quadrupedWalker } from './quadruped';
 import { rampFlip } from './ramp-flip';
 import { reacher } from './reacher';
+import { roughClimb } from './rough-climb';
 import { sandstorm } from './sandstorm';
 import { strategyBoard } from './strategy-board';
 
 export type { TemplateInfo };
 
 export const TEMPLATES: TemplateInfo[] = [
-  // 1 pick-and-lift.ts
-  // 2 rough-climb.ts
+  pickAndLift,
+  roughClimb,
   strategyBoard,
   cityWind, sandstorm,
   rampFlip,
