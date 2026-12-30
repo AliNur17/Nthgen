@@ -138,6 +138,13 @@ export function rangeActive(p: Project, rangeId: string | null, frame: number): 
   if (!r) return true;
   return r.active && frame >= r.start && frame <= r.end;
 }
+/** Whether an object is there at a frame: inside its time range, and not switched off by a key. */
+export const activeAt = (p: Project, o: SceneObject, frame: number) => rangeActive(p, o.rangeId, frame) && (trackValue(p.animation, `obj:${o.id}:active`, frame)?.[0] ?? 1) > 0.5;
+/** The frame that a run has reached after t seconds. */
+export function frameAt(an: AnimationData, t: number): number {
+  const f = t * an.fps, len = an.end - an.start + 1;
+  return an.loop ? an.start + (f % len) : Math.min(an.end, an.start + f);
+}
 
 /** Items associated with a range, for the range inspector. */
 export function rangeMembers(p: Project, rangeId: string): string[] {
