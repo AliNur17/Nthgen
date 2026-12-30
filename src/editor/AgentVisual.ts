@@ -34,7 +34,7 @@ export class AgentVisual {
 
   constructor(readonly agent: AgentDef, opts: { ghost?: number; pickable?: boolean; look: Look }) {
     const op = opts.ghost ?? 1, { shading, edges } = opts.look, wireframe = shading === 'wire';
-    const body = (id: string, color: THREE.ColorRepresentation, opacity: number) => { const m = { transparent: opacity < 1, opacity, wireframe, polygonOffset: edges, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }; return shading === 'solid' ? new THREE.MeshLambertMaterial({ color: solidGray(id), ...m }) : new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.05, ...m }); };
+    const body = (id: string, color: THREE.ColorRepresentation, opacity: number) => { const m = { transparent: opacity < 1, opacity, wireframe, depthWrite: op === 1 /* ghosts stand in one another: hiding each other, a different one would win in every picture */, polygonOffset: edges, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }; return shading === 'solid' ? new THREE.MeshLambertMaterial({ color: solidGray(id), ...m }) : new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.05, ...m }); };
     for (const j of ordered(agent)) {
       const f = new THREE.Group(); f.name = j.name;
       this.frames.set(j.id, f); this.group.add(f);

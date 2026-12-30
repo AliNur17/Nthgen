@@ -117,7 +117,8 @@ export class Viewport {
     const faded = (m: THREE.LineBasicMaterial, fade: { value: number }) => {
       m.depthWrite = false; m.transparent = true;
       // each level fades out with distance instead of turning into stripes near the horizon
-      m.onBeforeCompile = sh => { sh.uniforms.fade = fade; sh.fragmentShader = `uniform float fade;\n${sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.a *= 1.0 - smoothstep(fade * 0.4, fade, vFogDepth);')}`; };
+      // and stays behind a surface at the height of the ground, by the depth of about two pixels of ground: less would show it in pieces. One pixel is as deep everywhere in the picture and depends only on the height of the camera.
+      m.onBeforeCompile = sh => { sh.uniforms.fade = fade; sh.vertexShader = sh.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>\ngl_Position.z += projectionMatrix[3][3] == 1.0 ? 2e-4 : -projectionMatrix[3][2] * 0.0025 * gl_Position.w / max(abs(cameraPosition.y), 0.5);'); sh.fragmentShader = `uniform float fade;\n${sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.a *= 1.0 - smoothstep(fade * 0.4, fade, vFogDepth);')}`; };
     };
     this.grid = new THREE.Group(); this.grid.position.y = 0.001;
     this.grid.add(...([[80, 0.25], [280, 1], [400, 5]] as const).map(([size, cell], i) => {
@@ -864,9 +865,9 @@ export class Viewport {
   /** Nothing moves and nothing has been drawn for half a second. */
   get idle() { return !this.waiting && performance.now() - this.last > 500; }
 
-  private frame = () => {
+  private frame = (now = performance.now()) => { // the browser passes the time of the picture, which is steadier than the clock
     this.waiting = false; this.drawing = true; this.again = this.store.prefs.alwaysDraw;
-    const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
+    const dt = Math.min(0.1, Math.max(0, now - this.last) / 1000);
     this.last = now;
     this.frames++; this.fpsT += dt;
     if (this.fpsT >= 1) { this.fps = this.frames / this.fpsT; this.frames = 0; this.fpsT = 0; }

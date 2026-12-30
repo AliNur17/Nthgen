@@ -202,7 +202,8 @@ export class SimController {
     // capped: at most ~1/4 s of wall-clock work per frame worth of steps, so slow machines degrade gracefully
     const maxSteps = Math.max(1, Math.floor(240 / Math.max(1, this.sims.length)));
     let n = 0, alive = true;
-    while (this.acc >= step && n < maxSteps) { alive = this.advance(); this.acc -= step; n++; if (!alive) break; }
+    // The nearest step, not the last one: a step takes as long as a picture on most screens, and at the edge of a step a picture got none or two by chance, which made agents jerk.
+    while (this.acc >= step / 2 && n < maxSteps) { alive = this.advance(); this.acc -= step; n++; if (!alive) break; }
     if (n >= maxSteps) this.acc = 0;
     if (!this.single) this.record();
     this.show();
