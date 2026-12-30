@@ -86,6 +86,13 @@ describe('the setup check', () => {
   it('who is aimed at has to take part', () => {
     const { p, a } = scene(), g = guest(p, 'Guard', [4, 1, 0]); delete g.joins; a.sensors.push(Object.assign(newSensor('relativePosition'), { targetId: g.id }));
     expect(one(p, a).text).toBe('“relativePosition” is about “Guard”, which does not take part in the runs of “Body”.'); expect(g.joins).toBe('still');
+    g.visible = false; expect(placesOf(p, g.id)).toEqual([]);
+    expect(one(p, a).text).toBe('“relativePosition” is about “Guard”, which is hidden and so left out of the runs of “Body”.'); expect([g.visible, g.joins]).toEqual([true, 'still']);
+    a.sensors.pop(); g.actions.push(Object.assign(newAction('thrust', [g.joints[0].id], 'Push'), { formula: 'nonsense(' })); expect(says(p, a)).toMatch(/^The script of the action “Push” of “Guard”/); g.visible = false; expect(says(p, a)).toBe(''); // a broken script stops nothing where it is not used
+  });
+  it('an agent without joints can be deleted, and nothing points at it any more', () => {
+    const { p, a } = scene(), g = guest(p, 'Guard', [4, 1, 0]); a.sensors.push(Object.assign(newSensor('relativePosition'), { targetId: g.id })); const r = rule(p, 'contact', { targetId: g.id }); g.joints = []; g.parts = [];
+    setupIssues(p, g).find(i => i.fix?.label === 'Delete “Guard”')!.fix!.run(); expect([p.agents.length, a.sensors[0].targetId, r.targetId]).toEqual([1, null, null]);
   });
   it('stages that are gone, turned off or in a circle', () => {
     const { p, a } = scene(), r = rule(p, 'condition', { name: 'Second', after: 'gone' }); expect(one(p, a).text).toMatch(/waits for a stage that is gone/); expect(r.after).toBeUndefined();
@@ -157,9 +164,11 @@ it('two runs differ when the agents that join do', () => {
 
 it('the diagnosis takes a rule that ends an attempt for what it is', () => {
   const { p } = looseBody(), first = rule(p, 'condition', { name: 'Grab' }), win = rule(p, 'contact', { name: 'Delivered', ends: 'success', after: first.id }), crash = rule(p, 'condition', { name: 'Crash', ends: 'failure' }, -1);
-  expect(['Delivered', 'Crash', 'Timed out', 'Reached goal', 'Fell over'].map(x => ending(p, x))).toEqual(['success', 'failure', 'time', 'success', 'failure']); expect(crash.ends).toBe('failure');
+  const ended = { Delivered: 9, Crash: 3, 'Timed out': 2, 'Reached goal': 4, 'Fell over': 1 }, how = (won?: Record<string, number>) => Object.keys(ended).map(x => ending({ failures: ended, won }, x)); expect(crash.ends).toBe('failure');
+  expect(how({ Delivered: 9, 'Fell over': 1 })).toEqual(['success', 'failure', 'time', 'failure', 'success']); // what counts is how it went, not what the rule is called
+  expect(how()).toEqual(['failure', 'failure', 'time', 'success', 'failure']); // a run from before
   const gen = (o: Partial<GenerationStats>): GenerationStats => ({ gen: 0, best: 1, avg: 0, worst: 0, median: 0, survival: 1, completion: 0, avgDuration: 2, diversity: 1, species: 1, mutationRate: 0.1, breakdown: {}, bestBreakdown: {}, failures: { 'Timed out': 10 }, histogram: [], actionActivity: [], sensorActivity: [], ms: 1, ...o });
-  expect(diagnose([gen({ failures: { Delivered: 9, 'Timed out': 1 }, completion: 0.9 })], p)[0]).toMatchObject({ level: 'good', text: expect.stringMatching(/^9 of 10 met “Delivered”, which ends an attempt\./) });
+  expect(diagnose([gen({ failures: { Delivered: 9, 'Timed out': 1 }, won: { Delivered: 9 }, completion: 0.9 })], p)[0]).toMatchObject({ level: 'good', text: expect.stringMatching(/^9 of 10 met “Delivered”, which ends an attempt\./) });
   expect(diagnose([gen({ failures: { Crash: 9, 'Timed out': 1 } })], p)[0].level).toBe('warn');
   const never = diagnose(Array(6).fill(gen({})), p).map(f => f.text).join('\n'); expect(never).toContain('No agent has succeeded in 6 generations, so “Delivered” has not paid yet.'); expect(never).toContain('“Grab” has not paid once');
   rule(p, 'condition', { name: 'Third', after: win.id }); expect(diagnose(Array(6).fill(gen({})), p).map(f => f.text).join('\n')).not.toContain('Third'); // a later stage cannot have paid yet

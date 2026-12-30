@@ -324,7 +324,9 @@ export interface GenerationStats {
   mutationAmount?: number;
   breakdown: Record<string, number>;     // mean reward per rule name
   bestBreakdown: Record<string, number>;
-  failures: Record<string, number>;
+  failures: Record<string, number>;      // how many attempts ended like this
+  /** How many of those were a success; missing in runs from before rules could end an attempt. */
+  won?: Record<string, number>;
   histogram: number[];                   // fitness distribution (10 bins best..worst)
   actionActivity: number[];
   sensorActivity: number[];

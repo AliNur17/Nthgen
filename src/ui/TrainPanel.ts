@@ -18,7 +18,7 @@ import { LIMITS, uid } from '../model/defaults';
 import type { SimController, WatchItem } from '../app/SimController';
 import { CHANCE, CURVES, CURVES_ES, GENERATION, GENERATION_ES } from '../app/guide';
 import { middle, places, ranked, type Watched } from '../app/watch';
-import type { Algorithm, Project, SavedRun } from '../model/types';
+import type { Algorithm, GenerationStats, Project, SavedRun } from '../model/types';
 import { rng } from '../util/math';
 
 export const ALGO_HELP: Record<Algorithm, string> = {
@@ -323,11 +323,11 @@ export class TrainPanel {
       v('Diversity', l.diversity.toFixed(2), 'How different the brains are from each other', l.species > 1 ? `${l.species} species` : ''),
     );
   }
-  private failures(l: { failures: Record<string, number> }) {
+  private failures(l: Pick<GenerationStats, 'failures' | 'won'>) {
     const entries = Object.entries(l.failures).sort((a, b) => b[1] - a[1]);
     const n = entries.reduce((a, [, v]) => a + v, 0) || 1;
     return h('div', {}, h('div', { class: 'field-label', style: 'margin-bottom:4px' }, 'How episodes ended (last generation)'),
-      h('div', { class: 'failures' }, entries.map(([k, v]) => h('div', {}, h('span', {}, k), h('span', { class: 'bar' }, h('i', { style: `width:${(v / n) * 100}%;background:${{ success: 'var(--ok)', time: 'var(--text-2)', failure: 'var(--err)' }[ending(this.tc.session.project, k)]}` })), h('span', { style: 'font:var(--fs-s) var(--mono);text-align:right' }, String(v))))));
+      h('div', { class: 'failures' }, entries.map(([k, v]) => h('div', {}, h('span', {}, k), h('span', { class: 'bar' }, h('i', { style: `width:${(v / n) * 100}%;background:${{ success: 'var(--ok)', time: 'var(--text-2)', failure: 'var(--err)' }[ending(l, k)]}` })), h('span', { style: 'font:var(--fs-s) var(--mono);text-align:right' }, String(v))))));
   }
 }
 

@@ -213,7 +213,7 @@ function run(c: Checker, x: Raw): SavedRun | null {
     auto: (v, w) => c.like(v, false, w), of: v => (isId(v) ? v : undefined), skipped: (v, w) => c.like(v, false, w),
     again: (v, w) => c.list(v, w, s => (isObj(s) && isNum(s.simulation) && isNum(s.fitness) && isNum(s.at) ? (s as unknown as NonNullable<SavedRun['again']>[number]) : c.bad(w, null))),
     name: v => c.name(v, 'Run'), algorithm: (v, w) => c.one(v, ALGORITHMS, 'ga', w), config: v => training(c, v), champion: v => genome(c, v, 'champion brain'),
-    stats: v => c.list(v, 'results', s => (isObj(s) ? c.fill<SavedRun['stats'][number]>(s, { ...NO_STATS, breakdown: {}, bestBreakdown: {}, failures: {}, histogram: [], actionActivity: [], sensorActivity: [] }, 'results', { breakdown: rec, bestBreakdown: rec, failures: rec, histogram: nums, actionActivity: nums, sensorActivity: nums, mutationAmount: (v, w) => c.num(v, 0, w, 0) }) : c.bad('results', null))),
+    stats: v => c.list(v, 'results', s => (isObj(s) ? c.fill<SavedRun['stats'][number]>(s, { ...NO_STATS, breakdown: {}, bestBreakdown: {}, failures: {}, histogram: [], actionActivity: [], sensorActivity: [] }, 'results', { breakdown: rec, bestBreakdown: rec, failures: rec, won: rec, histogram: nums, actionActivity: nums, sensorActivity: nums, mutationAmount: (v, w) => c.num(v, 0, w, 0) }) : c.bad('results', null))),
   });
 }
 

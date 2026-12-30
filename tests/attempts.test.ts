@@ -7,6 +7,7 @@ import type { Project } from '../src/model/types';
 import { deserialize, serialize } from '../src/persistence/Serializer';
 import { initPhysics } from '../src/physics/Sim';
 import { TEMPLATES } from '../src/templates/templates';
+import { ending } from '../src/training/diagnosis';
 import { evaluate } from '../src/training/Episode';
 import { createMLP } from '../src/training/NeuralNetwork';
 import { TrainingSession } from '../src/training/TrainingSession';
@@ -46,6 +47,11 @@ it('all brains of a generation meet the same conditions, and a run says how ofte
   const c = s.champion!; expect(evaluate(s.project, null, c.genome, c.seed, 0, 3).fitness).toBeCloseTo(c.result.fitness, 10);
   expect(c.result.fitness).toBe(Math.max(...s.stats.map(g => g.best))); // the conditions never changed, so the scores compare
   expect(differences([{ config: s.cfg, project: null }, { config: { ...s.cfg, attempts: undefined }, project: null }])).toEqual([{ what: 'Attempts per brain', values: ['3', '1'] }]);
+});
+
+it('a run remembers which ends were a success, whatever they are called', async () => {
+  const p = walker(); p.training.generations = 1; p.rewards.push(Object.assign(newReward('condition', 1, 'Fell over'), { formula: 'y > 0', ends: 'success' })); const g = (await finished(new TrainingSession(), p)).stats[0];
+  expect([g.failures, g.won, g.completion]).toEqual([{ 'Fell over': 8 }, { 'Fell over': 8 }, 1]); expect(ending(g, 'Fell over')).toBe('success');
 });
 
 it('where the generations meet different conditions, the champion is the best of the newest one', async () => {

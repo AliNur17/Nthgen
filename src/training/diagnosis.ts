@@ -9,10 +9,13 @@ const ENDED: Record<string, string> = {
   'Timed out': 'ran until the time was up', 'Reached goal': 'reached the goal', 'Fell over': 'fell over', 'Hit hazard': 'hit a hazard', 'Left boundary': 'left the boundary',
   'Physics instability': 'were stopped because the physics became unstable', 'Invalid action': 'were stopped because the brain gave no usable number',
 };
-/** The rule that ends an attempt gives its name to the end. */
+/** The rule that gave its name to an end, for the words only. */
 const endedBy = (p: Project, what: string) => { const names = payNames(p); return p.rewards.find(r => r.enabled && r.ends && (r.type === 'condition' || r.type === 'contact') && names.get(r.id) === what); };
-/** How an attempt went that ended like this: with success, when the time was up, or with a failure. */
-export function ending(p: Project, what: string): 'success' | 'time' | 'failure' { return endedBy(p, what)?.ends ?? (what === 'Reached goal' ? 'success' : what === 'Timed out' ? 'time' : 'failure'); }
+/** How the attempts that ended like this went: with success, until the time was up, or with a failure. A rule can have any name, so the text does not tell; only runs without `won` had no other success than the goal. */
+export function ending(g: Pick<GenerationStats, 'failures' | 'won'>, what: string): 'success' | 'time' | 'failure' {
+  const won = g.won ? (g.won[what] ?? 0) : what === 'Reached goal' ? g.failures[what] : 0;
+  return won * 2 > g.failures[what] ? 'success' : what === 'Timed out' ? 'time' : 'failure';
+}
 /** Good when it stays at nothing. */
 const MISHAPS: RewardType[] = ['hazardTouch', 'boundaryLeave', 'collisionCount'];
 const ENOUGH = 5; // generations before "never" means something
@@ -69,8 +72,8 @@ export function diagnose(stats: GenerationStats[], p: Project, episodeSeconds = 
 
   const ends = Object.entries(g.failures).sort((x, y) => y[1] - x[1]), total = ends.reduce((s, e) => s + e[1], 0);
   if (total) {
-    const [what, count] = ends[0], share = count / total, how = ending(p, what), by = endedBy(p, what);
-    const tip = share < 0.5 ? '' : what === 'Fell over' ? ' Pay for staying upright, or allow a larger tilt in the failure conditions.'
+    const [what, count] = ends[0], share = count / total, how = ending(g, what), by = endedBy(p, what);
+    const tip = share < 0.5 || by ? '' : what === 'Fell over' ? ' Pay for staying upright, or allow a larger tilt in the failure conditions.'
       : what === 'Left boundary' && !a?.sensors.some(s => s.enabled && s.type === 'boundaryProximity') ? ' It has no sensor that notices the edge: add Boundary proximity.'
         : what === 'Physics instability' ? ' Raise the physics rate, or make very light bodies heavier.' : '';
     add(how === 'success' ? 'good' : how === 'failure' && share >= 0.5 ? 'warn' : 'info', `${count === total ? `All ${total}` : `${count} of ${total}`} ${by ? `met “${what}”, which ends an attempt` : ENDED[what] ?? `ended with “${what}”`}. An episode lasted ${g.avgDuration.toFixed(1)} of ${episodeSeconds} s on average.${tip}`);

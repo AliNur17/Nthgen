@@ -154,8 +154,8 @@ export class TrainingSession {
   private summarize(results: EpisodeResult[], bestIdx: number, ms: number): GenerationStats {
     const f = results.map(r => r.fitness).sort((a, b) => a - b), n = f.length;
     const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
-    const breakdown: Record<string, number> = {}, failures: Record<string, number> = {};
-    for (const r of results) { for (const [k, v] of Object.entries(r.breakdown)) breakdown[k] = (breakdown[k] ?? 0) + v / n; failures[r.outcome] = (failures[r.outcome] ?? 0) + 1; }
+    const breakdown: Record<string, number> = {}, failures: Record<string, number> = {}, won: Record<string, number> = {};
+    for (const r of results) { for (const [k, v] of Object.entries(r.breakdown)) breakdown[k] = (breakdown[k] ?? 0) + v / n; failures[r.outcome] = (failures[r.outcome] ?? 0) + 1; if (r.success) won[r.outcome] = (won[r.outcome] ?? 0) + 1; }
     const hist = new Array(10).fill(0), lo = f[0], hi = f[n - 1];
     for (const x of f) hist[Math.min(9, Math.floor(((x - lo) / (hi - lo || 1)) * 10))]++;
     const colMean = (key: 'actionActivity' | 'sensorActivity') => { const len = Math.max(0, ...results.map(r => r[key].length)); return Array.from({ length: len }, (_, i) => mean(results.map(r => r[key][i] ?? 0))); };
@@ -163,7 +163,7 @@ export class TrainingSession {
       gen: this.gen, best: f[n - 1], avg: mean(f), worst: f[0], median: n % 2 ? f[(n - 1) / 2] : (f[n / 2 - 1] + f[n / 2]) / 2,
       survival: results.filter(r => r.survived).length / n, completion: results.filter(r => r.success).length / n,
       avgDuration: mean(results.map(r => r.duration)), diversity: this.evolver.diversity, species: this.evolver.species,
-      mutationRate: this.cfg.mutationRate, mutationAmount: this.evolver.strength, breakdown, bestBreakdown: { ...results[bestIdx].breakdown }, failures, histogram: hist,
+      mutationRate: this.cfg.mutationRate, mutationAmount: this.evolver.strength, breakdown, bestBreakdown: { ...results[bestIdx].breakdown }, failures, won, histogram: hist,
       actionActivity: colMean('actionActivity'), sensorActivity: colMean('sensorActivity'), ms,
     };
   }

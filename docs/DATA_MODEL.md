@@ -80,7 +80,7 @@ Sensors produce brain inputs (`sensorChannels` in `src/agents/AgentIO.ts` lists 
 
 `SerializedGenome { nodes{id, kind in|hidden|out|bias, label, layer}, conns{from, to, w, on, innov}, activation }`. One graph format serves all three algorithms: a fixed-topology MLP is a layered graph, and NEAT grows it.
 
-`GenerationStats` per generation: best/avg/median/worst, survival and completion rates, average duration, diversity, species, the mutation rate and the size of the changes that made it (`mutationAmount`; missing in runs recorded before learner 2, where it was the setting all along), mean reward per rule, the best individual's breakdown, outcome counts, a 10-bin fitness histogram, mean action and sensor activity, wall time. `SavedRun` stores the config, all stats and the champion genome.
+`GenerationStats` per generation: best/avg/median/worst, survival and completion rates, average duration, diversity, species, the mutation rate and the size of the changes that made it (`mutationAmount`; missing in runs recorded before learner 2, where it was the setting all along), mean reward per rule, the best individual's breakdown, outcome counts, how many of each were a success (`won`; missing in older runs, where only the goal was one), a 10-bin fitness histogram, mean action and sensor activity, wall time. `SavedRun` stores the config, all stats and the champion genome.
 
 ## Storage
 

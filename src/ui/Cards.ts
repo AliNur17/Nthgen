@@ -7,6 +7,7 @@ import { renameIn, sensorChannels, sensorLabels, sensorVars } from '../agents/Ag
 import { RULE_NAMES, SCRIPT_NAMES, stageOptions, teamsOf, type Issue } from '../agents/Setup';
 import { compileExpr, RULE_VARS } from '../rewards/Expr';
 import { prettyType } from '../app/Ops';
+import { forget } from '../scene/Tree';
 import { thrustSurface } from '../skeleton/Skeleton';
 
 const upd = (label: string, fn: () => void, resetsBrain?: AgentDef) => guard(() => store.commit(label, () => { fn(); if (resetsBrain) resetsBrain.savedBrain = null; }));
@@ -170,7 +171,7 @@ export function rewardCard(r: RewardRule, open: boolean, onOpen: () => void) {
   const p = store.project;
   const sign = r.value >= 0 ? '+' : '';
   const card = h('div', { ...pointedAt('reward', r.id), 'data-key': r.id, class: 'card' + (store.isSelected('reward', r.id) ? ' sel' : '') + (r.enabled ? '' : ' disabled-card') },
-    head(r.name, `${prettyType(r.type)} · ${sign}${r.value}`, r.enabled, v => upd('Toggle rule', () => { r.enabled = v; }), () => upd('Delete rule', () => { p.rewards = p.rewards.filter(y => y !== r); for (const y of p.rewards) if (y.after === r.id) y.after = r.after ?? null; }), open, () => { onOpen(); store.check('reward'); }));
+    head(r.name, `${prettyType(r.type)} · ${sign}${r.value}`, r.enabled, v => upd('Toggle rule', () => { r.enabled = v; }), () => upd('Delete rule', () => { p.rewards = p.rewards.filter(y => y !== r); for (const y of p.rewards) if (y.after === r.id) y.after = r.after ?? null; forget(p, new Set([r.id])); }), open, () => { onOpen(); store.check('reward'); }));
   if (!open) return card;
   const agent = p.agents.find(a => a.id === p.training.agentId) ?? p.agents[0];
   const written = r.type === 'formula' || r.type === 'condition', stage = r.type === 'condition' || r.type === 'contact', stages = stageOptions(p, r);

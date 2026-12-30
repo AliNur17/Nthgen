@@ -7,7 +7,8 @@ import { LIMITS, layPath, newAction, newReward, newSensor } from '../model/defau
 import { compileExpr, FORMULA_VARS, RULE_VARS } from '../rewards/Expr';
 import { misfit } from '../training/NeuralNetwork';
 import { rangeActive, trackValue } from '../animation/Timeline';
-import { findObject, polylineInfo, toLocal, toWorld, worldTransform, zoneCenter, zoneContains, zoneGap } from '../scene/SceneUtil';
+import { forget } from '../scene/Tree';
+import { findObject, isShown, polylineInfo, toLocal, toWorld, worldTransform, zoneCenter, zoneContains, zoneGap } from '../scene/SceneUtil';
 import { quat, v3 } from '../util/math';
 import { ordered, rootOf } from '../skeleton/Skeleton';
 
@@ -30,7 +31,7 @@ export const teamsOf = (p: Project): string[] => [...new Set([...p.objects, ...p
 /** What a reference is called; null when it points at nothing. */
 export const refName = (p: Project, ref: Ref | null | undefined): string | null => (!ref ? null : ref.startsWith('team:') ? (teamsOf(p).includes(ref.slice(5)) ? `Team ${ref.slice(5)}` : null) : [...p.objects, ...p.agents, ...p.agents.flatMap(a => a.joints)].find(x => x.id === ref)?.name ?? null);
 /** Where the things a reference stands for are when an attempt begins. */
-export const placesOf = (p: Project, ref: Ref | null | undefined): Vec3[] => { const is = (x: { id: string; team?: string }) => x.id === ref || (!!x.team && ref === `team:${x.team}`); return [...p.objects.filter(is).map(o => worldTransform(p, o).p), ...p.agents.filter(is).map(a => a.spawn.p)]; };
+export const placesOf = (p: Project, ref: Ref | null | undefined): Vec3[] => { const is = (x: { id: string; team?: string }) => x.id === ref || (!!x.team && ref === `team:${x.team}`); return [...p.objects.filter(o => is(o) && isShown(p, o)).map(o => worldTransform(p, o).p), ...p.agents.filter(a => is(a) && a.visible).map(a => a.spawn.p)]; };
 /** The names a rule's formula and an action's script can use. */
 export const RULE_NAMES = new Set([...FORMULA_VARS, ...Object.keys(RULE_VARS)]);
 export const SCRIPT_NAMES = (a: AgentDef) => new Set([...sensorVars(a), 't']);
@@ -176,8 +177,8 @@ function betterNotToTry(p: Project, a: AgentDef): Issue[] {
 const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] ?? '');
 /** The bodies behind a reference that others can touch, and for each whether it can start a touch: two static ones never do, and one that only keyframes move only when it is what the rule is about. `ref` null: `all`. */
 function solids(p: Project, a: AgentDef, ref: Ref | null, all: 'body' | 'thing', keyed: boolean): boolean[] {
-  const of = (x: AgentDef) => (x === a || x.joins ? x.joints.map(j => !(x.rootFixed && !j.parentId)) : []);
-  const from = (os: SceneObject[]) => os.flatMap(o => (o.type === 'mesh' && o.physics.body !== 'none' ? [o.physics.body === 'dynamic' || (keyed && o.physics.body === 'kinematic')] : []));
+  const of = (x: AgentDef) => (x === a || (x.joins && x.visible) ? x.joints.map(j => !(x.rootFixed && !j.parentId)) : []);
+  const from = (os: SceneObject[]) => os.flatMap(o => (o.type === 'mesh' && o.physics.body !== 'none' && isShown(p, o) ? [o.physics.body === 'dynamic' || (keyed && o.physics.body === 'kinematic')] : []));
   if (!ref) return all === 'body' ? of(a) : [...from(p.objects), ...p.agents.filter(x => x !== a).flatMap(of)];
   const joint = a.joints.find(j => j.id === ref); if (joint) return [!(a.rootFixed && !joint.parentId)];
   const mine = (x: { id: string; team?: string }) => x.id === ref || (!!x.team && ref === `team:${x.team}`);
@@ -212,14 +213,15 @@ function companyIssues(p: Project, a: AgentDef): Issue[] {
   if (many > room) out.push({ level: 'warn', text: `${many} agents with joints join the runs of “${a.name}”, but the simulation can keep only ${room} of them apart. The others pass through each other.` });
   const scripted = (x: AgentDef) => x.actions.some(y => y.enabled && y.formula);
   for (const x of p.agents) {
-    if (x === a || x.joins) for (const y of x.actions) if (y.enabled && y.formula) try { compileExpr(y.formula, SCRIPT_NAMES(x)); } catch (e) { out.push({ level: 'error', text: `The script of the action “${y.name}” of “${x.name}” cannot be used. ${(e as Error).message}` }); }
+    const here = !!x.joins && x.visible; // a hidden agent stays out of the run
+    if (x === a || here) for (const y of x.actions) if (y.enabled && y.formula) try { compileExpr(y.formula, SCRIPT_NAMES(x)); } catch (e) { out.push({ level: 'error', text: `The script of the action “${y.name}” of “${x.name}” cannot be used. ${(e as Error).message}` }); }
     if (x === a) continue;
-    if (x.joins === 'brain' && x.joints.length) {
+    if (here && x.joins === 'brain' && x.joints.length) {
       const shape = brainShape(x), bad = x.savedBrain && misfit(x.savedBrain, shape.inputs, shape.outputs);
       if (!x.savedBrain || bad?.fatal) out.push({ level: 'warn', text: `“${x.name}” joins with its saved brain, but ${bad ? `it no longer fits: ${bad.text}` : 'it has none, so it only holds its default outputs.'}`, fix: scripted(x) ? { label: 'Use its script', run: () => { x.joins = 'formulas'; } } : undefined });
-    } else if (x.joins === 'formulas' && !scripted(x)) out.push({ level: 'warn', text: `“${x.name}” joins with its script, but none of its actions has one.` });
-    const by = x.joins ? null : [...a.sensors, ...p.rewards].find(y => y.enabled && (y.targetId === x.id || (y.jointId === x.id && y.type === 'contact')));
-    if (by) out.push({ level: 'warn', text: `“${by.name}” is about “${x.name}”, which does not take part in the runs of “${a.name}”.`, fix: { label: `Let “${x.name}” join`, run: () => { x.joins = x.savedBrain ? 'brain' : scripted(x) ? 'formulas' : 'still'; } } });
+    } else if (here && x.joins === 'formulas' && !scripted(x)) out.push({ level: 'warn', text: `“${x.name}” joins with its script, but none of its actions has one.` });
+    const by = here ? null : [...a.sensors, ...p.rewards].find(y => y.enabled && (y.targetId === x.id || (y.jointId === x.id && y.type === 'contact')));
+    if (by) out.push({ level: 'warn', text: `“${by.name}” is about “${x.name}”, which ${x.joins ? 'is hidden and so left out of' : 'does not take part in'} the runs of “${a.name}”.`, fix: { label: x.joins ? `Show “${x.name}”` : `Let “${x.name}” join`, run: () => { x.visible = true; x.joins ||= x.savedBrain ? 'brain' : scripted(x) ? 'formulas' : 'still'; } } });
   }
   return out;
 }
@@ -233,7 +235,7 @@ export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'
   // the skeleton
   if (!root) add(true, a.joints.length ? `“${a.name}” has no root joint.` : `“${a.name}” has no joints. Add one with the Joint tool in Rig mode.`,
     a.joints.length ? { label: `Make “${a.joints[0].name}” the root`, run: () => { a.joints[0].parentId = null; a.joints[0].controlMode = 'free'; } }
-      : { label: `Delete “${a.name}”`, run: () => { p.agents = p.agents.filter(x => x.id !== a.id); if (p.training.agentId === a.id) p.training.agentId = p.agents[0]?.id ?? null; } });
+      : { label: `Delete “${a.name}”`, run: () => { p.agents = p.agents.filter(x => x.id !== a.id); if (p.training.agentId === a.id) p.training.agentId = p.agents[0]?.id ?? null; forget(p, new Set([a.id, ...a.joints.map(j => j.id)])); } });
   else {
     const joined = new Set(ordered(a).map(j => j.id)), loose = a.joints.filter(j => !joined.has(j.id));
     if (loose.length) add(false, `Not connected to the root, so left out of the simulation: ${loose.map(j => `“${j.name}”`).join(', ')}.`,

@@ -1,6 +1,7 @@
 // What was different between training runs: their settings, and the projects they were trained in.
 import type { AgentDef, GenerationStats, Project, TrainingConfig } from '../model/types';
 import { words } from '../persistence/check';
+import { takingPart } from '../agents/AgentIO';
 import { teamsOf } from '../agents/Setup';
 
 /** A run to compare. `project` is null when no copy of it was kept. */
@@ -70,7 +71,7 @@ function setup(p: Project, agentId: string | null): Facts {
     things('Joint', joints); things('Body', parts); things('Sensor', sensors); things('Action', actions);
   }
   // agents that join the run are part of what the brain has to deal with
-  for (const g of p.agents) if (g !== a && g.joins) {
+  if (a) for (const g of takingPart(p, a)) {
     const { joints, parts, sensors, actions, visible: _, ...rest } = g, key = `Agent/${g.id}`; things('Agent', [rest]);
     if (g.joins === 'brain') out.set(`${key}/brain`, fact(`Agent “${g.name}”: brain`, g.savedBrain ? g.savedBrain.conns.map(c => [c.from, c.to, c.w, c.on]) : 'none', names, key));
     if (g.joins !== 'still') things('Sensor', sensors, g);
