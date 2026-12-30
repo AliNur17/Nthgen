@@ -4,6 +4,7 @@ import { balancer } from './balancer';
 import { bipedWalker } from './biped';
 import { blank } from './blank';
 import { carNavigation } from './car';
+import { cityWind } from './city-wind';
 import { customGoal } from './custom';
 import { flapper } from './flapper';
 import type { TemplateInfo } from './helpers';
@@ -11,6 +12,7 @@ import { obstacles } from './obstacles';
 import { quadrupedWalker } from './quadruped';
 import { rampFlip } from './ramp-flip';
 import { reacher } from './reacher';
+import { sandstorm } from './sandstorm';
 
 export type { TemplateInfo };
 
@@ -18,8 +20,7 @@ export const TEMPLATES: TemplateInfo[] = [
   // 1 pick-and-lift.ts
   // 2 rough-climb.ts
   // 3 strategy-board.ts
-  // 4 city-wind.ts
-  // 5 sandstorm.ts
+  cityWind, sandstorm,
   rampFlip,
   blank, quadrupedWalker, bipedWalker, flapper, carNavigation, reacher, balancer, obstacles, customGoal,
 ];

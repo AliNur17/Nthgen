@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest';
 import { differences, partAt, type Compared } from '../src/app/runDiff';
 import { checkRun } from '../src/persistence/check';
-import { TEMPLATES } from '../src/templates/templates';
+import { templateById } from '../src/templates/templates';
 import type { GenerationStats, Project } from '../src/model/types';
 
-const p = TEMPLATES.find(t => t.build(t.name).agents.length && t.build(t.name).rewards.length > 1)!.build('A');
+const p = templateById('quadruped').build('A');
 const run = (edit: (p: Project) => void = () => {}, more: Partial<Compared> = {}): Compared => { const q = structuredClone(p); edit(q); return { config: { ...q.training, agentId: q.agents[0].id }, simulation: 2, project: q, ...more }; };
 const rows = (...r: Compared[]) => Object.fromEntries(differences(r).map(d => [d.what, d.values]));
 
