@@ -101,6 +101,12 @@ it('training on a path or goal that pays nothing is stopped, with a rule for the
 });
 
 describe('setups in which not trying scores best', () => {
+  it('a goal that costs something while a rule pays for arriving also gets a number', () => {
+    for (const [zone, enter, alive, label] of [[-100, 101, 6, 'Make “Finish” −53'], [-5, 6, 1, 'Make “Finish” +2'], [-30, 48, 6, 'Make “Finish” +0']] as const) {
+      const p = course([rule('velocity', 1), rule('goalEnter', enter), rule('survival', alive)]); finish(p).zone!.value = zone;
+      const i = find(p, OUTSIDE)!; expect(i.fix!.label).toBe(label); i.fix!.run(); expect(find(p, OUTSIDE)).toBeUndefined();
+    }
+  });
   it('waiting outside a goal that ends the episode', () => {
     const p = course([rule('velocity', 1), rule('survival', 2, { name: 'Alive bonus' })]); p.training.episodeSeconds = 20;
     const i = find(p, OUTSIDE)!; expect(i).toMatchObject({ text: 'Arriving in “Finish” ends the episode, and with it “Alive bonus”, which pays 2.00 each second. Waiting outside pays more than arriving.', fix: { label: 'Make “Finish” +40' } });

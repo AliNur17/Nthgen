@@ -133,8 +133,8 @@ function betterNotToTry(p: Project, a: AgentDef): Issue[] {
   for (const g of ends) {
     // an agent that arrives after half of the time loses the other half of what waiting pays
     const wait = total(g.way, HERE); if (wait / 2 <= g.pays) continue;
-    const z = g.zone.zone!, need = z.value + wait - g.pays, k = 10 ** Math.max(0, Math.floor(Math.log10(need)) - 1), value = Math.ceil(need / k) * k, by = rules.filter(r => paid(p, a, r, g.way, HERE, T) > 0);
-    out.push({ level: 'warn', text: `Arriving in “${g.zone.name}” ends the episode, and with it ${names(by)}, which ${by.length > 1 ? 'pay' : 'pays'} ${rate(wait)} each second. Waiting outside pays more than arriving.`, fix: { label: `Make “${g.zone.name}” +${value}`, run: () => { z.value = value; } } });
+    const z = g.zone.zone!, need = z.value + wait - g.pays, k = 10 ** Math.max(0, Math.floor(Math.log10(Math.abs(need))) - 1), value = Math.ceil(need / k) * k, by = rules.filter(r => paid(p, a, r, g.way, HERE, T) > 0);
+    out.push({ level: 'warn', text: `Arriving in “${g.zone.name}” ends the episode, and with it ${names(by)}, which ${by.length > 1 ? 'pay' : 'pays'} ${rate(wait)} each second. Waiting outside pays more than arriving.`, fix: { label: `Make “${g.zone.name}” ${value < 0 ? '−' : '+'}${Math.abs(value)}`, run: () => { z.value = value; } } });
     break;
   }
   // what costs something each second is saved by ending the episode, unless trying earns more than that
