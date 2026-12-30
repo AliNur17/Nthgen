@@ -49,10 +49,10 @@ export const rampFlip: TemplateInfo = {
       const o = newPrimitive(kind, at, size.map((v, i) => v / startSize(kind)[i]) as Vec3); o.name = name; o.material.color = color; o.physics.restitution = 0; p.objects.push(o); return o;
     };
     solid('cube', 'Track', [24, 0, 0], [66, 2 * TOP, 14], '#4a515d');
-    // three wedges, each steeper than the last, all ending at the same place: a ramp whose slope rises in small steps
+    // three wedges, each steeper than the last, all ending at the same place: a ramp whose slope rises in small steps. One color, because their sides lie in the same plane
     const ramp = newObject('group', 'Ramp', [21, TOP, 0]); ramp.vary = { move: [0.75, 0, 0], turn: 2 }; p.objects.push(ramp);
-    const [, , edge] = ([['Ramp foot', 9, 1.9, '#8f98a8'], ['Ramp slope', 6, 2.7, '#aab2c0'], ['Ramp edge', 5.5, 2.75, '#e8a33d']] as const).map(([name, w, h, color]) => {
-      const o = solid('ramp', name, [-w / 2, h / 2, 0], [w, h, 6], color); o.parentId = ramp.id; o.physics.collider = 'convex'; o.physics.friction = 1; o.vary = { friction: 0.2 }; return o;
+    const [, , edge] = ([['Ramp foot', 9, 1.9], ['Ramp slope', 6, 2.7], ['Ramp edge', 5.5, 2.75]] as const).map(([name, w, h]) => {
+      const o = solid('ramp', name, [-w / 2, h / 2, 0], [w, h, 6], '#d99a45'); o.parentId = ramp.id; o.physics.collider = 'convex'; o.physics.friction = 1; o.vary = { friction: 0.2 }; return o;
     });
 
     const stage = (name: string, value: number, formula: string, more: Partial<RewardRule> = {}) => { const r = { ...newReward('condition', value, name), formula, ...more }; p.rewards.push(r); return r; };
