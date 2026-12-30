@@ -6,7 +6,7 @@ import type { ActionDef, AgentDef, BodyPart, JointDef, Project, RewardRule, Scen
 import { DEG, clamp, quat, rng, v3, type Quat, type Rng } from '../util/math';
 import { ordered, jointById, childrenOf, descendants, childTransform, ballAngles } from '../skeleton/Skeleton';
 import { edgeDistance, findObject, isShown, polylineInfo, toWorld, worldTransform, zoneCenter, zoneContains, type WorldTf } from '../scene/SceneUtil';
-import { rangeActive, trackValue } from '../animation/Timeline';
+import { activeAt, frameAt, rangeActive, trackValue } from '../animation/Timeline';
 import { compileExpr } from '../rewards/Expr';
 import { Network, type Genome } from '../training/NeuralNetwork';
 import { leafJoints, sensorChannels, controllable, dofCount, jointDofs } from '../agents/AgentIO';
@@ -311,10 +311,7 @@ export class Sim {
   bodyPos(id: string | null): Vec3 { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const t = b.translation(); return [t.x, t.y, t.z]; }
   bodyQuat(id: string | null): Quat { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const r = b.rotation(); return [r.x, r.y, r.z, r.w]; }
   bodyVel(id: string | null): Vec3 { const b = this.bodies.get(id ?? this.rootId()) ?? this.rootBody(); const v = b.linvel(); return [v.x, v.y, v.z]; }
-  frame(t = this.t) {
-    const an = this.project.animation, f = t * an.fps, len = an.end - an.start + 1;
-    return an.loop ? an.start + (f % len) : Math.min(an.end, an.start + f);
-  }
+  frame(t = this.t) { return frameAt(this.project.animation, t); }
   /** Current coordinate of one axis of a joint (degrees, metres for sliders), from body transforms. */
   jointAngle(id: string, dof = 0): number {
     const j = jointById(this.agent, id); if (!j || !j.parentId) return 0;
@@ -374,11 +371,7 @@ export class Sim {
   }
   /** Where an object starts in this attempt, or would stand with another transform of its own. */
   private tfOf(o: SceneObject, own?: { p: Vec3; r: Vec3 }): WorldTf { return worldTransform(this.project, o, own); }
-  private zoneActive(o: SceneObject) {
-    if (!rangeActive(this.project, o.rangeId, this.frame())) return false;
-    const tv = trackValue(this.project.animation, `obj:${o.id}:active`, this.frame());
-    return !tv || tv[0] > 0.5;
-  }
+  private zoneActive(o: SceneObject) { return activeAt(this.project, o, this.frame()); }
   /** The middle of a scene object as it is now: a moving one where physics has it. */
   private placeOf(o: SceneObject): Vec3 {
     let at = this.places.get(o.id);
