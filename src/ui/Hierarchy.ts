@@ -25,6 +25,7 @@ export class Hierarchy {
   private search = h('input', { type: 'text', class: 'tree-search', placeholder: 'Search…', 'aria-label': 'Search the scene', hidden: true });
   private collapsed = new Set<string>();
   private limbs = new Set<string>(); // joints opened to show what is under them
+  private folded = new Set<string>(); // large groups that began folded: the person may have opened them since
   private renaming: string | null = null;
   private drag: Sel | null = null;
   private pending = false;
@@ -73,6 +74,7 @@ export class Hierarchy {
         const kids = p.objects.filter(x => x.parentId === o.id);
         const any = (x: SceneObject): boolean => match(x.name) || p.objects.filter(k => k.parentId === x.id).some(any);
         if (!any(o)) return;
+        if (kids.length > 12 && !this.folded.has(o.id)) { this.folded.add(o.id); this.collapsed.add(o.id); }
         rows.push(this.objRow(o, depth, kids.length > 0));
         if (!this.collapsed.has(o.id) || q) for (const k of kids) walk(k, depth + 1);
       };

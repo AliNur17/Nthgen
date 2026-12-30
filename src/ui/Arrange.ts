@@ -44,7 +44,7 @@ export function scatterDialog() {
     numField('Width', field.width, set('width'), { min: 0, step: 0.5, unit: 'm', help: 'Along X, with the selection in the middle.' }),
     numField('Depth', field.depth, set('depth'), { min: 0, step: 0.5, unit: 'm', help: 'Along Z, with the selection in the middle.' }),
     numField('Turn by up to', field.turn, set('turn'), { min: 0, max: 180, step: 15, unit: '°', help: 'About the vertical, either way.' }),
-    numField('Size differs by up to', field.size * 100, set('size', 100), { min: 0, max: 90, step: 5, unit: '%', help: 'Larger and smaller. Mass goes with the size.' }),
+    numField('Vary size by', field.size * 100, set('size', 100), { min: 0, max: 90, step: 5, unit: '%', help: 'Larger and smaller. Mass goes with the size.' }),
     numField('Variation', field.seed, set('seed'), { int: true, min: 1, max: MAX_SEED, help: 'The same number always gives the same places.' }),
     h('p', { class: 'help-text' }, 'Each copy comes down from above until it rests on what is there. Rocks and rough ground get different shapes.'),
   ], [{ label: 'Cancel' }, { label: 'Scatter', cls: 'primary', onClick: () => { guard(() => Ops.scatterSelection(field)); } }], { form: true });

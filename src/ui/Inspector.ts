@@ -271,7 +271,7 @@ export class Inspector {
     const roleHelp: Record<string, string> = { goal: 'Agents earn the value once on entering. Can end the episode with success.', hazard: 'Touching it with any body applies the (negative) value. Can end the episode with failure.', reward: 'Applies the value every second an agent is inside.', penalty: 'Applies the (negative) value every second an agent is inside.', spawn: 'Marks a spawn area (informational).', boundary: 'Leaving it applies the value once and can end the episode.', path: 'Rewards progress along the line while within its width.', air: 'Inside it, this air takes the place of the air around. It pays nothing.', finish: 'Like a goal: crossing it completes the task.' };
     const agent = store.project.agents.find(a => a.id === store.project.training.agentId) ?? store.project.agents[0];
     const emitters = store.project.objects.filter(e => e.emitter?.attach.kind === 'zone' && e.emitter.attach.id === o.id);
-    return section('Objective', [
+    return section(z.role === 'air' ? 'Wind' : 'Objective', [
       h('div', { class: 'sec-help', style: 'padding:0 0 6px' }, roleHelp[z.role]),
       selectField('Role', z.role, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish', ['air', 'wind']], v => upd('Zone role', () => setRole(o, v))),
       selectField('Shape', z.shape, [['box', 'Box'], ['sphere', 'Sphere'], ['polygon', 'Drawn polygon'], ['polyline', 'Drawn path']], v => upd('Zone shape', () => { z.shape = v; }), { disabled: (z.shape === 'polygon' || z.shape === 'polyline') && !z.points.length }),
