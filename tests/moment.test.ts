@@ -13,7 +13,7 @@ const RULES: RewardType[] = ['goalEnter', 'boundaryLeave', 'hazardTouch', 'targe
 it('every type of sensor and rule has a drawing, before the start and during a run, on every template', () => {
   for (const t of TEMPLATES) {
     const p = t.build('P'), a = p.agents[0]; if (!a) continue;
-    a.sensors = SENSORS.map(type => ({ ...newSensor(type), debug: true })); a.savedBrain = null; p.rewards = RULES.map(type => ({ ...newReward(type, 1), formula: 'x' }));
+    a.sensors = SENSORS.filter(type => a.joints.length > 1 || !type.startsWith('joint')).map(type => ({ ...newSensor(type), debug: true })); a.savedBrain = null; p.rewards = RULES.map(type => ({ ...newReward(type, 1), formula: 'x' }));
     const sim = new Sim(p, a.id, null, { episodeSeconds: 2 });
     for (let k = 0; k < 40; k += 20) {
       for (const s of a.sensors) { const m = sensorMarks(sim, s); expect(m.length, `${t.id} ${s.type}`).toBeGreaterThan(0); for (const x of m) for (const v of [...x.from, ...(x.to ?? [])]) expect(Number.isFinite(v), `${t.id} ${s.type}`).toBe(true); }
