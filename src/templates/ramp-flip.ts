@@ -65,7 +65,7 @@ export const rampFlip: TemplateInfo = {
     stage('Landed on its wheels', 10, '(upright > 0.906) * (contacts >= 3) * (spin < 0.5)', { hold: 0.5, after: flip.id, ends: 'success' });
     p.rewards.push({ ...newReward('contact', -1, 'Crashed'), jointId: a.joints[0].id, ends: 'failure' });
 
-    p.training.agentId = a.id; p.training.episodeSeconds = 6; p.training.randomizeSpawn = true; p.training.attempts = 3; // one lucky landing is not enough
+    p.training.agentId = a.id; p.training.episodeSeconds = 6; p.training.generations = 43; p.training.randomizeSpawn = true; p.training.attempts = 3; // one lucky landing is not enough
     return p;
   },
 };
