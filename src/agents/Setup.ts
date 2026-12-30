@@ -308,7 +308,7 @@ export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'
     try { compileExpr(r.formula, RULE_NAMES); } catch (e) { add(true, `The formula of the reward rule “${r.name}” cannot be used. ${(e as Error).message}`); }
   }
   out.push(...stageIssues(p, a), ...companyIssues(p, a));
-  if (use === 'train' && !p.training.randomizeSpawn && (p.training.attempts ?? 1) < 2 && differing(p).length) add(false, `${list(differing(p))} can differ from attempt to attempt, but every generation meets the same conditions. A brain then learns only that one case.`, { label: 'New conditions each generation', run: () => { p.training.randomizeSpawn = true; } });
+  if (use === 'train' && !p.training.randomizeSpawn && (p.training.attempts ?? 1) < 2 && differing(p).length) add(false, `${list(differing(p)).replace(/^t/, 'T')} can differ from attempt to attempt, but every generation meets the same conditions. A brain then learns only that one case.`, { label: 'New conditions each generation', run: () => { p.training.randomizeSpawn = true; } });
   if (use === 'train' && (p.training.attempts ?? 1) > 1 && !differing(p).length && !a.spawn.jitter && !p.training.randomizeSpawn && !a.sensors.some(s => s.enabled && s.noise)) add(false, `Each brain gets ${p.training.attempts} attempts, but they are all the same, because nothing is left to chance.`, { label: 'One attempt per brain', run: () => { delete p.training.attempts; } });
   if (use === 'train' && !p.rewards.some(r => r.enabled) && !zones.some(o => PAYS.includes(o.zone!.role) && o.zone!.value)) {
     const line = linesOf(p)[0]; // a new path pays nothing by itself

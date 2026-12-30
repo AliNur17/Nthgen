@@ -74,6 +74,7 @@ it('says when what can differ never does, and when several attempts are all the 
   const p = walker(), say = () => setupIssues(p, p.agents[0], 'train').filter(i => /every generation meets|all the same/.test(i.text)), box = cube(p, [4, 0.5, 3]); expect(say()).toEqual([]);
   box.vary = { move: [1, 0, 0] }; p.settings.air = { ...defaultAir(), gust: 3 };
   expect(say()[0].text).toBe(`“${box.name}” and the wind can differ from attempt to attempt, but every generation meets the same conditions. A brain then learns only that one case.`);
+  delete box.vary; expect(say()[0].text).toMatch(/^The wind can differ/);
   say()[0].fix!.run(); expect(p.training.randomizeSpawn).toBe(true); expect(say()).toEqual([]);
   const q = walker(); q.training.attempts = 3; const i = setupIssues(q, q.agents[0], 'train').find(x => /all the same/.test(x.text))!; i.fix!.run(); expect(q.training.attempts).toBeUndefined();
   q.training.attempts = 3; q.rewards.push(newReward('survival', 1)); q.agents[0].spawn.jitter = 0.2; expect(setupIssues(q, q.agents[0], 'train').some(x => /all the same/.test(x.text))).toBe(false);
