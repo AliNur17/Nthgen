@@ -7,8 +7,8 @@ import { TEMPLATES } from '../src/templates/templates';
 
 beforeAll(async () => { await initPhysics(); });
 const make = (id: string) => TEMPLATES.find(t => t.id === id)!.build('P');
-const SENSORS: SensorType[] = ['position', 'velocity', 'rotation', 'jointAngle', 'jointVelocity', 'raycast', 'targetDistance', 'groundContact', 'collision', 'boundaryProximity', 'timeRemaining', 'objectProximity', 'clock'];
-const RULES: RewardType[] = ['goalEnter', 'boundaryLeave', 'hazardTouch', 'targetDistance', 'velocity', 'stability', 'upright', 'groundContact', 'energy', 'survival', 'pathProgress', 'collisionCount', 'completionTime', 'formula'];
+const SENSORS: SensorType[] = ['position', 'velocity', 'rotation', 'jointAngle', 'jointVelocity', 'raycast', 'targetDistance', 'groundContact', 'collision', 'boundaryProximity', 'timeRemaining', 'objectProximity', 'clock', 'angularVelocity', 'relativePosition', 'touch', 'airflow'];
+const RULES: RewardType[] = ['goalEnter', 'boundaryLeave', 'hazardTouch', 'targetDistance', 'velocity', 'stability', 'upright', 'groundContact', 'energy', 'survival', 'pathProgress', 'collisionCount', 'completionTime', 'formula', 'condition', 'contact'];
 
 it('every type of sensor and rule has a drawing, before the start and during a run, on every template', () => {
   for (const t of TEMPLATES) {

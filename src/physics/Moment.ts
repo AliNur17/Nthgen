@@ -117,7 +117,7 @@ export function sensorMarks(sim: Sim, s: SensorDef): Mark[] {
       }).flat());
     }
     case 'raycast': return sim.rays.filter(r => r.sensor === s.id).map(r => ({ of, from: r.from, to: r.to, on: r.hit }));
-    case 'targetDistance': return lineTo(of, p, sim.targetPoint(s.targetId), !!s.height, d => `${num(d)} m`, 'no target');
+    case 'targetDistance': return lineTo(of, p, sim.targetPoint(s.targetId, p), !!s.height, d => `${num(d)} m`, 'no target');
     case 'objectProximity': return lineTo(of, p, sim.nearestPoint(s.targetId, p), !!s.height, d => `${num(d)} m`, 'no object');
     case 'groundContact': { const js = s.jointId ? [s.jointId] : leafJoints(a).map(j => j.id); return touches(sim, of, js.length ? js : [sim.rootId()]); }
     case 'collision': return bumps(sim, of);

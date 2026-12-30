@@ -2,7 +2,7 @@
 // The panels, the status bar, previews and training all ask here, so they always say the same. A fault that can be repaired
 // in one step brings the repair along; it changes the project and is meant to run inside a commit.
 import type { AgentDef, JointDef, Project, Ref, RewardRule, RewardType, SceneObject, SensorType, Vec3, ZoneRole } from '../model/types';
-import { brainShape, dofLabel, leafJoints, sensorVars, undrivenDofs } from './AgentIO';
+import { brainShape, dofLabel, leafJoints, sensorVars, spareLayers, takingPart, undrivenDofs } from './AgentIO';
 import { LIMITS, layPath, newAction, newReward, newSensor } from '../model/defaults';
 import { compileExpr, FORMULA_VARS, RULE_VARS } from '../rewards/Expr';
 import { misfit } from '../training/NeuralNetwork';
@@ -74,7 +74,7 @@ function paid(p: Project, a: AgentDef, r: RewardRule, off: Vec3, by: Vec3, T: nu
   const root = rootOf(a)!.id, own = r.type !== 'formula' && a.joints.some(j => j.id === r.jointId) ? r.jointId! : root, start = startOf(a, own), fixed = a.rootFixed && own === root;
   const at = (k: number): Vec3 => (fixed ? start : v3.add(start, v3.add(off, v3.mul(by, k / STEPS)))), v = fixed ? HERE : v3.mul(by, 1 / T), turn = quat.fromEulerDeg(a.spawn.r), up = Math.max(0, quat.rotate(turn, [0, 1, 0])[1]);
   const o = findObject(p, r.targetId), middle = (x: SceneObject) => (x.zone ? zoneCenter(x.zone, worldTransform(p, x)) : worldTransform(p, x).p);
-  const aim = o ? middle(o) : p.objects.filter(isGoal).map(middle).sort((x, y) => v3.dist(x, a.spawn.p) - v3.dist(y, a.spawn.p))[0];
+  const others = o ? [middle(o)] : placesOf(p, r.targetId), aim = (others.length ? others : p.objects.filter(isGoal).map(middle)).sort((x, y) => v3.dist(x, a.spawn.p) - v3.dist(y, a.spawn.p))[0];
   const far = (x: Vec3) => (!aim ? 0 : r.height || r.type === 'formula' ? v3.dist(aim, x) : Math.hypot(aim[0] - x[0], aim[2] - x[2]));
   const measured = startOf(a, r.jointId ?? root); let fn: ReturnType<typeof compileExpr> | null = null; if (r.type === 'formula') try { fn = compileExpr(r.formula); } catch { return 0; } // has its own message
   const line = fn && linesOf(p)[0], dt = T / STEPS; let sum = 0;
@@ -174,14 +174,14 @@ function betterNotToTry(p: Project, a: AgentDef): Issue[] {
 }
 
 const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] ?? '');
-/** The bodies behind a reference that others can touch, and for each whether it moves freely. Static and keyframed bodies pass through each other. `ref` null: `all`. */
-function solids(p: Project, a: AgentDef, ref: Ref | null, all: 'body' | 'thing'): boolean[] {
-  const of = (x: AgentDef) => (x === a || x.joins ? x.joints.map(j => !(x.rootFixed && !j.parentId)) : []), inside = (o: SceneObject): SceneObject[] => [o, ...p.objects.filter(c => c.parentId === o.id).flatMap(inside)];
-  const from = (os: SceneObject[]) => os.flatMap(o => (o.type === 'mesh' && o.physics.body !== 'none' ? [o.physics.body === 'dynamic'] : []));
+/** The bodies behind a reference that others can touch, and for each whether it can start a touch: two static ones never do, and one that only keyframes move only when it is what the rule is about. `ref` null: `all`. */
+function solids(p: Project, a: AgentDef, ref: Ref | null, all: 'body' | 'thing', keyed: boolean): boolean[] {
+  const of = (x: AgentDef) => (x === a || x.joins ? x.joints.map(j => !(x.rootFixed && !j.parentId)) : []);
+  const from = (os: SceneObject[]) => os.flatMap(o => (o.type === 'mesh' && o.physics.body !== 'none' ? [o.physics.body === 'dynamic' || (keyed && o.physics.body === 'kinematic')] : []));
   if (!ref) return all === 'body' ? of(a) : [...from(p.objects), ...p.agents.filter(x => x !== a).flatMap(of)];
   const joint = a.joints.find(j => j.id === ref); if (joint) return [!(a.rootFixed && !joint.parentId)];
   const mine = (x: { id: string; team?: string }) => x.id === ref || (!!x.team && ref === `team:${x.team}`);
-  return [...from(p.objects.filter(mine).flatMap(inside)), ...p.agents.filter(mine).flatMap(of)];
+  return [...from(p.objects.filter(mine)), ...p.agents.filter(mine).flatMap(of)];
 }
 
 /** Rules that wait for something, and rules about a touch or a target that cannot happen. */
@@ -195,12 +195,12 @@ function stageIssues(p: Project, a: AgentDef): Issue[] {
     const asks = (r.type === 'formula' || r.type === 'condition') && !refName(p, r.targetId) ? r.formula.match(/\b(touch|held|lift|targetSpeed)\b/)?.[0] : null; // nobody touches or lifts the nearest goal, which is what no target means
     if (asks) out.push({ level: 'warn', text: `The rule “${r.name}” asks for “${asks}”, but no target is chosen, so that is always 0. Choose its target in Experiment mode.` });
     if (r.type !== 'contact') continue;
-    const gone = [r.jointId, r.targetId].some(x => x && !refName(p, x)), who = solids(p, a, r.jointId, 'body'), what = solids(p, a, r.targetId, 'thing'), names = [refName(p, r.jointId) ?? a.name, refName(p, r.targetId) ?? 'anything'].map(n => `“${n}”`);
+    const gone = [r.jointId, r.targetId].some(x => x && !refName(p, x)), keyed = !!r.jointId && !p.agents.some(x => x.id === r.jointId || x.joints.some(j => j.id === r.jointId)), who = solids(p, a, r.jointId, 'body', keyed), what = solids(p, a, r.targetId, 'thing', keyed), names = [refName(p, r.jointId) ?? a.name, refName(p, r.targetId) ?? 'anything'].map(n => `“${n}”`);
     if (gone) out.push({ level: 'warn', text: `The rule “${r.name}” is about a touch of something that is gone, so it can never pay.`, fix: off(r) });
     else if (!who.length || !what.length) { if (r.targetId || !who.length) out.push({ level: 'warn', text: `The rule “${r.name}” can never pay, because ${who.length ? names[1] : names[0]} has nothing that can be touched.` }); }
     else if (!who.includes(true) && !what.includes(true)) {
       const o = findObject(p, r.targetId) ?? findObject(p, r.jointId);
-      out.push({ level: 'warn', text: `The rule “${r.name}” can never pay: neither ${names[0]} nor ${names[1]} moves freely, and such things pass through each other.`, fix: o?.type === 'mesh' ? { label: `Make “${o.name}” dynamic`, run: () => { o.physics.body = 'dynamic'; } } : undefined });
+      out.push({ level: 'warn', text: `The rule “${r.name}” can never pay: neither ${names[0]} nor ${names[1]} moves freely, so they never touch.`, fix: o?.type === 'mesh' ? { label: `Make “${o.name}” dynamic`, run: () => { o.physics.body = 'dynamic'; } } : undefined });
     }
   }
   return out;
@@ -208,7 +208,9 @@ function stageIssues(p: Project, a: AgentDef): Issue[] {
 
 /** The agents that join a run, and those that something waits for although they stay out. */
 function companyIssues(p: Project, a: AgentDef): Issue[] {
-  const out: Issue[] = [], scripted = (x: AgentDef) => x.actions.some(y => y.enabled && y.formula);
+  const out: Issue[] = [], many = takingPart(p, a).filter(x => x.joints.length > 1).length, room = Math.max(0, spareLayers(p).length - 1);
+  if (many > room) out.push({ level: 'warn', text: `${many} agents with joints join the runs of “${a.name}”, but the simulation can keep only ${room} of them apart. The others pass through each other.` });
+  const scripted = (x: AgentDef) => x.actions.some(y => y.enabled && y.formula);
   for (const x of p.agents) {
     if (x === a || x.joins) for (const y of x.actions) if (y.enabled && y.formula) try { compileExpr(y.formula, SCRIPT_NAMES(x)); } catch (e) { out.push({ level: 'error', text: `The script of the action “${y.name}” of “${x.name}” cannot be used. ${(e as Error).message}` }); }
     if (x === a) continue;

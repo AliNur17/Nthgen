@@ -2,17 +2,17 @@
 import { beforeAll, expect, it } from 'vitest';
 import { differences } from '../src/app/runDiff';
 import { setupIssues } from '../src/agents/Setup';
-import { defaultAir, newReward } from '../src/model/defaults';
+import { defaultAir, newAction, newReward, newSensor } from '../src/model/defaults';
 import type { Project } from '../src/model/types';
-import { exportProject, importProject } from '../src/persistence/Serializer';
-import { initPhysics, Sim } from '../src/physics/Sim';
+import { deserialize, serialize } from '../src/persistence/Serializer';
+import { initPhysics } from '../src/physics/Sim';
 import { TEMPLATES } from '../src/templates/templates';
 import { evaluate } from '../src/training/Episode';
 import { createMLP } from '../src/training/NeuralNetwork';
 import { TrainingSession } from '../src/training/TrainingSession';
 import { brainShape } from '../src/agents/AgentIO';
 import { rng } from '../src/util/math';
-import { cube } from './scenes';
+import { cube, looseBody } from './scenes';
 
 beforeAll(async () => { await initPhysics(); });
 const walker = () => { const p = TEMPLATES.find(t => t.id === 'quadruped')!.build('P'); p.agents[0].savedBrain = null; Object.assign(p.training, { agentId: p.agents[0].id, populationSize: 8, generations: 4, episodeSeconds: 0.5, seed: 11, workers: 0 }); return p; };
@@ -28,12 +28,15 @@ it('the score of several attempts is the mean of them, each with its own seed', 
 });
 
 it('a brain succeeds when more than half of its attempts do, and ends as most of these did', () => {
-  const p = walker(), g = brain(p), ends = Array.from({ length: 8 }, (_, k) => evaluate(p, null, g, 500 + k * 104729, 0)); expect(ends.every(r => r.outcome === ends[0].outcome)).toBe(true);
-  // the finish is put where the agent starts in some of the attempts
-  const real = Sim.prototype.run; let n = 0;
-  const wins = (list: boolean[]) => { n = 0; Sim.prototype.run = function (this: Sim, ...a) { const s = real.apply(this, a); const win = list[n++]; Object.assign(s, { success: win, outcome: win ? 'Reached goal' : 'Timed out' }); return s; }; try { return evaluate(p, null, g, 1, 0, list.length); } finally { Sim.prototype.run = real; } };
-  expect(wins([true, false, true])).toMatchObject({ success: true, survived: true, outcome: 'Reached goal' });
-  expect(wins([true, false, true, false])).toMatchObject({ success: false, outcome: 'Timed out' });
+  // a body that floats in place, and a block that is near enough in some attempts only
+  const { p, a } = looseBody(), block = cube(p, [0, 1, 3]); block.vary = { move: [2, 0, 0] }; a.sensors.push(newSensor('velocity')); a.actions.push(newAction('custom')); p.training.episodeSeconds = 0.5;
+  p.rewards.push(Object.assign(newReward('condition', 1, 'Near'), { formula: 'dist < 3.2', targetId: block.id, ends: 'success' }));
+  const g = brain(p), seen = new Set<number>();
+  for (let seed = 1; seed < 40; seed++) {
+    const wins = [0, 1, 2].filter(k => evaluate(p, null, g, seed + k * 104729, 0).success).length, all = evaluate(p, null, g, seed, 0, 3); seen.add(wins);
+    expect(all).toMatchObject(wins > 1 ? { success: true, survived: true, outcome: 'Near' } : { success: false, outcome: 'Timed out' }); expect(all.fitness).toBeCloseTo(wins / 3, 10);
+  }
+  expect([...seen]).toEqual(expect.arrayContaining([1, 2]));
 });
 
 it('all brains of a generation meet the same conditions, and a run says how often it tried', async () => {
@@ -54,8 +57,8 @@ it('where the generations meet different conditions, the champion is the best of
 });
 
 it('the settings come through a file', () => {
-  const p = walker(); p.training.attempts = 4; p.training.randomizeSpawn = true; const { training } = importProject(exportProject(p)); expect(training).toMatchObject({ attempts: 4, randomizeSpawn: true });
-  expect('attempts' in importProject(exportProject(walker())).training && importProject(exportProject(walker())).training.attempts !== undefined).toBe(false);
+  const p = walker(); p.training.attempts = 4; p.training.randomizeSpawn = true; const { training } = deserialize(serialize(p)); expect(training).toMatchObject({ attempts: 4, randomizeSpawn: true });
+  expect(deserialize(serialize(walker())).training.attempts).toBeUndefined();
 });
 
 it('says when what can differ never does, and when several attempts are all the same', () => {
