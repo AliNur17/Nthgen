@@ -18,6 +18,7 @@ import { ParticleField } from '../particles/ParticleSystem';
 import { isShown, worldTransform } from '../scene/SceneUtil';
 import { DEG, quat, v3, type Quat } from '../util/math';
 import { flyPose, focusPose, framePose, wheelNotches, zoomOrtho, zoomPose, type Pose } from './nav';
+import { dragShift, type Spot } from './Walk';
 import type { Sim } from '../physics/Sim';
 import { limitMarks, physicsView, plannedView, type Moment, type PhysicsView } from '../physics/Moment';
 import { MarkLayer, PhysicsLayer, type Drawn } from './Marks';
@@ -83,7 +84,7 @@ export class Viewport {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.tabIndex = 0;
-    this.renderer.domElement.setAttribute('aria-label', '3D viewport. Drag to orbit, right-drag to pan, wheel to zoom, right-click for a menu.');
+    this.renderer.domElement.setAttribute('aria-label', '3D viewport. Drag to orbit, press twice and drag to move through the scene, right-drag to pan, wheel to zoom, right-click for a menu.');
     host.append(this.renderer.domElement, this.labels.el);
     this.scene.background = new THREE.Color(); this.scene.fog = new THREE.Fog(0, 40, 120); // colors: readColors
     this.overlays = layersFor(store.mode, store.prefs.layers);
@@ -333,6 +334,18 @@ export class Viewport {
   frameSelected() { const box = this.boxOf(this.store.selection); this.frameBox(box); return !box.isEmpty(); }
   /** Open on the agents themselves, with a little room around them; the whole scene when there are none. */
   frameAgents(instant?: boolean) {
+  /** Where the pointer is in the picture, seen from the camera. */
+  spot(ev: { clientX: number; clientY: number }): Spot {
+    const m = this.ndc(ev), v = new THREE.Vector3(m.x, m.y, 0).applyMatrix4(this.camera.projectionMatrixInverse), deep = this.isOrtho ? 1 : -v.z;
+    return [v.x / deep, v.y / deep];
+  }
+  /** The pointer takes hold of the scene: whatever still moves the camera ends. */
+  holdScene() { this.fly = null; this.stopDamping(); }
+  /** The scene comes along with the pointer. Camera and target shift together and are not set, so following a running agent goes on. */
+  dragScene(from: Spot, to: Spot) {
+    const d = v3t(dragShift({ ...this.pose(), q: this.camera.quaternion.toArray() as Quat, flat: this.isOrtho }, from, to));
+    this.camera.position.add(d); this.controls.target.add(d); this.request();
+  }
     const b = new THREE.Box3();
     for (const a of this.store.project.agents) { const e = this.agentCache.get(a.id); if (e && a.visible) b.expandByObject(e.vis.group); }
     if (b.isEmpty()) this.fitAll(instant); else this.frameBox(b.expandByVector(b.getSize(new THREE.Vector3()).multiplyScalar(0.2)), instant);

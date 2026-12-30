@@ -2,6 +2,7 @@
 // objectives, joints, and mesh edit-mode picking.
 import * as THREE from 'three';
 import type { Viewport, DrawPlane } from './Viewport';
+import { isDrag, isSecond, type Press, type Spot } from './Walk';
 import { readTyped, typeKey, type TypedKind } from './typed';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
@@ -18,6 +19,8 @@ import { follow, isShown, toParent, toWorld, worldTransform, type WorldTf } from
 
 export type ToolId = 'select' | 'boxselect' | 'move' | 'rotate' | 'scale' | 'measure' | 'points' | 'lines' | 'polygon' | 'freehand' | 'objective' | 'joint';
 
+const pressOf = (e: PointerEvent): Press => ({ x: e.clientX, y: e.clientY, t: e.timeStamp, touch: e.pointerType === 'touch' });
+
 export class Tools {
   tool: ToolId = 'select';
   plane: DrawPlane = 'ground';
@@ -25,7 +28,7 @@ export class Tools {
   objectiveRole: ZoneRole = 'goal';
   draft: Vec3[] = [];
   private stroke: Vec3[] | null = null;
-  private down: { x: number; y: number; world: Vec3 | null } | null = null;
+  private down: (Press & { world: Vec3 | null }) | null = null;
   private boxEl: HTMLElement | null = null;
   /** How high a drawn outline becomes; 0: a flat face. */
   height = 0;
@@ -34,7 +37,13 @@ export class Tools {
   private caught: Caught | null = null;
   private gizmoStart: Drag | null = null;
   private orbiting = false;
-  private press: { x: number; y: number; button: number; rotates: boolean } | null = null;
+  private press: (Press & { button: number; rotates: boolean }) | null = null;
+  /** The last press went too far for a click. The browser reports a double-click all the same. */
+  private wentFar = false;
+  /** The click before, as long as the next press can make it a double-click, and what was selected before it. */
+  private first: (Press & { before: Sel[] }) | null = null;
+  /** The second press of a double-click while it is held: dragged, it moves the camera through the scene. `at`: where the pointer holds the scene. */
+  private second: (Press & { before: Sel[]; changed: boolean; at: Spot | null }) | null = null;
   onChange = () => {};
   /** A right-click: a right press that was not a pan. */
   onContext: (e: PointerEvent) => void = () => {};
@@ -43,7 +52,7 @@ export class Tools {
   private fingers = new Set<number>(); private hold = 0;
   /** Fingers that came while another one holds a handle: they do nothing until they are lifted. */
   private idle = new Set<number>();
-  private takeBack() { clearTimeout(this.hold); this.press = this.down = this.stroke = null; this.boxEl?.remove(); this.boxEl = null; this.drawPreview(); }
+  private takeBack() { clearTimeout(this.hold); this.letGo(); this.press = this.down = this.stroke = null; this.boxEl?.remove(); this.boxEl = null; this.drawPreview(); }
   private finger(e: PointerEvent) {
     this.fingers.add(e.pointerId); if (this.fingers.size > 1) { this.takeBack(); return; }
     clearTimeout(this.hold); if (this.tool === 'freehand' || this.tool === 'objective') return; // there a finger may rest before it draws
@@ -60,25 +69,29 @@ export class Tools {
         if (this.gizmoStart && this.fingers.size) { this.idle.add(e.pointerId); e.stopPropagation(); return; }
         this.finger(e); if (this.fingers.size > 1) return;
       }
-      this.orbiting = e.button === 0 && (e.altKey || this.dragOrbits());
-      this.press = { x: e.clientX, y: e.clientY, button: e.button, rotates: this.orbiting || e.button === 1 };
+      this.letGo(); this.wentFar = false; this.second = this.secondPress(e); this.first = null;
+      if (this.second?.changed) Object.assign(vp.gizmo, { enabled: false, axis: null }); // the first click brought the handle under the pointer, nobody reached for it
+      this.orbiting = !this.second && e.button === 0 && (e.altKey || this.dragOrbits());
+      this.press = { ...pressOf(e), button: e.button, rotates: this.orbiting || e.button === 1 };
       vp.controls.mouseButtons.LEFT = (this.orbiting ? THREE.MOUSE.ROTATE : null) as unknown as THREE.MOUSE;
       vp.controls.touches.ONE = (this.orbiting ? THREE.TOUCH.ROTATE : null) as unknown as THREE.TOUCH;
       this.setSnap(e);
     }, true);
     for (const type of ['pointermove', 'pointerup', 'pointercancel'] as const) vp.host.addEventListener(type, e => { if (this.idle.has(e.pointerId)) { e.stopPropagation(); if (type !== 'pointermove') this.idle.delete(e.pointerId); } }, true);
-    for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, e => { if (this.fingers.delete(e.pointerId)) clearTimeout(this.hold); }, true);
+    for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, e => { if (this.fingers.delete(e.pointerId)) clearTimeout(this.hold); this.letGo(); }, true);
+    window.addEventListener('blur', () => this.letGo());
     el.addEventListener('pointercancel', () => this.takeBack());
     // also before the gizmo sees the move, so pressing or releasing Ctrl takes effect during the drag
     vp.host.addEventListener('pointermove', e => { if (this.gizmoStart) this.setSnap(e); }, true);
     el.addEventListener('pointermove', e => { const p = this.press; if (p?.rotates && Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3) { p.rotates = false; vp.leaveAxisView(); } });
+    el.addEventListener('pointermove', e => { if (this.press && isDrag(this.press, e.clientX, e.clientY)) this.wentFar = true; this.dragScene(e); });
     el.addEventListener('pointerup', e => { const p = this.press; this.press = null; if (p?.button === 2 && e.button === 2 && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= 5) this.onContext(e); });
     el.addEventListener('pointerdown', e => this.onDown(e));
     el.addEventListener('pointermove', e => this.onMove(e));
     el.addEventListener('pointerup', e => this.onUp(e));
     el.addEventListener('dblclick', e => {
       if (this.isDrawing) { if (this.draft.length) this.finishDraft(false); }
-      else if (this.isPicking && !this.onGizmo) vp.focusAt(e);
+      else if (this.isPicking && !this.onGizmo && !this.wentFar) vp.focusAt(e);
     });
     // what a click would select is outlined; looked up once per drawn frame, and less often where that takes long
     el.addEventListener('pointermove', e => { this.over = e; });
@@ -89,6 +102,7 @@ export class Tools {
     vp.gizmo.addEventListener('mouseDown', () => this.gizmoBegin());
     // while a handle is held, keys write its value and reach nothing else
     window.addEventListener('keydown', e => { if (this.gizmoStart && this.typeValue(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+    window.addEventListener('keydown', e => { if (this.second?.at && e.key === 'Escape') { this.letGo(); e.preventDefault(); e.stopImmediatePropagation(); } }, true); // it ends the drag and nothing else
     vp.gizmo.addEventListener('objectChange', () => this.gizmoLive());
     vp.gizmo.addEventListener('mouseUp', () => this.gizmoEnd());
   }
@@ -137,7 +151,7 @@ export class Tools {
     const view = this.vp.renderer.domElement;
     // the ring around the view is for people who reach it with Tab; after a click it would look like the border of a run
     if (document.activeElement !== view) { view.classList.add('clicked'); view.addEventListener('blur', () => view.classList.remove('clicked'), { once: true }); view.focus(); }
-    this.down = { x: e.clientX, y: e.clientY, world: null };
+    this.down = { ...pressOf(e), world: null };
     if (this.tool === 'freehand') { const p = this.vp.planePoint(e, 'ground'); if (p) { this.stroke = [p]; (e.target as Element).setPointerCapture(e.pointerId); } return; }
     if (this.tool === 'objective') { this.down.world = this.vp.planePoint(e, 'ground'); (e.target as Element).setPointerCapture(e.pointerId); return; }
   }
@@ -172,8 +186,31 @@ export class Tools {
       return;
     }
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
-    this.click(e);
+    const before = [...store.selection];
+    this.click(e); this.first = { ...d, before };
   }
+
+  // ---------------- moving through the scene ----------------
+
+  /** The second press of a double-click, where dragging it moves the camera: with the tools that select, but not where a drag draws a box, nor on a handle. */
+  private secondPress(e: PointerEvent): Tools['second'] {
+    const a = this.first; if (!a || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !this.isPicking || this.dragSelects || !isSecond(a, pressOf(e))) return null;
+    const changed = JSON.stringify(a.before) !== JSON.stringify(store.selection);
+    return this.onGizmo && !changed ? null : { ...pressOf(e), before: a.before, changed, at: null };
+  }
+  private dragScene(e: PointerEvent) {
+    const s = this.second, el = this.vp.renderer.domElement; if (!s || this.gizmoStart) return;
+    if (!(e.buttons & 1)) { this.letGo(); return; }
+    if (!s.at) {
+      if (!isDrag(s, e.clientX, e.clientY)) return;
+      this.down = null; clearTimeout(this.hold);
+      this.vp.holdScene(); s.at = this.vp.spot({ clientX: s.x, clientY: s.y });
+      el.setPointerCapture(e.pointerId); el.style.cursor = 'grabbing';
+      if (s.changed) { store.selection = s.before; store.emit('selection'); this.attachGizmo(); } // the first click was part of the movement
+    }
+    const to = this.vp.spot(e); this.vp.dragScene(s.at, to); s.at = to;
+  }
+  private letGo() { if (!this.second) return; this.second = null; this.vp.renderer.domElement.style.cursor = ''; this.vp.gizmo.enabled = true; }
 
   private click(e: PointerEvent) {
     switch (this.tool) {
