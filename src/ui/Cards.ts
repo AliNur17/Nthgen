@@ -7,7 +7,7 @@ import { renameIn, sensorChannels, sensorLabels, sensorVars } from '../agents/Ag
 import { RULE_NAMES, SCRIPT_NAMES, stageOptions, teamsOf, type Issue } from '../agents/Setup';
 import { compileExpr, RULE_VARS } from '../rewards/Expr';
 import { prettyType } from '../app/Ops';
-import { forget } from '../scene/Tree';
+import { deleteRule } from '../scene/Tree';
 import { thrustSurface } from '../skeleton/Skeleton';
 
 const upd = (label: string, fn: () => void, resetsBrain?: AgentDef) => guard(() => store.commit(label, () => { fn(); if (resetsBrain) resetsBrain.savedBrain = null; }));
@@ -171,7 +171,7 @@ export function rewardCard(r: RewardRule, open: boolean, onOpen: () => void) {
   const p = store.project;
   const sign = r.value >= 0 ? '+' : '';
   const card = h('div', { ...pointedAt('reward', r.id), 'data-key': r.id, class: 'card' + (store.isSelected('reward', r.id) ? ' sel' : '') + (r.enabled ? '' : ' disabled-card') },
-    head(r.name, `${prettyType(r.type)} · ${sign}${r.value}`, r.enabled, v => upd('Toggle rule', () => { r.enabled = v; }), () => upd('Delete rule', () => { p.rewards = p.rewards.filter(y => y !== r); for (const y of p.rewards) if (y.after === r.id) y.after = r.after ?? null; forget(p, new Set([r.id])); }), open, () => { onOpen(); store.check('reward'); }));
+    head(r.name, `${prettyType(r.type)} · ${sign}${r.value}`, r.enabled, v => upd('Toggle rule', () => { r.enabled = v; }), () => upd('Delete rule', () => { deleteRule(p, r.id); }), open, () => { onOpen(); store.check('reward'); }));
   if (!open) return card;
   const agent = p.agents.find(a => a.id === p.training.agentId) ?? p.agents[0];
   const written = r.type === 'formula' || r.type === 'condition', stage = r.type === 'condition' || r.type === 'contact', stages = stageOptions(p, r);
@@ -185,7 +185,7 @@ export function rewardCard(r: RewardRule, open: boolean, onOpen: () => void) {
     numField('Value', r.value, v => { upd('Rule value', () => { r.value = v; }); store.check('reward'); }, { step: 0.1, help: r.type === 'contact' ? 'Paid for each touch, times the Worth of what was touched. Negative values are penalties.' : 'Weight of this rule. Negative values are penalties.' }),
     r.type === 'velocity' ? selectField('Axis', r.axis, [['x', 'X (world)'], ['y', 'Y (up)'], ['z', 'Z (world)'], ['forward', 'Agent forward']], v => upd('Rule axis', () => { r.axis = v; })) : null,
     r.type === 'contact' ? selectField('Who touches', r.jointId ?? '', known([...(agent ? jointOptions(agent, 'Any body') : [['', 'Any body'] as [string, string]]), ...targetOptions(null, '', agent).slice(1)], r.jointId), v => upd('Who touches', () => { r.jointId = v || null; }), { help: 'A body of the agent, or another thing: a ball that has to hit a goal post, for example.' }) : null,
-    r.type === 'contact' ? selectField('What is touched', r.targetId ?? '', targetOptions(r.targetId, 'Any object or agent', null), v => upd('Rule target', () => { r.targetId = v || null; }), { help: 'The floor does not count.' }) : null,
+    r.type === 'contact' ? selectField('What is touched', r.targetId ?? '', targetOptions(r.targetId, 'Any object or agent', null), v => upd('Rule target', () => { r.targetId = v || null; }), { help: 'The floor does not count. When several contacts happen in the same step, the first rule in the list goes first.' }) : null,
     r.type === 'pathProgress' ? selectField('Target', r.targetId ?? '', targetOptions(r.targetId), v => upd('Rule target', () => { r.targetId = v || null; })) : null,
     ['targetDistance', 'formula', 'condition'].includes(r.type) ? selectField('Target', r.targetId ?? '', targetOptions(r.targetId, undefined, agent), v => upd('Rule target', () => { r.targetId = v || null; })) : null,
     r.type === 'targetDistance' ? heightField(r) : null,

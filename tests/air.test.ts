@@ -146,7 +146,7 @@ describe('zones with air of their own', () => {
 
 describe('dust', () => {
   it('ends rays early, the denser the sooner', () => {
-    const { p } = looseBody(), mean = (dust: number, range: number) => { p.settings.air = { ...still, dust }; const f = fieldOf(p), r = rng(2); let sum = 0; for (let i = 0; i < 20000; i++) sum += sight(f, [0, 1, 0], [1, 0, 0], range, 0, r); return sum / 20000; };
+    const { p } = looseBody(), mean = (dust: number, range: number) => { p.settings.air = { ...still, dust }; const f = fieldOf(p), r = rng(2); let sum = 0; for (let i = 0; i < 20000; i++) sum += sight(f, [0, 1, 0], range, 0, r); return sum / 20000; };
     expect(mean(1, 1e9)).toBeGreaterThan(DUST_REACH * 0.97); expect(mean(1, 1e9)).toBeLessThan(DUST_REACH * 1.03);
     expect(mean(0.25, 1e9) / DUST_REACH).toBeCloseTo(4, 0); expect(mean(1, 5)).toBeLessThan(5); expect(mean(0, 5)).toBe(5);
   });

@@ -171,7 +171,8 @@ export class App {
     if (this.sim.active && covered && !this.sim.paused) { this.waiting = this.sim.paused = true; store.emit('sim'); }
     else if (!covered) { if (this.waiting && this.sim.active) { this.sim.paused = false; store.emit('sim'); } this.waiting = false; }
     this.root.dataset.mode = m; // the stylesheet hides the floating panels where there is no 3D view
-    this.vpWrap.querySelectorAll('.home, .analyze').forEach(e => e.remove());
+    const left = !covered && !!document.activeElement?.closest('.home, .analyze'); // the keyboard goes on in the view
+    this.vpWrap.querySelectorAll('.home, .analyze').forEach(e => e.remove()); if (left) this.vp.renderer.domElement.focus({ preventScroll: true });
     if (m === 'project') { this.vpWrap.append(this.home.el); this.home.render(); }
     if (m === 'analyze') { this.vpWrap.append(this.analyze.el); this.analyze.render(); }
     this.timeline.el.hidden = m !== 'animate'; this.placePlot();
@@ -214,7 +215,7 @@ export class App {
     this.undoBtn = btn('', run('edit.undo'), { icon: 'undo', iconOnly: true, cls: 'ghost', title: 'Undo', shortcut: 'Ctrl+Z' });
     this.undoBtn.addEventListener('contextmenu', e => { e.preventDefault(); this.historyMenu(); });
     this.redoBtn = btn('', run('edit.redo'), { icon: 'redo', iconOnly: true, cls: 'ghost', title: 'Redo', shortcut: 'Ctrl+Y' });
-    this.saveBtn = btn('Save', run('file.save'), { cls: 'small', title: 'Save your changes', shortcut: 'Ctrl+S' });
+    this.saveBtn = btn('Save', run('file.save'), { cls: 'small keep', title: 'Save your changes', shortcut: 'Ctrl+S' });
     this.playBtn = btn('', run('sim.play'), { icon: 'play', iconOnly: true, title: 'Play / pause', shortcut: 'Space' });
     const more: HTMLButtonElement = btn('', () => popover(more, [
       cmd('Find a command or an object…', 'app.palette', 'cmd'), cmd('Undo history…', 'edit.history', 'undo'), cmd('Preferences…', 'app.prefs', 'gear'), menuSep(), cmd('Help & shortcuts', 'app.help', 'help'), cmd('Take the tour', 'app.tour')], { label: 'More', right: true }), { icon: 'dots', iconOnly: true, cls: 'ghost', title: 'Commands, preferences and help' });

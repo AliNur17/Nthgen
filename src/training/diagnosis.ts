@@ -1,6 +1,6 @@
 // What a training shows, in plain words: how the episodes ended, whether the population learns, what outweighs the rest, and what never paid.
 import type { AgentDef, GenerationStats, Project, RewardType } from '../model/types';
-import { IDLE, goalsOf, unguided, winningRules } from '../agents/Setup';
+import { IDLE, goalsOf, list, unguided, winningRules } from '../agents/Setup';
 import { payNames } from '../physics/Sim';
 
 export interface Finding { level: 'good' | 'info' | 'warn'; text: string }
@@ -22,7 +22,6 @@ const ENOUGH = 5; // generations before "never" means something
 const PATIENCE = 15; // generations without progress before it is called a standstill; a longer training gets a third of its length
 const MOST = 4; // findings; more are not read
 
-const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 const n = (v: number) => `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(2)}`;
 
 const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / Math.max(1, xs.length);

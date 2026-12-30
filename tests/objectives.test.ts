@@ -90,8 +90,8 @@ describe('what formulas of rules can ask', () => {
   });
 
   it('a missing target makes no comparison true, and every name in the list is known', () => {
-    const { p } = looseBody(); const a = rule(p, 'condition', { formula: 'dist < 1' }), b = rule(p, 'condition', { formula: 'gap < 1', targetId: 'team:none' }), c = rule(p, 'condition', { formula: 'targetHeight >= 0', targetId: 'team:none' });
-    play(p, 0.2, s => { for (const r of [a, b, c]) expect(s.met.has(r.id)).toBe(false); });
+    const { p } = looseBody(); const a = rule(p, 'condition', { formula: 'dist < 1' }), b = rule(p, 'condition', { formula: 'gap < 1', targetId: 'team:none' }), c = rule(p, 'condition', { formula: 'targetHeight >= 0', targetId: 'team:none' }), d = rule(p, 'condition', { formula: 'gap != 0', targetId: 'team:none' });
+    play(p, 0.2, s => { for (const r of [a, b, c, d]) expect(s.met.has(r.id)).toBe(false); });
     const goal = newZone('goal', [3, 1, 0]); goal.zone!.endEpisode = false; p.objects.push(goal); p.rewards = []; const gap = values(p, 'gap', { targetId: goal.id });
     play(p, 0.1, () => expect(gap.out.at(-1)).toBeCloseTo(2, 9), { each: gap.each }); // to the side of the zone
     for (const name of Object.keys(RULE_VARS)) { p.rewards = []; const x = values(p, `${name} * 0 + 1`, { targetId: goal.id }); play(p, 0.1, () => expect(x.out.at(-1), name).toBeCloseTo(1, 9), { each: x.each }); }

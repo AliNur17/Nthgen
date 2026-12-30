@@ -48,8 +48,8 @@ describe('ready-made rules', () => {
     const { p, a } = looseBody([0, 0.1, 0], 9.81), [air, land] = ready('Landed upright', p, a); expect(land.after).toBe(air.id);
     play(p, 3, s => expect([paid(s, air), paid(s, land)]).toEqual([0, 0])); play(p, 3, s => expect([paid(s, air), paid(s, land)]).toEqual([1, 5]), { each: flip(0) });
   });
-  it('Take a piece by touch takes the members of another team, worth and all', () => {
-    const { p, a } = looseBody(); a.team = 'White'; const near = piece(p, [0.15, 1, 0], 'Black'), far = piece(p, [3, 1, 0], 'Black'); near.worth = 3; const [r] = ready('Take a piece by touch', p, a); expect(r.targetId).toBe('team:Black');
+  it('Take out by touch takes the members of another team, worth and all', () => {
+    const { p, a } = looseBody(); a.team = 'White'; const near = piece(p, [0.15, 1, 0], 'Black'), far = piece(p, [3, 1, 0], 'Black'); near.worth = 3; const [r] = ready('Take out by touch', p, a); expect(r.targetId).toBe('team:Black');
     play(p, 0.5, s => { expect(paid(s, r)).toBe(3); expect([...s.gone]).toEqual([near.id]); expect(momentOf(s).gone).toEqual([near.id]); expect(s.gone.has(far.id)).toBe(false); });
   });
   it('they are valid, and the check has nothing against them where there is something to act on', () => {

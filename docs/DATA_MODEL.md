@@ -109,7 +109,7 @@ All of these may be missing, and then everything works as it did before they exi
 
 **`change`.** A formula rule pays `value` × (result now − result one step before). Its first step, and the first one after `after` is met, pays nothing.
 
-**Formula names of rules**, besides the old ones: `RULE_VARS` in `Expr.ts`. They are about the rule's `jointId` (null = root body; for `touch`: any body) and `targetId`. Worked out only for formulas that name them. When the target is missing, they and (in a condition) `dist` have no value: no comparison with them is true, and arithmetic with them gives 0.
+**Formula names of rules**, besides the old ones: `RULE_VARS` in `Expr.ts`. They are about the rule's `jointId` (null = root body; for `touch`: any body) and `targetId`. A rule can name an object as `jointId`; the UI offers that for contact rules only, because in other rules an object that was taken counts as the root body. Worked out only for formulas that name them. When the target is missing, they and (in a condition) `dist` have no value: no comparison with them is true, and arithmetic with them gives 0.
 
 **`vary`.** At the start of an attempt an object or zone gets a random shift (± `move` per axis), a turn about the vertical (± `turn` degrees), mass and friction × (1 ± share). Children go with their parent. The numbers come from their own generator, made from the seed of the attempt, so nothing else changes. Same seed, same conditions. What an object gets depends only on the seed and its name (and which one of that name it is), so adding, deleting or sorting others changes nothing.
 

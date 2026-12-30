@@ -137,7 +137,7 @@ export class Home {
     patch(this.items, work.length ? work.map(w => this.item(w)) : h('div', { class: 'empty' }, 'Nothing here. Work that you leave without saving waits here until you recover or discard it.'));
     this.grid.classList.toggle('with-recent', !!this.stored.length); // nothing saved yet: the templates have the page to themselves
     patch(this.recent, this.stored.slice(0, 12).map(s => h('div', { class: 'proj-item', 'data-key': s.id }, icon('folder', 16),
-      h('div', { class: 'nm', role: 'button', tabIndex: 0, onclick: () => this.open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') this.open(s.id); } }, h('strong', {}, s.name), h('span', {}, about(s))))),
+      h('div', { class: 'nm', role: 'button', tabIndex: 0, onclick: () => this.open(s.id), onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.open(s.id); } } }, h('strong', {}, s.name), h('span', {}, about(s))))),
       this.stored.length > 12 ? btn('Show all…', () => this.pm.browser(), { cls: 'small' }) : null);
   }
   private item(w: LeftWork) {
@@ -147,7 +147,7 @@ export class Home {
       btn('Keep', () => this.ask(w, false), { cls: 'small' }),
       h('button', { class: 'btn small danger', onclick: (e: MouseEvent) => { if (e.detail < 2) this.discard(w); /* the second press of a double-click is no answer */ } }, 'Discard'));
     return h('div', { class: 'proj-item', 'data-key': w.key, role: 'group', 'aria-label': w.name }, icon('folder', 16),
-      h('div', { class: 'nm' }, h('strong', {}, w.name), h('span', { title: new Date(w.at).toLocaleString() }, `Changed ${ago(w.at)}`), h('span', {}, !saved ? ' · never saved' : saved.modified > w.at ? ' · saved again since, which recovering does not undo' : '')),
+      h('div', { class: 'nm' }, h('strong', { title: w.name }, w.name), h('span', { title: new Date(w.at).toLocaleString() }, `Changed ${ago(w.at)}`), h('span', {}, !saved ? ' · never saved' : saved.modified > w.at ? ' · saved again since, which recovering does not undo' : '')),
       open ? h('span', { class: 'tag' }, 'open now') : null,
       open ? btn('Continue', () => store.setMode('build'), { cls: 'small' }) : btn('Recover', () => guard(() => this.pm.recover(w).then(() => this.render())), { cls: 'small' }),
       btn('Discard', () => this.ask(w, true), { cls: 'small' }));

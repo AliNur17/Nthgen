@@ -44,6 +44,11 @@ describe('deleting', () => {
     expect(rules()).toEqual([[null, null, null], [null, null, undefined], ['team:Blues', null, undefined]]); expect(seen(store.project.agents[0])).toEqual([null, null, 'team:Reds', one.id, null]);
     store.undo(); store.undo(); store.undo(); expect(rules()[1]).toEqual([two.id, 'box', first]);
   });
+  it('and what waited for a deleted rule waits for the one before it', () => {
+    const one = rule({}), two = rule({ after: one }), three = rule({ after: two });
+    store.selection = [{ kind: 'reward', id: two }]; Ops.deleteSelection();
+    expect(store.project.rewards.find(r => r.id === three)!.after).toBe(one);
+  });
   it('also when an object becomes a body', () => {
     rule({ targetId: 'box' }); Ops.connectObject('box', two.id, two.joints[0].id); expect(rules()[0][1]).toBeNull(); expect(seen(store.project.agents[0])[0]).toBeNull();
   });

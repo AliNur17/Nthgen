@@ -142,7 +142,8 @@ export class TrainingSession {
     const results = run.map(x => x.result), scores = results.map(r => r.fitness), worst = Math.min(...scores), below = worst - (Math.max(...scores) - worst) * 0.01 - 1e-6;
     this.lastGeneration = run.map(x => ({ genome: cloneGenome(x.genome), result: x.result, seed: p.seedBase }));
     const bestIdx = results.reduce((b, r, i) => (r.fitness > results[b].fitness ? i : b), 0);
-    if (!this.champion || results[bestIdx].fitness > this.champion.result.fitness || !this.cfg.preserveChampion || this.unlike) this.champion = this.lastGeneration[bestIdx];
+    // where conditions differ, the champion runs again in every generation: only one that ended has compared it with the others
+    if (!this.champion || !this.cfg.preserveChampion || (this.unlike ? !p.left : results[bestIdx].fitness > this.champion.result.fitness)) this.champion = this.lastGeneration[bestIdx];
     this.stats.push(this.summarize(results, bestIdx, performance.now() - p.t0));
     this.gen++;
     this.evolver.tell(p.results.map(r => r?.fitness ?? (this.cfg.learner! > 1 ? -Infinity : below)));

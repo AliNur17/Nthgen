@@ -9,7 +9,7 @@ import { bounds, prismFromPolygon, wallFromPolyline } from '../geometry/MeshData
 import { setPlace } from '../animation/Timeline';
 import { hazardBox } from '../scene/SceneUtil';
 import { quat, v3 } from '../util/math';
-import { copyBranch, forget, freePlace, moveUnder, releaseChildren, tops } from '../scene/Tree';
+import { copyBranch, deleteRule, forget, freePlace, moveUnder, releaseChildren, tops } from '../scene/Tree';
 import { aligned, boxOf, fall, posed, rowOf, scatterOf, shifted, spaced, type Axis, type Moves, type Scatter } from '../scene/Arrange';
 import type { ImportedPart } from '../persistence/ModelImport';
 import { unpack } from '../persistence/Library';
@@ -174,7 +174,7 @@ export function deleteSelection() {
       else if (s.kind === 'part') { const a = agentOf(s.agentId); if (a) a.parts = a.parts.filter(x => x.id !== s.id); }
       else if (s.kind === 'sensor') { const a = agentOf(s.agentId); if (a) { a.sensors = a.sensors.filter(x => x.id !== s.id); a.savedBrain = null; } }
       else if (s.kind === 'action') { const a = agentOf(s.agentId); if (a) { a.actions = a.actions.filter(x => x.id !== s.id); a.savedBrain = null; } }
-      else if (s.kind === 'reward') pr.rewards = pr.rewards.filter(r => r.id !== s.id);
+      else if (s.kind === 'reward') deleteRule(pr, s.id);
       else if (s.kind === 'range') { pr.animation.ranges = pr.animation.ranges.filter(r => r.id !== s.id); for (const o of pr.objects) if (o.rangeId === s.id) o.rangeId = null; for (const r of pr.rewards) if (r.rangeId === s.id) r.rangeId = null; for (const a of pr.agents) for (const j of a.joints) if (j.rangeId === s.id) j.rangeId = null; }
       else if (s.kind === 'marker') pr.animation.markers = pr.animation.markers.filter(m => m.id !== s.id);
     }

@@ -117,7 +117,7 @@ export class TrainController {
   /** What leaving the project would lose, in words; empty when nothing. */
   get unsaved() {
     const n = this.session.stats.length;
-    const how = ' To keep the results, choose Cancel, then “Save run…” in Train.';
+    const how = ' To keep the results, use “Save run…” in Train first.';
     if (this.state === 'running' || this.state === 'paused') return `Training is ${this.state} and would end.${store.savedAt === undefined ? how : n ? ' The generations so far stay in the list of runs, and it can go on from there.' : ''}`;
     return n && !this.kept ? `The results of the last training (${n} generation${n === 1 ? '' : 's'}) are not saved.${how}` : '';
   }
