@@ -47,12 +47,13 @@ export function drawThumbnail(st: Studio, p: Project, w: number, h: number): HTM
   const lead = visuals[Math.max(0, p.agents.findIndex(a => a.id === p.training.agentId))], body = lead?.solids.map(s => s.mesh) ?? [];
   for (const m of body) box.expandByObject(m, true);
   // what stands close by is part of the picture while the agent stays large in it; walls and far goals may be cut
-  const room = lead ? radius(box) * 1.25 : Infinity, mid = box.getCenter(new THREE.Vector3()), points = body.flatMap(m => { m.geometry.computeBoundingBox(); return corners(m.geometry.boundingBox!).map(c => c.applyMatrix4(m.matrixWorld)); });
+  const room = lead ? radius(box) * 1.5 : Infinity, mid = box.getCenter(new THREE.Vector3()), points = body.flatMap(m => { m.geometry.computeBoundingBox(); return corners(m.geometry.boundingBox!).map(c => c.applyMatrix4(m.matrixWorld)); });
   const near = [...visuals.filter(v => v !== lead).map(v => v.group), ...things.map(t => t.group).filter(g => g.visible)].map(g => new THREE.Box3().setFromObject(g)).sort((a, b) => a.distanceToPoint(mid) - b.distanceToPoint(mid));
+  const own = points.length;
   for (const b of near) { const both = box.clone().union(b); if (radius(both) <= room) { box.copy(both); points.push(...corners(b)); } }
   if (!points.length) points.push(...corners(box.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(2, 0.5, 2))));
 
-  // the side from which the least stands before the agent; of those that are free, the one that shows most of what is around it, but not only a wall
+  // the side from which the least stands before the agent; of those that are free, the one that shows the agent broad and most of what is around it, but not only a wall
   const walls = [...visuals.filter(v => v !== lead).flatMap(v => v.solids.map(s => s.mesh)), ...things.filter(t => t.solid && t.group.visible).flatMap(t => t.group.children.filter(c => c instanceof THREE.Mesh))];
   const faces = walls.flatMap(triangles), parts = body.filter((_, i) => i % Math.ceil(body.length / 8) === 0).map(m => m.getWorldPosition(new THREE.Vector3())), ray = new THREE.Ray(), on = new THREE.Vector3();
   /** What a line from one point to another meets first. `picture`: as it is seen, without what shows its back. */
@@ -67,7 +68,8 @@ export function drawThumbnail(st: Studio, p: Project, w: number, h: number): HTM
     const d = fit(cam, points, side), before = parts.filter(q => meets(faces, q, cam.position, false)).length * 100;
     if (before && before > least) continue;
     const around = LOOK.map(([x, y]) => meets(all, cam.position, new THREE.Vector3(x, y, 0.5).unproject(cam).sub(cam.position).setLength(d + 25).add(cam.position), true)).filter(m => m && !body.includes(m));
-    const n = before - 3 * new Set(around).size - Math.min(around.length, LOOK.length - around.length);
+    const across = points.slice(0, own).map(q => q.clone().project(cam).x), broad = Math.max(...across) - Math.min(...across); // of a picture that is 2 wide
+    const n = before - 40 * broad - 3 * new Set(around).size - Math.min(around.length, LOOK.length - around.length);
     if (n < least) { least = n; best = side; }
   }
   const d = fit(cam, points, best), size = radius(box);

@@ -16,8 +16,8 @@ export const READY: { name: string; help: string; make: (p: Project, a: AgentDef
     const before = p.rewards.find(r => r.enabled && r.type === 'condition' && /\bair/.test(r.formula)), flight = before ?? condition('In the air', 1, 'air > 0.3');
     return [...(before ? [] : [flight]), condition('Landed upright', 5, '(air == 0) * (upright > 0.9) * (spin < 1)', { hold: 0.5, after: flight.id })];
   } },
-  { name: 'Take a piece by touch', help: 'Paid for each piece the agent touches. The piece then leaves the scene until the attempt ends.', make: (p, a) => {
+  { name: 'Take out by touch', help: 'Paid when the agent touches the target, for each member if that is a team. It then leaves the scene until the attempt ends.', make: (p, a) => {
     const team = teamsOf(p).find(t => t !== a.team);
-    return [{ ...newReward('contact', 1, 'Take a piece'), targetId: team ? `team:${team}` : loose(p), take: true }];
+    return [{ ...newReward('contact', 1, 'Take out'), targetId: team ? `team:${team}` : loose(p), take: true }];
   } },
 ];

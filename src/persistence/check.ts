@@ -102,11 +102,12 @@ const few = <T>(c: Checker, d: T) => (v: unknown, w: string) => (v === undefined
 const team = (c: Checker) => (v: unknown) => (typeof v === 'string' && v.trim() ? v : v === undefined || v === '' ? undefined : c.bad('team', undefined));
 
 function object(c: Checker, x: Raw): SceneObject {
+  const share = (max: number) => (n: unknown, w: string) => (n === undefined ? undefined : c.num(n, 0, w, 0, max));
   c.at = `Object “${typeof x.name === 'string' ? x.name : '?'}”`;
   const type = c.one(x.type, TYPES, x.mesh || x.primitive ? 'mesh' : x.zone ? 'zone' : 'group', 'type'), hex = (v: unknown, what: string) => c.color(v, '#8a94a6', what);
   const o = c.fill<SceneObject>(x, newObject(type, 'Object'), 'object', {
     type: () => type, name: v => c.name(v, 'Object'), parentId: v => c.ref(v, 'parent'), rangeId: v => c.ref(v, 'time range'), team: team(c), worth: few(c, 1),
-    vary: v => (isObj(v) ? c.fill<NonNullable<SceneObject['vary']>>(v, {}, 'variation', { move: few<Vec3>(c, [0, 0, 0]), turn: few(c, 0), mass: few(c, 0), friction: few(c, 0) }) : v === undefined ? undefined : c.bad('variation', undefined)), collection: v => (typeof v === 'string' && v ? v : 'Scene'),
+    vary: v => (isObj(v) ? c.fill<NonNullable<SceneObject['vary']>>(v, {}, 'variation', { move: few<Vec3>(c, [0, 0, 0]), turn: share(180), mass: share(0.95), friction: share(0.95) }) : v === undefined ? undefined : c.bad('variation', undefined)), collection: v => (typeof v === 'string' && v ? v : 'Scene'),
     transform: v => c.fill(v, { p: [0, 0, 0] as Vec3, r: [0, 0, 0] as Vec3, s: [1, 1, 1] as Vec3 }, 'transform'),
     material: v => c.fill(v, newObject(type, '').material, 'material', { color: hex }),
     physics: v => c.fill<PhysicsProps>(v, defaultPhysics(type === 'mesh' ? 'static' : 'none'), 'physics', {
@@ -180,7 +181,7 @@ function agent(c: Checker, x: Raw): AgentDef {
       return part;
     }),
     sensors: v => c.things<SensorDef>(v, 'sensors', s => { label(s, 'sensor'); const type = c.one(s.type, SENSORS, 'clock', 'type'); return c.fill(s, newSensor(type), 'sensor', { type: () => type, name: n => c.name(n, type), jointId: (j, w) => joint(j, w), targetId: (t, w) => c.ref(t, w), height, local: height, resolution: (r, w) => c.num(r, 1, w, ...LIMITS.rays) }); }),
-    actions: v => c.things<ActionDef>(v, 'actions', a => { label(a, 'action'); const type = c.one(a.type, ACTIONS, 'custom', 'type'); return c.fill(a, newAction(type), 'action', { type: () => type, name: n => c.name(n, type), jointIds: (j, w) => c.list(j, w, i => joint(i, 'joint')), dof: (n, w) => c.num(n, 0, w, 0, 2), mount: (m, w) => (Array.isArray(m) && m.length === 3 ? (m.map(n => (isNum(n) ? n : c.bad(w, 0))) as Vec3) : c.bad(w, undefined)), maxForce: few(c, 0), reaction: few(c, 0), track: height, formula: few(c, ''), targetId: (t, w) => c.ref(t, w) }); }),
+    actions: v => c.things<ActionDef>(v, 'actions', a => { label(a, 'action'); const type = c.one(a.type, ACTIONS, 'custom', 'type'); return c.fill(a, newAction(type), 'action', { type: () => type, name: n => c.name(n, type), jointIds: (j, w) => c.list(j, w, i => joint(i, 'joint')), dof: (n, w) => c.num(n, 0, w, 0, 2), mount: (m, w) => (Array.isArray(m) && m.length === 3 ? (m.map(n => (isNum(n) ? n : c.bad(w, 0))) as Vec3) : c.bad(w, undefined)), maxForce: (n, w) => (n === undefined || (isNum(n) && n > 0) ? n : c.bad(w, undefined)), reaction: few(c, 0), track: height, formula: few(c, ''), targetId: (t, w) => c.ref(t, w) }); }),
     brain: v => { c.at = me; return c.fill<AgentDef['brain']>(v, d.brain, 'brain', { hidden: (n, w) => (n === undefined ? d.brain.hidden : Array.isArray(n) && n.every(k => Number.isInteger(k) && k >= 1 && k <= 256) ? n : c.bad(w, d.brain.hidden)), activation: (a, w) => c.one(a, ACTIVATIONS, 'tanh', w) }); },
     savedBrain: v => genome(c, v, 'saved brain'),
     failure: v => c.fill(v, d.failure, 'failure conditions', { tiltJointId: joint }),
