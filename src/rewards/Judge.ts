@@ -51,7 +51,8 @@ export class Judge {
   fulfilled(r: RewardRule): boolean {
     if (!(this.value(r) > 0)) { this.since.delete(r.id); return false; }
     if (!this.since.has(r.id)) this.since.set(r.id, this.sim.t);
-    return this.lasting(r.id) >= (r.hold ?? 0) - 1e-9;
+    const met = this.lasting(r.id) >= (r.hold ?? 0) - 1e-9; if (met) this.since.delete(r.id);
+    return met;
   }
   lasting(ruleId: string) { const from = this.since.get(ruleId); return from === undefined ? 0 : this.sim.t - from; }
   /** What a contact rule finds newly touched. */
