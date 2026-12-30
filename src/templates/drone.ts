@@ -37,8 +37,8 @@ function quadcopter(): AgentDef {
   }
   a.sensors = [
     newSensor('rotation', 'Tilt and heading'), Object.assign(newSensor('angularVelocity', 'Turning'), { range: 5 }),
-    Object.assign(newSensor('velocity', 'Speed'), { local: true, range: 5 }), Object.assign(newSensor('position', 'Place'), { range: 2 }),
-    newSensor('airflow', 'Wind felt'), Object.assign(newSensor('raycast', 'Eyes'), { range: 4, angle: 180, resolution: 3 }),
+    Object.assign(newSensor('velocity', 'Speed'), { local: true, range: 3 }), Object.assign(newSensor('position', 'Place'), { range: 1.5 }),
+    Object.assign(newSensor('airflow', 'Wind felt'), { range: 10 }), Object.assign(newSensor('raycast', 'Eyes'), { range: 4, angle: 180, resolution: 3 }),
     Object.assign(newSensor('raycast', 'Height over ground'), { range: 4, angle: 0, resolution: 1, direction: [0, -1, 0] }),
   ];
   a.brain.hidden = [];
@@ -55,7 +55,7 @@ export function droneCourse(name: string, template: string, air: AirProps, scene
   p.objects.push(lane, end);
   p.rewards = [
     Object.assign(newReward('formula', 1, 'Steady pace'), { formula: '2.5 - abs(vx - 2.5)' }), // the way made, but less and less above 2.5 m/s, or it dashes through before the wind matters
-    Object.assign(newReward('formula', -0.3, 'Off the middle'), { formula: `z*z + (y - ${FLIGHT})*(y - ${FLIGHT})` }),
+    Object.assign(newReward('formula', -0.5, 'Off the middle'), { formula: `z*z + (y - ${FLIGHT})*(y - ${FLIGHT})` }),
     newReward('stability', 0.2, 'Calm flight'),
   ];
   p.training = { ...p.training, agentId: a.id, episodeSeconds: 15, algorithm: 'es', populationSize: 64, attempts: 3, randomizeSpawn: true, generations: 200 };

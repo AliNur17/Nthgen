@@ -52,7 +52,7 @@ it('sand blurs where the drone thinks it is and shortens its rays, but not its s
     const p = t.build('x'), a = p.agents[0], sim = new Sim(p, a.id, byHand(p), { seed: 5, jitter: 0 }), at = (l: string) => sim.sensorLabels.indexOf(l), off = { place: 0, tilt: 0, ray: 0 }; let n = 0;
     for (; n < 240 && !sim.done; n++) {
       sim.step(); const v = sim.sensorValues, up = quat.rotate(sim.bodyQuat(null), [0, 1, 0]), d = sim.rootPos();
-      off.place += Math.abs(v[at('Place.z')] * 2 - d[2]); off.tilt += Math.abs(v[at('Tilt and heading.up.x')] - up[0]);
+      off.place += Math.abs(v[at('Place.z')] * a.sensors.find(s => s.name === 'Place')!.range - d[2]); off.tilt += Math.abs(v[at('Tilt and heading.up.x')] - up[0]);
       for (const r of sim.rays) if (r.hit && v3.dist(r.from, r.to) < 1.2) off.ray++; // nothing solid is that near
     }
     sim.dispose(); return { place: off.place / n, tilt: off.tilt / n, ray: off.ray / n };
