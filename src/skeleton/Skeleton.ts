@@ -1,5 +1,5 @@
 // Skeleton utilities: forward kinematics, validation, editing. Pure over AgentDef.
-import { releaseChildren } from '../scene/Tree';
+import { forget, releaseChildren } from '../scene/Tree';
 import type { AgentDef, BodyPart, JointDef, MeshData, Project, SceneObject, Vec3 } from '../model/types';
 import { newAgent, newJoint, newPart, uid } from '../model/defaults';
 import { DEG, clamp, quat, v3, type Quat } from '../util/math';
@@ -150,7 +150,7 @@ function objectToPart(p: Project, a: AgentDef, o: SceneObject, jointId: string):
   a.parts.push(part);
   releaseChildren(p, o);
   p.objects = p.objects.filter(x => x.id !== o.id);
-  p.animation.tracks = p.animation.tracks.filter(t => !t.target.includes(o.id));
+  p.animation.tracks = p.animation.tracks.filter(t => !t.target.includes(o.id)); forget(p, new Set([o.id]));
   return part;
 }
 
@@ -238,14 +238,14 @@ export function lowestPoint(a: AgentDef): number {
   return Number.isFinite(min) ? min : 0;
 }
 
-/** A copy with ids of its own; what pointed into the original points into the copy. */
-export function cloneAgent(a: AgentDef): AgentDef {
-  const c = structuredClone(a), map = new Map<string, string>();
-  c.id = uid(); c.name = a.name + ' copy';
+/** A copy with ids of its own; what pointed into the original points into the copy. `map` tells which copy belongs to what. */
+export function cloneAgent(a: AgentDef, map = new Map<string, string>()): AgentDef {
+  const c = structuredClone(a);
+  c.id = uid(); c.name = a.name + ' copy'; map.set(a.id, c.id);
   for (const j of c.joints) { const n = uid(); map.set(j.id, n); j.id = n; }
   for (const j of c.joints) j.parentId = j.parentId ? map.get(j.parentId)! : null;
   for (const pt of c.parts) { pt.id = uid(); pt.jointId = map.get(pt.jointId)!; }
-  for (const s of c.sensors) { s.id = uid(); s.jointId = s.jointId ? map.get(s.jointId) ?? null : null; }
+  for (const s of c.sensors) { s.id = uid(); s.jointId = s.jointId ? map.get(s.jointId) ?? null : null; s.targetId = map.get(s.targetId ?? '') ?? s.targetId; }
   for (const x of c.actions) { x.id = uid(); x.jointIds = x.jointIds.map(k => map.get(k) ?? k); }
   c.failure.tiltJointId = map.get(c.failure.tiltJointId ?? '') ?? null;
   return c;

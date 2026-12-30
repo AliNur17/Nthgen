@@ -6,6 +6,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { Project, SceneObject, Vec3 } from '../model/types';
 import type { Sel, Store } from '../app/Store';
 import { AgentVisual } from './AgentVisual';
+import { trackedJoints } from './Belt';
 import { builtInLight, MAX_SPOT_SHADOWS } from '../model/defaults';
 import { GroundTrail, creases, ctlColor, disposeTree, edgeGeometry, groundMaterial, isClosed, lightFixture, meshGeometry, shell, solidGray, sunLight, v3t, zoneBorder, zoneGeometry, type Look, sphere } from './threeUtil';
 import { layersFor, shows, type Layers } from './layers';
@@ -390,7 +391,7 @@ export class Viewport {
     const aseen = new Set<string>();
     for (const a of p.agents) {
       aseen.add(a.id);
-      const hash = JSON.stringify([a.joints, a.parts, lookKey]);
+      const hash = JSON.stringify([a.joints, a.parts, trackedJoints(a), lookKey]);
       const ex = this.agentCache.get(a.id);
       if (!ex || ex.hash !== hash) {
         if (ex) { this.agentRoot.remove(ex.vis.group); disposeTree(ex.vis.group); }

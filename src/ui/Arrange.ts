@@ -1,7 +1,8 @@
-// Lining up, spacing and rows of copies: a small panel and a dialog, both reached from the right-click menu and the search.
+// Lining up, spacing, and rows and fields of copies: a small panel and two dialogs, reached from the right-click menu and the search.
 import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
-import { boxOf, posed, type Axis } from '../scene/Arrange';
+import { boxOf, posed, type Axis, type Scatter } from '../scene/Arrange';
+import { MAX_SEED } from '../model/defaults';
 import { btn, guard, h, modal, numField, numInput, selectField } from './dom';
 import { popover, menuSep } from './menu';
 
@@ -33,4 +34,18 @@ export function rowDialog() {
     numField('Gap', row.gap, v => { row = { ...row, gap: v }; say(); }, { step: 0.25, unit: 'm', help: 'Free space between one and the next.' }), note,
   ], [{ label: 'Cancel' }, { label: 'Make the row', cls: 'primary', onClick: () => { guard(() => Ops.copyRow(row.n, +row.way[0] as Axis, row.way[1] === '+' ? 1 : -1, row.gap)); } }], { form: true });
   say();
+}
+let field: Scatter = { n: 20, width: 6, depth: 6, turn: 180, size: 0.3, seed: 1 };
+export function scatterDialog() {
+  if (!Ops.arrangeable()) return;
+  const set = (k: keyof Scatter, by = 1) => (v: number) => { field = { ...field, [k]: v / by }; };
+  modal('Scatter copies', [
+    numField('How many', field.n, set('n'), { int: true, min: 1, max: 200, help: 'The original stays where it is and does not count. Several selected objects take turns.' }),
+    numField('Width', field.width, set('width'), { min: 0, step: 0.5, unit: 'm', help: 'Along X, with the selection in the middle.' }),
+    numField('Depth', field.depth, set('depth'), { min: 0, step: 0.5, unit: 'm', help: 'Along Z, with the selection in the middle.' }),
+    numField('Turn by up to', field.turn, set('turn'), { min: 0, max: 180, step: 15, unit: '°', help: 'About the vertical, either way.' }),
+    numField('Vary size by', field.size * 100, set('size', 100), { min: 0, max: 90, step: 5, unit: '%', help: 'Larger and smaller. Mass goes with the size.' }),
+    numField('Variation', field.seed, set('seed'), { int: true, min: 1, max: MAX_SEED, help: 'The same number always gives the same places.' }),
+    h('p', { class: 'help-text' }, 'Each copy comes down from above until it rests on what is there. Rocks and rough ground get different shapes.'),
+  ], [{ label: 'Cancel' }, { label: 'Scatter', cls: 'primary', onClick: () => { guard(() => Ops.scatterSelection(field)); } }], { form: true });
 }

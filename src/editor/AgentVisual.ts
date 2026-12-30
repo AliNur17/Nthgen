@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import type { AgentDef, Vec3 } from '../model/types';
 import type { Quat } from '../util/math';
+import { Belt } from './Belt';
 import { creases, ctlColor, CTL_LETTER, defaultPartFor, partGeometry, shell, solidGray, type Look } from './threeUtil';
 import { jointFault, ordered } from '../skeleton/Skeleton';
 import type { Sel } from '../app/Store';
@@ -31,6 +32,7 @@ export class AgentVisual {
   readonly pickables: THREE.Object3D[] = [];
   /** The body shapes, without markers and bones. A joint without parts has its default shape here, under no part. */
   readonly solids: { mesh: THREE.Mesh; joint: string; part?: string }[] = [];
+  private belts: Belt[] = [];
 
   constructor(readonly agent: AgentDef, opts: { ghost?: number; pickable?: boolean; look: Look }) {
     const op = opts.ghost ?? 1, { shading, edges } = opts.look, wireframe = shading === 'wire';
@@ -73,6 +75,8 @@ export class AgentVisual {
       if (opts.pickable && j.parentId) mk.add(letter(jointFault(agent, j) ? '!' : CTL_LETTER[j.controlMode], r * 1.9));
       mk.userData.r = r; this.markers.set(j.id, mk); f.add(mk);
     }
+    this.belts = Belt.of(agent, this.frames, this.solids, () => body(agent.id, 0x3b414a, op));
+    for (const b of this.belts) { b.mesh.castShadow = op === 1; this.group.add(b.mesh); }
     const pos = new Float32Array(Math.max(1, this.parentOf.size) * 12);
     this.bones = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.LineBasicMaterial({ color: 0xdfe6ee, depthTest: false, transparent: true, opacity: 0.8 * op }));
     this.bones.renderOrder = 19; this.bones.frustumCulled = false;
@@ -89,6 +93,7 @@ export class AgentVisual {
       arr.setXYZ(i++, a.x, a.y, a.z); arr.setXYZ(i++, m.x, m.y, m.z); arr.setXYZ(i++, m.x, m.y, m.z); arr.setXYZ(i++, b.x, b.y, b.z);
     }
     arr.needsUpdate = true;
+    for (const b of this.belts) b.update();
   }
 
   private chosen = new Set<string>();
@@ -107,6 +112,7 @@ export class AgentVisual {
   }
   /** See through the body to its joints. */
   seeThrough(on: boolean) {
+    for (const b of this.belts) b.mesh.visible = !on;
     for (const { mesh, part } of this.solids) {
       const m = mesh.material as THREE.Material, opacity = part ? (on ? 0.5 : 1) : on ? 0.35 : 0.55;
       if (m.opacity === opacity) continue;

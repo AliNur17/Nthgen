@@ -1,7 +1,7 @@
 // Scene panel: collections, parenting by drag-and-drop, search, rename, visibility, lock. Limbs start collapsed.
 import { h, icon, guard, listen, patch, say } from './dom';
 import { menuItem, popover } from './menu';
-import { LIGHT_KINDS, newObject } from '../model/defaults';
+import { LIGHT_KINDS, newObject, roleName } from '../model/defaults';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
 import { zoneIcon } from '../editor/Labels';
@@ -25,6 +25,7 @@ export class Hierarchy {
   private search = h('input', { type: 'text', class: 'tree-search', placeholder: 'Search…', 'aria-label': 'Search the scene', hidden: true });
   private collapsed = new Set<string>();
   private limbs = new Set<string>(); // joints opened to show what is under them
+  private folded = new Set<string>(); // large groups that began folded: the person may have opened them since
   private renaming: string | null = null;
   private drag: Sel | null = null;
   private pending = false;
@@ -73,6 +74,7 @@ export class Hierarchy {
         const kids = p.objects.filter(x => x.parentId === o.id);
         const any = (x: SceneObject): boolean => match(x.name) || p.objects.filter(k => k.parentId === x.id).some(any);
         if (!any(o)) return;
+        if (kids.length > 12 && !this.folded.has(o.id)) { this.folded.add(o.id); this.collapsed.add(o.id); }
         rows.push(this.objRow(o, depth, kids.length > 0));
         if (!this.collapsed.has(o.id) || q) for (const k of kids) walk(k, depth + 1);
       };
@@ -166,7 +168,7 @@ export class Hierarchy {
   }
 
   private objRow(o: SceneObject, depth: number, hasKids: boolean) {
-    const role = o.zone && !o.name.toLowerCase().includes(o.zone.role) ? o.zone.role : undefined;
+    const role = o.zone && !o.name.toLowerCase().includes(roleName(o.zone.role)) ? roleName(o.zone.role) : undefined;
     return this.row({ kind: 'object', id: o.id }, o.name, depth, {
       icon: o.zone ? zoneIcon[o.zone.role] : typeIcon[o.type], hasKids, visible: o.visible, under: !isShown(store.project, o), locked: o.locked, drag: true, meta: role,
       onVis: () => store.commit(o.visible ? 'Hide' : 'Show', () => { o.visible = !o.visible; }),

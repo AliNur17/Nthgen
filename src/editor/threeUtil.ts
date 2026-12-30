@@ -196,7 +196,7 @@ export function zoneGeometry(o: SceneObject): THREE.BufferGeometry {
 export const sphere = (b: THREE.Box3) => ({ c: b.getCenter(new THREE.Vector3()).toArray() as Vec3, r: b.getSize(new THREE.Vector3()).length() / 2 });
 export function disposeTree(o: THREE.Object3D) {
   o.traverse(c => {
-    if (c instanceof THREE.Light) c.dispose(); // frees its shadow map
+    if (c instanceof THREE.Light || c instanceof THREE.InstancedMesh) c.dispose(); // frees its shadow map, or where its copies stand
     const m = c as THREE.Mesh;
     if (m.geometry) m.geometry.dispose();
     const mat = m.material as THREE.Material | THREE.Material[] | undefined;

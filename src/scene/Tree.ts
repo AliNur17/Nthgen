@@ -42,9 +42,17 @@ export function releaseChildren(p: Project, o: SceneObject) {
   for (const c of p.objects) if (c.parentId === o.id) moveUnder(p, c, byId(p, o.parentId)?.id ?? null);
 }
 
-/** Copies of an object and everything inside it, not yet added to the project. What pointed into the original points into the copy. */
-export function copyBranch(p: Project, top: SceneObject): SceneObject[] {
-  const all = branch(p, top), ids = new Map(all.map(o => [o.id, uid()])), to = (id: string) => ids.get(id) ?? id;
+/** Nothing points any more at what has gone: rules and sensors have no target, zones count the root body again. */
+export function forget(p: Project, gone: Set<string>) {
+  const clear = <K extends string>(x: { [k in K]?: string | null }, ...ks: K[]) => { for (const k of ks) if (gone.has(x[k] ?? '')) x[k] = null; };
+  for (const o of p.objects) if (o.zone) clear(o.zone, 'body');
+  for (const a of p.agents) for (const x of [...a.sensors, ...a.actions]) clear(x, 'targetId');
+  for (const r of p.rewards) clear(r, 'targetId', 'jointId', 'after');
+}
+
+/** Copies of an object and everything inside it, not yet added to the project. What pointed into the original points into the copy. `ids` tells which copy belongs to what. */
+export function copyBranch(p: Project, top: SceneObject, ids = new Map<string, string>()): SceneObject[] {
+  const all = branch(p, top), to = (id: string) => ids.get(id) ?? id; for (const o of all) ids.set(o.id, uid());
   return all.map(o => {
     const c = structuredClone(o); c.id = to(o.id); if (c.parentId) c.parentId = to(c.parentId);
     if (c.emitter?.attach.id) c.emitter.attach.id = to(c.emitter.attach.id);
