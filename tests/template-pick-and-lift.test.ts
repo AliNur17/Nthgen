@@ -11,12 +11,12 @@ beforeAll(async () => { await initPhysics(); });
 const make = () => templateById('pick-and-lift').build('Pick');
 const block = (p: Project) => p.objects.find(o => o.name === 'Orange block')!;
 const DEG = 180 / Math.PI;
-/** Turns a place for the gripper, seen from the shoulder, into what the three arm actions have to put out. */
-function reach(p: Project, [x, y, z]: Vec3): number[] {
+/** What the three arm actions have to put out to bring the gripper to a place, seen from the shoulder: a speed for as long as a joint is not there. */
+function reach(p: Project, sim: Sim, [x, y, z]: Vec3): number[] {
   const [, shoulder, elbow, lift] = p.agents[0].joints, E = elbow.position, G = lift.position, L1 = Math.hypot(E[0], E[2]), L2 = Math.hypot(G[0] - E[0], G[2] - E[2]), d = Math.min(L1 + L2 - 1e-6, Math.hypot(x, z));
   const upper = Math.atan2(z, x) - Math.acos((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d)), fore = Math.atan2(z - L1 * Math.sin(upper), x - L1 * Math.cos(upper));
   const s = (Math.atan2(E[2], E[0]) - upper) * DEG, e = (Math.atan2(G[2] - E[2], G[0] - E[0]) - fore) * DEG - s;
-  return [[shoulder, s], [elbow, e], [lift, y - G[1]] as const].map(([j, v]) => { const { minAngle: a, maxAngle: b } = j as typeof lift; return (((v as number) - a) / (b - a)) * 2 - 1; });
+  return [[shoulder, s / DEG / 6], [elbow, e / DEG / 6], [lift, y - G[1]]].map(([j, v], i) => { const joint = j as typeof lift, now = sim.jointAngle(joint.id) / (i < 2 ? DEG * 6 : 1); return Math.max(-1, Math.min(1, (8 * ((v as number) - now)) / p.agents[0].actions[i].scale)); });
 }
 /** Lowers the open gripper over the block, closes it and rises; with `keep` it lets go that long after it began to rise, once, and starts again. */
 function pick(p: Project, seed: number, keep = Infinity, rise = 0.35) {
@@ -26,7 +26,7 @@ function pick(p: Project, seed: number, keep = Infinity, rise = 0.35) {
     const k = s.t - from; if (k > 2.3 + keep) { from = s.t; keep = Infinity; continue; }
     if (k < 1.2) at = s.placeOf(t);
     const y = k < 0.8 ? 0.25 : k < 1.6 ? 0.25 - (k - 0.8) * 0.2625 : k < 2.3 ? 0.04 : 0.04 + Math.min(1, k - 2.3) * rise;
-    s.manualActions = [...reach(p, [at[0] - s.spawnP[0], y - s.spawnP[1], at[2] - s.spawnP[2]]), k > 1.9 ? 1 : -1];
+    s.manualActions = [...reach(p, s, [at[0] - s.spawnP[0], y - s.spawnP[1], at[2] - s.spawnP[2]]), k > 1.9 ? 1 : -1];
     s.step(); most = Math.max(most, s.placeOf(t)[1]);
   }
   const out = { success: s.success, outcome: s.outcome, t: s.t, most, breakdown: s.breakdown }; s.dispose(); return out;
