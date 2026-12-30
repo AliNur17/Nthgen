@@ -25,7 +25,7 @@ function pick(p: Project, seed: number, keep = Infinity, rise = 0.35) {
   while (!s.done) {
     const k = s.t - from; if (k > 2.3 + keep) { from = s.t; keep = Infinity; continue; }
     if (k < 1.2) at = s.placeOf(t);
-    const y = k < 0.8 ? 0.25 : k < 1.6 ? 0.25 - (k - 0.8) * 0.275 : k < 2.3 ? 0.03 : 0.03 + Math.min(1, k - 2.3) * rise;
+    const y = k < 0.8 ? 0.25 : k < 1.6 ? 0.25 - (k - 0.8) * 0.2625 : k < 2.3 ? 0.04 : 0.04 + Math.min(1, k - 2.3) * rise;
     s.manualActions = [...reach(p, [at[0] - s.spawnP[0], y - s.spawnP[1], at[2] - s.spawnP[2]]), k > 1.9 ? 1 : -1];
     s.step(); most = Math.max(most, s.placeOf(t)[1]);
   }

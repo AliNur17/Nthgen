@@ -17,26 +17,28 @@ export const pickAndLift: TemplateInfo = {
     part(root, 'cylinder', [0.34, 0.06, 0.34], [0, -0.51, 0], dark, 'Foot'); part(root, 'cylinder', [0.16, 0.45, 0.16], [0, -0.255, 0], '#5b6678', 'Column');
     const shoulder = J(a, 'Shoulder', root, S, { ...motor, axis: [0, 1, 0], minAngle: -45, maxAngle: 45 }); link(shoulder, S, E, 'Upper arm');
     const elbow = J(a, 'Elbow', shoulder, E, { ...motor, axis: [0, 1, 0], minAngle: -60, maxAngle: 60 }); link(elbow, E, G, 'Forearm');
-    // its node lies between the tips of the jaws, so that what is measured from the gripper is measured from there
-    const lift = J(a, 'Gripper', elbow, G, { ...motor, kind: 'slider', axis: [0, 1, 0], minAngle: -0.35, maxAngle: 0.25 });
+    // its node lies between the tips of the jaws, so that what is measured from the gripper is measured from there; the tips can go
+    // a little below the middle of the block, so that going down too far shows as distance
+    const lift = J(a, 'Gripper', elbow, G, { motorStrength: 5000, damping: 140, kind: 'slider', axis: [0, 1, 0], minAngle: -0.28, maxAngle: 0.14 });
     part(lift, 'cylinder', [0.045, 0.56, 0.045], [0, 0.41, 0], '#8a94a6', 'Rod'); part(lift, 'box', [0.05, 0.05, 0.22], [0, 0.11, 0], dark, 'Palm', { density: 0.4 });
     const jaws = [1, -1].map(s => {
-      const j = J(a, s > 0 ? 'Left jaw' : 'Right jaw', lift, [G[0], G[1] + 0.03, s * 0.08], { kind: 'slider', axis: [0, 0, -s], minAngle: 0, maxAngle: 0.08, motorStrength: 3000, damping: 110 });
+      const j = J(a, s > 0 ? 'Left jaw' : 'Right jaw', lift, [G[0], G[1] + 0.05, s * 0.08], { kind: 'slider', axis: [0, 0, -s], minAngle: 0, maxAngle: 0.08, motorStrength: 3000, damping: 110 });
       part(j, 'box', [0.05, 0.12, 0.02], S, '#ffb84d', j.name, { friction: 1.2 }); return j;
     });
-    a.actions = [...[shoulder, elbow, lift].map(j => newAction('jointTarget', [j.id], j.name)), newAction('jointTarget', jaws.map(j => j.id), 'Jaws')];
-    a.actions.forEach(x => (x.smoothing = 0.9));
+    // by speed: the arm stands still where the gripper is right, so the brain only has to turn what it sees into a direction
+    const speed = (j: { id: string; name: string }, name: string, scale: number) => Object.assign(newAction('jointSpeed', [j.id], name), { scale, smoothing: 0.7 });
+    a.actions = [speed(shoulder, 'Shoulder', 0.3), speed(elbow, 'Elbow', 0.5), speed(lift, 'Up and down', 0.5), Object.assign(newAction('jointTarget', jaws.map(j => j.id), 'Jaws'), { smoothing: 0.9 })];
 
     const block = (name: string, at: Vec3, size: Vec3, color: string, mass: number, vary: { move: Vec3; turn: number }) => {
       const o = newPrimitive('cube', [at[0], size[1] / 2, at[2]], size); o.name = name; o.material.color = color; o.vary = vary;
       Object.assign(o.physics, { body: 'dynamic', mass, friction: 1 }); p.objects.push(o); return o;
     };
-    const target = block('Orange block', [0.52, 0, 0], [0.06, 0.06, 0.06], '#ff7a1a', 0.3, { move: [0.1, 0, 0.1], turn: 20 });
+    const target = block('Orange block', [0.52, 0, 0], [0.06, 0.08, 0.06], '#ff7a1a', 0.3, { move: [0.1, 0, 0.1], turn: 20 });
     ([[0.3, -0.2], [0.38, 0.26], [0.58, -0.26], [0.68, 0.25], [0.77, -0.1], [0.79, 0.09]] as const).forEach(([x, z], i) =>
       block(`Block ${i + 1}`, [x, 0, z], [0.06, [0.05, 0.08, 0.06][i % 3], [0.06, 0.05, 0.08][i % 3]], ['#7d8ea3', '#9fb3c8', '#617d98'][i % 3], 0.2, { move: [0.03, 0, 0.03], turn: 45 }));
 
     const to = (name: string, from: string, range: number) => Object.assign(newSensor('relativePosition', name), { jointId: from, targetId: target.id, range });
-    a.sensors = [to('Block from base', root.id, 1), to('Block from gripper', lift.id, 0.2), ...jaws.map(j => Object.assign(newSensor('touch', `${j.name} touches`), { jointId: j.id, targetId: target.id }))];
+    a.sensors = [to('Block from gripper', lift.id, 0.25), ...jaws.map(j => Object.assign(newSensor('touch', `${j.name} touches`), { jointId: j.id, targetId: target.id }))];
     a.brain.hidden = [];
     p.agents.push(a);
     const about = { jointId: lift.id, targetId: target.id };

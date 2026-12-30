@@ -29,13 +29,13 @@ export const roughClimb: TemplateInfo = {
     const p = base(n, 'rough-climb'); p.settings.solverIterations = 2;
     const solid = (name: string, at: Vec3, size: Vec3, color: string, kind: 'cube' | 'terrain' | 'rock' = 'cube') => { const o = newPrimitive(kind, at, size.map((v, i) => v / newPrimitive(kind).primitive!.size[i]) as Vec3); o.name = name; o.material.color = color; o.physics.friction = 1; p.objects.push(o); return o; };
     const up = (x: number) => (x - FOOT) * RISE;
-    const slope = solid('Slope', [3.2, up(3.2) - 0.1, 0], [6, 0.2, 4], '#8b7a66', 'terrain'); slope.transform.r = [0, 0, SLOPE];
-    for (const [i, x] of [2.2, 3.9].entries()) solid(`Ledge ${i + 1}`, [x + 0.45, up(x) - 0.03, 0], [0.9, 0.2, 4], '#6f6254').vary = { move: [0.05, 0, 0] };
-    solid('Plateau', [6.55, 0.78, 0], [2.1, 1.56, 4], '#8b7a66');
+    const slope = solid('Slope', [3.2, up(3.2) - 0.1, 0], [6, 0.2, 5.4], '#8b7a66', 'terrain'); slope.transform.r = [0, 0, SLOPE];
+    for (const [i, x] of [2.2, 3.9].entries()) solid(`Ledge ${i + 1}`, [x + 0.45, up(x) - 0.03, 0], [0.9, 0.2, 5.4], '#6f6254').vary = { move: [0.05, 0, 0] };
+    solid('Plateau', [6.55, 0.78, 0], [2.1, 1.56, 5.4], '#8b7a66');
     const stone = solid('Stone', [3, up(3) + 0.3, 0], [0.14, 0.1, 0.14], '#a89985', 'rock'); Object.assign(stone.physics, { body: 'dynamic', mass: 1.2, damping: 0.5 }); stone.vary = { move: [0.05, 0, 0.15], turn: 90 };
     p.objects.push(...scatterOf(p, [stone.id], { n: 19, width: 4, depth: 2.4, turn: 180, size: 0.45, seed: 3 }));
-    const goal = newZone('goal', [6.3, 2.1, 0]); goal.transform.s = [1, 1.1, 3.6]; p.objects.push(goal);
-    const edge = newZone('boundary', [3, 2, 0]); edge.name = 'Edge of the slope'; edge.transform.s = [9, 4.4, 3.8]; edge.material.opacity = 0.04; p.objects.push(edge);
+    const goal = newZone('goal', [6.3, 2.1, 0]); goal.transform.s = [1, 1.1, 5]; p.objects.push(goal);
+    const edge = newZone('boundary', [3, 2, 0]); edge.name = 'Edge of the slope'; edge.transform.s = [9, 4.4, 5.2]; edge.material.opacity = 0.04; p.objects.push(edge);
 
     const a = climber(); a.spawn.jitter = 0.15;
     a.actions = a.joints.filter(j => j.parentId).map(j => Object.assign(newAction('jointTarget', [j.id], j.name), { smoothing: 0.7 }));
