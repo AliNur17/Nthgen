@@ -100,7 +100,7 @@ function head(name: string, meta: string, enabled: boolean, onToggle: (v: boolea
 }
 
 const jointOptions = (a: AgentDef, rootLabel = 'Root body'): [string, string][] => [['', rootLabel], ...a.joints.map(j => [j.id, j.name] as [string, string])];
-/** Objects and zones, and where `self` is given also the other agents and the teams. What is chosen but no longer there is said. */
+/** Objects and zones, and where `self` is given also the other agents (null: every agent) and the teams. What is chosen but no longer there is said. */
 function targetOptions(value: string | null, none = 'Nearest goal', self?: AgentDef | null): [string, string][] {
   const p = store.project, out: [string, string][] = [['', none], ...p.objects.filter(o => o.type !== 'light' && o.type !== 'camera').map(o => [o.id, o.name + (o.zone ? ` (${o.zone.role})` : '')] as [string, string])];
   if (self !== undefined) out.push(...p.agents.filter(a => a !== self).map(a => [a.id, `${a.name} (agent)`] as [string, string]), ...teamsOf(p).map(t => [`team:${t}`, `Team ${t}`] as [string, string]));
@@ -185,7 +185,7 @@ export function rewardCard(r: RewardRule, open: boolean, onOpen: () => void) {
     numField('Value', r.value, v => { upd('Rule value', () => { r.value = v; }); store.check('reward'); }, { step: 0.1, help: r.type === 'contact' ? 'Paid for each touch, times the Worth of what was touched. Negative values are penalties.' : 'Weight of this rule. Negative values are penalties.' }),
     r.type === 'velocity' ? selectField('Axis', r.axis, [['x', 'X (world)'], ['y', 'Y (up)'], ['z', 'Z (world)'], ['forward', 'Agent forward']], v => upd('Rule axis', () => { r.axis = v; })) : null,
     r.type === 'contact' ? selectField('Who touches', r.jointId ?? '', known([...(agent ? jointOptions(agent, 'Any body') : [['', 'Any body'] as [string, string]]), ...targetOptions(null, '', agent).slice(1)], r.jointId), v => upd('Who touches', () => { r.jointId = v || null; }), { help: 'A body of the agent, or another thing: a ball that has to hit a goal post, for example.' }) : null,
-    r.type === 'contact' ? selectField('What is touched', r.targetId ?? '', targetOptions(r.targetId, 'Any object or agent', agent), v => upd('Rule target', () => { r.targetId = v || null; }), { help: 'The floor does not count.' }) : null,
+    r.type === 'contact' ? selectField('What is touched', r.targetId ?? '', targetOptions(r.targetId, 'Any object or agent', null), v => upd('Rule target', () => { r.targetId = v || null; }), { help: 'The floor does not count.' }) : null,
     r.type === 'pathProgress' ? selectField('Target', r.targetId ?? '', targetOptions(r.targetId), v => upd('Rule target', () => { r.targetId = v || null; })) : null,
     ['targetDistance', 'formula', 'condition'].includes(r.type) ? selectField('Target', r.targetId ?? '', targetOptions(r.targetId, undefined, agent), v => upd('Rule target', () => { r.targetId = v || null; })) : null,
     r.type === 'targetDistance' ? heightField(r) : null,
