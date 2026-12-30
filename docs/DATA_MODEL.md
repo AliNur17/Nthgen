@@ -74,11 +74,13 @@ Sensors produce brain inputs (`sensorChannels` in `src/agents/AgentIO.ts` lists 
 
 ## Training and runs
 
-`TrainingConfig { agentId, algorithm: ga|es|neat|rl, populationSize, generations (0 = until stopped), episodeSeconds, mutationRate, mutationAmount, crossover, elitism, selection, seed, workers (0 = auto), preserveChampion, randomizeSpawn }`. `rl` is reserved and refused at start (not implemented).
+`TrainingConfig { agentId, algorithm: ga|es|neat|rl, populationSize, generations (0 = until stopped), episodeSeconds, mutationRate, mutationAmount, crossover, elitism, selection, seed, workers (0 = auto), preserveChampion, randomizeSpawn, learner? }`. `rl` is reserved and refused at start (not implemented).
+
+`learner` is the version of the rules that breed the next generation. It is written into the settings of a training when it starts; in the settings of a project it has no effect. Missing means 1, the first rules: always equally strong changes. A run is trained again, and goes on, by the version it was made with. Since version 2, `mutationAmount` is where the size of the changes begins; it then moves between 0.05 and 3 times that value. `mutationRate` stays as it is (NEAT uses at least 0.2; for the evolution strategy it is the learning rate, and 0.1 moves the mean brain all the way to the weighted middle of the best samples). `preserveChampion` also keeps the champion in every generation, whatever `elitism` says; only an evolution strategy with a population below 4 has no room for it and just remembers it.
 
 `SerializedGenome { nodes{id, kind in|hidden|out|bias, label, layer}, conns{from, to, w, on, innov}, activation }`. One graph format serves all three algorithms: a fixed-topology MLP is a layered graph, and NEAT grows it.
 
-`GenerationStats` per generation: best/avg/median/worst, survival and completion rates, average duration, diversity, species, mean reward per rule, the best individual's breakdown, outcome counts, a 10-bin fitness histogram, mean action and sensor activity, wall time. `SavedRun` stores the config, all stats and the champion genome.
+`GenerationStats` per generation: best/avg/median/worst, survival and completion rates, average duration, diversity, species, the mutation rate and the size of the changes that made it (`mutationAmount`; missing in runs recorded before learner 2, where it was the setting all along), mean reward per rule, the best individual's breakdown, outcome counts, a 10-bin fitness histogram, mean action and sensor activity, wall time. `SavedRun` stores the config, all stats and the champion genome.
 
 ## Storage
 

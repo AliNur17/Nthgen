@@ -11,7 +11,7 @@ const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFin
 const isId = (x: unknown): x is string => typeof x === 'string' && x !== '';
 const isVec = (x: unknown): x is Vec3 => Array.isArray(x) && x.length === 3 && x.every(isNum);
 
-const WORDS: Record<string, string> = { p: 'position', r: 'rotation', s: 'scale', episodeSeconds: 'episode length', populationSize: 'population', physicsHz: 'physics rate', fps: 'frame rate', V: 'points' };
+const WORDS: Record<string, string> = { p: 'position', r: 'rotation', s: 'scale', episodeSeconds: 'episode length', populationSize: 'population', physicsHz: 'physics rate', fps: 'frame rate', V: 'points', learner: 'way of breeding' };
 export const words = (key: string) => WORDS[key] ?? key.replace(/[A-Z]/g, c => ' ' + c.toLowerCase());
 
 class Checker {
@@ -187,6 +187,7 @@ function track(c: Checker, x: Raw): Track | null {
 const training = (c: Checker, x: unknown) => c.fill<TrainingConfig>(x, defaultTraining(), 'training settings', {
   agentId: v => c.ref(v, 'agent'), algorithm: (v, w) => c.one(v, ALGORITHMS, 'ga', w), selection: (v, w) => c.one(v, ['tournament', 'roulette', 'rank'], 'tournament', w),
   populationSize: (v, w) => Math.round(c.num(v, 48, w, ...LIMITS.population)), episodeSeconds: (v, w) => c.num(v, 8, w, ...LIMITS.episode), workers: (v, w) => c.num(v, 0, w, ...LIMITS.workers), generations: (v, w) => c.num(v, 0, w, 0), elitism: (v, w) => c.num(v, 2, w, 0),
+  learner: (v, w) => Math.round(c.num(v, 1, w, 1)),
 });
 
 const NO_STATS = { gen: 0, best: 0, avg: 0, worst: 0, median: 0, survival: 0, completion: 0, avgDuration: 0, diversity: 0, species: 1, mutationRate: 0, ms: 0 };
@@ -200,7 +201,7 @@ function run(c: Checker, x: Raw): SavedRun | null {
     auto: (v, w) => c.like(v, false, w), of: v => (isId(v) ? v : undefined), skipped: (v, w) => c.like(v, false, w),
     again: (v, w) => c.list(v, w, s => (isObj(s) && isNum(s.simulation) && isNum(s.fitness) && isNum(s.at) ? (s as unknown as NonNullable<SavedRun['again']>[number]) : c.bad(w, null))),
     name: v => c.name(v, 'Run'), algorithm: (v, w) => c.one(v, ALGORITHMS, 'ga', w), config: v => training(c, v), champion: v => genome(c, v, 'champion brain'),
-    stats: v => c.list(v, 'results', s => (isObj(s) ? c.fill<SavedRun['stats'][number]>(s, { ...NO_STATS, breakdown: {}, bestBreakdown: {}, failures: {}, histogram: [], actionActivity: [], sensorActivity: [] }, 'results', { breakdown: rec, bestBreakdown: rec, failures: rec, histogram: nums, actionActivity: nums, sensorActivity: nums }) : c.bad('results', null))),
+    stats: v => c.list(v, 'results', s => (isObj(s) ? c.fill<SavedRun['stats'][number]>(s, { ...NO_STATS, breakdown: {}, bestBreakdown: {}, failures: {}, histogram: [], actionActivity: [], sensorActivity: [] }, 'results', { breakdown: rec, bestBreakdown: rec, failures: rec, histogram: nums, actionActivity: nums, sensorActivity: nums, mutationAmount: (v, w) => c.num(v, 0, w, 0) }) : c.bad('results', null))),
   });
 }
 

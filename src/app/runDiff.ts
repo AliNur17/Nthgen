@@ -39,6 +39,7 @@ function training(c: TrainingConfig, simulation: number, agent?: string): Facts 
   if (c.algorithm === 'ga') add('selection', 'Selection', c.selection);
   add('seed', 'Random seed', c.seed); add('keep', 'Keep champion', c.preserveChampion); add('spawn', 'Vary spawn each generation', c.randomizeSpawn);
   add('simulation', 'Simulation', `version ${simulation}`);
+  add('learner', 'Way of breeding', (c.learner ?? 1) < 2 ? 'version 1, always equally strong changes' : `version ${c.learner}, changes follow the results`);
   return out; // the number of workers changes only how long it takes
 }
 

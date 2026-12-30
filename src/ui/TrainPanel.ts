@@ -16,13 +16,15 @@ import type { Snapshot } from '../training/Checkpoint';
 import { partAt } from '../app/runDiff';
 import { LIMITS, uid } from '../model/defaults';
 import type { SimController, WatchItem } from '../app/SimController';
+import { CHANCE, CURVES, CURVES_ES, GENERATION, GENERATION_ES } from '../app/guide';
+import { middle, places, ranked, type Watched } from '../app/watch';
 import type { Algorithm, Project, SavedRun } from '../model/types';
 import { rng } from '../util/math';
 
 export const ALGO_HELP: Record<Algorithm, string> = {
-  ga: 'Genetic algorithm: keeps the best brains, mixes them (crossover) and adds random mutations. Robust default.',
-  es: 'Evolution strategy: estimates which direction to nudge all weights from many noisy samples. Smooth progress on continuous control.',
-  neat: 'NEAT-style: starts with minimal networks and grows new neurons and connections over time; groups similar brains into species.',
+  ga: 'Genetic algorithm: the best quarter of a generation become parents. Their children are mixed (crossover) and changed a little by chance; the best brain stays. Robust default.',
+  es: 'Evolution strategy: tries many small changes around one mean brain, then moves it towards the best quarter of them. Smooth progress on continuous control.',
+  neat: 'NEAT-style: starts with minimal networks and grows new neurons and connections over time; groups similar brains into species, and breeds that of the best brain first.',
   rl: 'Reinforcement learning (PPO etc.) is not implemented in this version.',
 };
 
@@ -51,22 +53,23 @@ export class TrainController {
   /** Trainings that were cut off with their tab, by the id of their run. */
   readonly interrupted = new Set<string>();
   private repeats: SavedRun | null = null;
+  private due = false; // the best of this training has not been shown yet
   /** A training was kept as a run. */
   onRecord: (run: SavedRun) => void = () => {};
   constructor(private sim: SimController) {
     this.session.onUpdate = () => {
-      if (this.session.gen !== this.lastGen) { this.lastGen = this.session.gen; if (this.session.gen > this.from) { this.kept = false; this.sim.generationBurst(); if (this.session.gen === this.from + 1) { store.check('training'); this.autoWatch(); } this.checkpoint(); } }
+      if (this.session.gen !== this.lastGen) { this.lastGen = this.session.gen; if (this.session.gen > this.from) { this.kept = false; this.sim.generationBurst(); if (this.session.gen === this.from + 1) store.check('training'); this.autoWatch(); this.checkpoint(); } }
       if (this.session.state === 'error') toast('Training stopped: ' + this.session.error, 'error', 8000);
       if (this.session.state === 'paused') this.checkpoint(true);
       if (this.session.running) this.ended = false; else if (this.session.state !== 'paused' && !this.ended) { this.ended = true; if (this.session.stats.length) this.keep(); else if (this.id) { closeTraining(this.pid, this.id); this.free(); } }
       store.emit('training');
     };
-    sim.championProvider = () => this.session.champion?.genome ?? null;
+    sim.championProvider = () => this.session.champion?.genome ?? null; sim.isTraining = () => this.session.running;
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.checkpoint(true); }); // the tab may be closed next
   }
   /** Mark a training as under way. */
   private open(id: string, from = 0, of?: string) {
-    this.id = id; this.pid = store.project.id; this.from = from; this.written = { gen: from || -1, at: 0, cost: 0 }; this.interrupted.delete(id);
+    this.id = id; this.due = true; this.pid = store.project.id; this.from = from; this.written = { gen: from || -1, at: 0, cost: 0 }; this.interrupted.delete(id);
     this.of = of; this.free(); this.free = holdTraining(id); this.mark();
   }
   private mark() { return openTraining(this.pid, { id: this.id, at: Date.now(), project: JSON.stringify(this.session.project), of: this.of }); }
@@ -148,7 +151,7 @@ export class TrainController {
     if (!p) throw new Error('This run has no copy of its project, so it cannot be repeated.');
     p.runs = []; p.training = { ...r.config };
     this.sim.stop(); this.lastGen = -1; this.from = 0; this.record = '';
-    this.session.start(p, agentOfRun(p, r)?.savedBrain, r.stats.length);
+    this.session.start(p, agentOfRun(p, r)?.savedBrain, r.stats.length, undefined, r.config.learner ?? 1); // bred by the rules of its time
     this.repeats = r; this.open(uid(), 0, r.id);
     store.setMode('train');
     const old = simulationOf(r) !== SIMULATION ? `It was trained in simulation ${simulationOf(r)}, so the new scores will differ.` : r.skipped ? 'A generation was skipped in it, so the new scores can differ from there on.' : '';
@@ -173,26 +176,28 @@ export class TrainController {
 
   /** Individuals to watch, replaying the exact episode seed they were evaluated with. */
   watchItems(which: Watched): WatchItem[] {
-    const g = this.session.lastGeneration;
-    const gen = (this.session.stats.at(-1)?.gen ?? 0) + 1; // the generation these came from, counted from 1
-    const item = (x: Individual, label: string): WatchItem => ({ genome: x.genome, seed: x.seed, label, score: x.result.fitness, gen, config: this.session.cfg });
-    if (which === 'champion') { const c = this.session.champion; return c ? [item(c, 'Champion')] : []; }
-    if (!g.length) return [];
-    if (which === 'best') { const b = g.reduce((m, x) => (x.result.fitness > m.result.fitness ? x : m)); return [item(b, `Generation ${gen} · best`)]; }
-    if (which === 'random') { const r = g[Math.floor(Math.random() * g.length)]; return [item(r, `Generation ${gen} · random`)]; }
-    // shortcut: 'all' caps at 24 simultaneous sims to stay interactive; raise if rendering gets cheaper
-    return g.slice(0, 24).map((x, i) => item(x, `#${i}`));
+    const { stats, cfg, champion: c } = this.session, gen = (stats.at(-1)?.gen ?? 0) + 1; // the generation these came from, counted from 1
+    const item = (x: Individual, label: string): WatchItem => ({ genome: x.genome, seed: x.seed, label, score: x.result.fitness, gen, config: cfg });
+    if (which === 'champion') {
+      const from = !c ? -1 : cfg.preserveChampion ? stats.findIndex(s => s.best === c.result.fitness) : stats.length - 1;
+      return c ? [item(c, from < 0 ? 'Champion' : `Champion · from generation ${stats[from].gen + 1}`)] : [];
+    }
+    const g = ranked(this.session.lastGeneration), n = g.length, mid = middle(n); if (!n) return [];
+    if (which === 'best') return [item(g[0], `Generation ${gen} · best`)];
+    if (which === 'typical') return [item(g[mid], `Generation ${gen} · typical, rank ${mid + 1} of ${n}`)];
+    return places(n).map(i => item(g[i], `Generation ${gen} · rank ${i + 1} of ${n}`)); // the best is number one: the camera follows it
   }
-  /** The first generation is in: show its best agent, unless something else is running or the person turned this off. */
-  private autoWatch() { if (store.prefs.autoWatch && store.mode === 'train' && !this.sim.active) this.watch('best'); }
+  /** Generations are coming in: show the best agent, unless something else is running or the person turned this off. Once: a replay that was closed stays closed. */
+  private autoWatch() { if (this.due && store.prefs.autoWatch && store.mode === 'train' && !this.sim.active) this.watch('best'); }
   /** What is being replayed, while it is. */
-  get watching() { return this.sim.kind === 'watch' ? this.asked : null; }
+  get watching() { return this.sim.kind === 'watch' && this.sim.nextWatchProvider ? this.asked : null; }
   private asked: Watched | null = null;
   watch(which: Watched) {
-    this.asked = which;
-    const items = this.watchItems(which);
-    this.sim.nextWatchProvider = which === 'champion' ? null : () => (this.session.state === 'running' ? this.watchItems(which) : null);
-    this.sim.watch(items);
+    const s = this.session; let of: unknown, items: WatchItem[] = [];
+    // asked in every frame, so a generation is ranked only once
+    const newest = () => { const now = which === 'champion' ? s.champion : s.lastGeneration; if (now !== of) { of = now; items = this.watchItems(which); } return items.length ? items : null; };
+    const first = newest(); if (first) { this.asked = which; this.due = false; this.sim.nextWatchProvider = newest; }
+    this.sim.watch(first ?? []);
   }
 
   saveRun(name: string) {
@@ -222,8 +227,7 @@ export const findings = (xs: Finding[]) => (xs.length ? h('div', { class: 'findi
 export const GO_ON = 'Train this run further exactly where it stopped, as if it had never ended';
 const tell = (work: Promise<unknown>) => { work.catch(e => toast((e as Error).message, 'error')); };
 
-type Watched = 'best' | 'random' | 'all' | 'champion';
-const WATCH: [Watched, string, string][] = [['best', 'Best', 'Replay the best of the last generation, with the random seed it was scored with'], ['random', 'Random', 'Replay any one of the last generation'], ['all', 'All', 'Up to 24 of the last generation at once'], ['champion', 'Champion', 'Replay the best of all generations']];
+const WATCH: [Watched, string, string][] = [['best', 'Best', 'Replay the best of the last generation, with the random seed it was scored with. While training runs, a clearly better one takes its place'], ['typical', 'Typical', 'Replay the agent with the middle score of the last generation. When it gets better too, the whole population learns, not only the best'], ['all', 'All', 'Up to 24 of the last generation at once, from the best to the worst. The camera follows the best'], ['champion', 'Champion', 'Replay the best of all generations']];
 
 export class TrainPanel {
   readonly el = h('div', { class: 'train-panel' });
@@ -258,8 +262,9 @@ export class TrainPanel {
         ...(running ? [] : [...this.tc.interrupted].map(id => store.project.runs.find(r => r.id === id)).filter(r => r && canGoOn(r)).slice(-1).map(r => h('div', { class: 'note info' }, h('div', {}, `“${r!.name}” was interrupted in generation ${r!.stats.length + 1}.`, h('div', { class: 'btn-row', style: 'margin-top:6px' }, btn(goOnText(r!), () => tell(this.tc.goOn(r!)), { cls: 'small', icon: 'play', title: GO_ON })))))),
         // what will go wrong, before it does
         running ? null : issueNotes(setupIssues(store.project, store.project.agents.find(x => x.id === cfg.agentId) ?? store.project.agents[0] ?? null, 'train')),
-        last ? null : h('p', { class: 'sec-help', style: 'padding:0' }, (running ? 'The first results appear after one generation. ' : 'Press Start. ') + 'Each generation, every brain in the population runs one episode and gets a fitness score; the best are kept and varied to form the next generation.'),
+        last ? null : h('p', { class: 'sec-help', style: 'padding:0' }, `${running ? 'The first results appear after one generation. ' : 'Press Start. '}${cfg.algorithm === 'es' ? GENERATION_ES : GENERATION} ${CHANCE}`),
         s.stats.length ? lineChart('Fitness', [{ name: 'Best', values: s.stats.map(x => x.best), slot: 0 }, { name: 'Average', values: s.stats.map(x => x.avg), slot: 1 }, { name: 'Worst', values: s.stats.map(x => x.worst), slot: 2 }], { xLabel: 'Generation', xOffset: 1, height: 140 }) : null,
+        s.stats.length > 1 && s.stats.length <= 10 ? h('p', { class: 'sec-help', style: 'padding:0' }, own.algorithm === 'es' ? CURVES_ES : CURVES) : null, // read once, then it only takes room
         last ? this.values(last) : null,
         last ? findings(diagnose(s.stats, s.project)) : null,
         last && last.ms / Math.max(1, own.populationSize) > 400 ? note(`Each episode takes ~${(last.ms / own.populationSize / 1000 * Math.max(1, s.workerCount)).toFixed(1)}s of CPU. Shorter episodes, fewer rays or a lower physics rate will train faster.`, 'warn') : null,
@@ -285,19 +290,19 @@ export class TrainPanel {
         cfg.populationSize > 300 ? note('Large populations are slow on ordinary laptops.', 'warn') : null,
         numField('Generations', cfg.generations, v => upd('Generations', () => { cfg.generations = v; }), { min: 0, int: true, step: 10, help: '0 = keep going until you stop.' }),
         numField('Episode length', cfg.episodeSeconds, v => upd('Episode length', () => { cfg.episodeSeconds = v; }), { min: LIMITS.episode[0], max: LIMITS.episode[1], step: 0.5, unit: 's' }),
-        checkField('Watch the best', store.prefs.autoWatch, v => { store.prefs.autoWatch = v; store.savePrefs(); }, { help: 'Replay the best agent as soon as the first generation is done. Turn this off if training or the picture is slow on your computer.' }),
+        checkField('Watch the best', store.prefs.autoWatch, v => { store.prefs.autoWatch = v; store.savePrefs(); }, { help: 'Replay the best agent as soon as the first generation is done, and change to a clearly better one soon after it is found. Compare it with Typical in the Watch row: when both improve, the whole population learns. Turn this off if training or the picture is slow on your computer.' }),
       ], { open: !running && !s.gen }),
       section('Advanced', [
-        numField(cfg.algorithm === 'es' ? 'Learning rate' : 'Mutation rate', cfg.mutationRate, v => upd('Mutation rate', () => { cfg.mutationRate = v; }), { min: 0, max: 1, step: 0.01, help: cfg.algorithm === 'es' ? 'How far the mean brain moves each generation.' : 'Chance each weight is changed.' }),
-        numField(cfg.algorithm === 'es' ? 'Noise (σ)' : 'Mutation amount', cfg.mutationAmount, v => upd('Mutation amount', () => { cfg.mutationAmount = v; }), { min: 0, step: 0.05, help: 'Size of random weight changes.' }),
+        numField(cfg.algorithm === 'es' ? 'Learning rate' : 'Mutation rate', cfg.mutationRate, v => upd('Mutation rate', () => { cfg.mutationRate = v; }), { min: 0, max: 1, step: 0.01, help: cfg.algorithm === 'es' ? 'How far the mean brain moves each generation. 0.1 takes it all the way to the middle of the best samples.' : 'Chance each weight is changed.' }),
+        numField(cfg.algorithm === 'es' ? 'Noise (σ)' : 'Mutation amount', cfg.mutationAmount, v => upd('Mutation amount', () => { cfg.mutationAmount = v; }), { min: 0, step: 0.05, help: 'Size of random weight changes at the start. Then it follows the results: larger when more than one change in five helps, smaller when fewer do.' }),
         cfg.algorithm === 'es' && !(cfg.mutationAmount > 0) ? note('The evolution strategy cannot work without noise: use a value above 0, for example 0.1.', 'error') : null,
         cfg.algorithm !== 'es' ? numField('Crossover', cfg.crossover, v => upd('Crossover', () => { cfg.crossover = v; }), { min: 0, max: 1, step: 0.05, help: 'Chance a child mixes two parents instead of copying one.' }) : null,
-        cfg.algorithm !== 'es' ? numField('Elitism', cfg.elitism, v => upd('Elitism', () => { cfg.elitism = v; }), { min: 0, int: true, help: 'Best brains copied unchanged to the next generation.' }) : null,
+        cfg.algorithm !== 'es' ? numField('Elitism', cfg.elitism, v => upd('Elitism', () => { cfg.elitism = v; }), { min: 0, int: true, help: 'Best brains copied unchanged to the next generation. With “Keep champion” it is at least one.' }) : null,
         cfg.algorithm === 'ga' ? selectField('Selection', cfg.selection, [['tournament', 'Tournament'], ['roulette', 'Roulette (fitness-proportional)'], ['rank', 'Rank']], v => upd('Selection', () => { cfg.selection = v; })) : null,
         numField('Random seed', cfg.seed, v => upd('Seed', () => { cfg.seed = v; }), { int: true, help: 'Same seed + same settings = reproducible run.' }),
         h('div', { class: 'btn-row' }, btn('New seed', () => upd('Seed', () => { cfg.seed = Math.floor(rng(Date.now()).next() * 1e6); }), { cls: 'small' })),
         numField('Workers', cfg.workers, v => upd('Workers', () => { cfg.workers = v; }), { min: LIMITS.workers[0], max: LIMITS.workers[1], int: true, help: 'Parallel evaluation threads. 0 = automatic: one less than the CPU has cores, at most 8.' }),
-        checkField('Keep champion', cfg.preserveChampion, v => upd('Keep champion', () => { cfg.preserveChampion = v; }), { help: 'The champion is the best brain across all generations, not just the latest.' }),
+        checkField('Keep champion', cfg.preserveChampion, v => upd('Keep champion', () => { cfg.preserveChampion = v; }), { help: 'The champion is the best brain across all generations, not just the latest. It also stays in every generation, where it is tested again.' }),
         checkField('Vary spawn each generation', cfg.randomizeSpawn, v => upd('Randomize spawn', () => { cfg.randomizeSpawn = v; })),
       ], { id: 'train.advanced', open: false }),
     );

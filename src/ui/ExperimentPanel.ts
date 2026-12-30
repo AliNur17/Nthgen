@@ -194,7 +194,7 @@ export class TestPanel {
     if (!s.active || !s.primary) { if (this.built) say('Preview closed'); this.el.style.display = 'none'; this.caption.hidden = true; this.built = this.said = ''; return; }
     this.el.style.display = ''; this.caption.hidden = false;
     const sim = s.primary;
-    if (this.key() !== this.built) { this.build(); this.said = ''; } else if (s.paused !== this.shownPaused) this.build();
+    if (this.key() !== this.built) { this.build(); if (!s.early) this.said = ''; } else if (s.paused !== this.shownPaused) this.build();
     // the title changes many times a second; screen readers hear the start, a pause and the first result
     const state = s.paused ? 'paused' : 'running', news = !this.said.includes(state) || (this.said.includes('paused') !== s.paused) ? state : sim.done && s.sims.length === 1 && !this.said.includes('ended') ? `ended: ${sim.outcome}, reward ${sim.reward.toFixed(2)}` : '';
     if (news) { say(`${s.brainLabel} ${news}`); this.said = (this.said.includes('ended') || news.startsWith('ended') ? 'ended ' : '') + state; }

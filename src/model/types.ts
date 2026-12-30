@@ -255,6 +255,9 @@ export interface TrainingConfig {
   workers: number;          // 0 = auto
   preserveChampion: boolean;
   randomizeSpawn: boolean;  // reset environment with jitter each generation
+  /** Version of the rules that breed the next generation (LEARNER in training/Evolution.ts). Written into the settings of a training when it starts, so
+   *  that a run is repeated the way it was made; what a project says here has no effect. Missing in a run: 1. */
+  learner?: number;
 }
 
 export interface SerializedGenome {
@@ -271,6 +274,8 @@ export interface GenerationStats {
   gen: number; best: number; avg: number; worst: number; median: number;
   survival: number; completion: number; avgDuration: number; diversity: number; species: number;
   mutationRate: number;
+  /** Size of the weight changes that made this generation. Since learner 2 it follows the results; missing in older runs, where it was the setting all along. */
+  mutationAmount?: number;
   breakdown: Record<string, number>;     // mean reward per rule name
   bestBreakdown: Record<string, number>;
   failures: Record<string, number>;

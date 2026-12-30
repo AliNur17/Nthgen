@@ -3,6 +3,7 @@ import { store } from './Store';
 import { Sim, initPhysics, SIMULATION, type SimEvent } from '../physics/Sim';
 import { momentOf } from '../physics/Moment';
 import { Tape } from './Tape';
+import { whatNext } from './watch';
 import type { Viewport } from '../editor/Viewport';
 import type { Genome } from '../training/NeuralNetwork';
 import { createMLP, compatible, misfit } from '../training/NeuralNetwork';
@@ -37,8 +38,16 @@ export class SimController {
   loopWatch = true;
   particlePreview = false;
   championProvider: () => Genome | null = () => null;
+  /** The newest replay of what is being watched; the same list as long as there is nothing newer. */
   nextWatchProvider: (() => WatchItem[] | null) | null = null;
+  isTraining: () => boolean = () => false;
   private acc = 0;
+  /** This replay cut the one before it short, because it is better. */
+  early = false;
+  private seconds = 0; // this run has been moving on screen
+  private low = 0; private high = 0; // scores of the replays since the person chose what to watch
+  private over = false; // paused because the run came to its end, not by a person
+  private away = false; // paused because the tab was hidden
   /** Everything the agent on show has done in this run. With several agents only the newest moment is kept. */
   readonly tape = new Tape();
   private firedThresholds = new Set<string>();
@@ -48,7 +57,13 @@ export class SimController {
 
   constructor(private vp: Viewport) {
     vp.onFrame.push(dt => this.tick(dt));
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.kind !== 'none') this.paused = true, store.emit('sim'); });
+    // a run waits while the tab is hidden; nobody paused it, so the replay of a training goes on when the tab is back
+    document.addEventListener('visibilitychange', () => {
+      if (this.kind === 'none') return;
+      if (document.hidden) { this.away = !this.paused; this.paused = true; }
+      else if (this.away && this.nextWatchProvider && this.kind === 'watch') { this.away = false; this.paused = false; }
+      store.emit('sim');
+    });
   }
 
   get active() { return this.kind !== 'none'; }
@@ -57,7 +72,7 @@ export class SimController {
   get single() { return this.sims.length === 1; }
   get lookingBack() { return this.tape.at !== null; }
   /** Stop and look at another moment of this run. At its end, that is where the run goes on. */
-  seek(t: number) { if (!this.single) return; this.paused = true; this.tape.seek(t); this.show(); store.emit('sim'); }
+  seek(t: number) { if (!this.single) return; this.paused = true; this.over = false; this.tape.seek(t); this.show(); store.emit('sim'); }
   private show() { this.vp.updateSims(this.tape.shown, !this.lookingBack); }
   /** Keep what the last step did. */
   private record() {
@@ -104,24 +119,26 @@ export class SimController {
   }
 
   private items: WatchItem[] = []; // what is being watched, to start it again
-  /** Watch genomes from training (best / random / all). */
-  async watch(items: WatchItem[]) {
+  /** Watch genomes from training. The first one is in front: the camera, the plot and the marks belong to it. */
+  watch(items: WatchItem[]) { return this.replay(items, true); }
+  private async replay(items: WatchItem[], chosen = false, early = false) {
     await initPhysics();
     const p = store.project, a = p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0];
     if (!a || !items.length) { toast('Nothing to watch yet: train at least one generation.', 'info'); return; }
     try {
       const sims = items.map(it => { const cfg = it.config ?? p.training; return new Sim(p, a.id, it.genome, { seed: it.seed, episodeSeconds: cfg.episodeSeconds, jitter: spawnJitter(a, cfg) }); });
-      this.brainLabel = items.length === 1 ? items[0].label : `${items[0].gen === undefined ? '' : `Generation ${items[0].gen} · `}${items.length} agents`;
+      this.brainLabel = items.length === 1 ? items[0].label : `${items[0].gen === undefined ? '' : `Generation ${items[0].gen} · `}${items.length} agents, best in front`;
       this.watchScore = items.length === 1 ? items[0].score ?? null : null;
+      const score = items[0].score ?? 0; this.low = chosen ? score : Math.min(this.low, score); this.high = chosen ? score : Math.max(this.high, score);
       this.items = items;
-      this.setSims(sims, 'watch');
-    } catch (e) { toast((e as Error).message, 'error'); }
+      this.setSims(sims, 'watch', early);
+    } catch (e) { toast((e as Error).message, 'error'); this.nextWatchProvider = null; } // the next generation would not run either
   }
 
-  private setSims(sims: Sim[], kind: 'preview' | 'watch') {
+  private setSims(sims: Sim[], kind: 'preview' | 'watch', early = false) {
     for (const s of this.sims) s.dispose();
     store.playing = 0; // a run has a clock of its own
-    this.sims = sims; this.kind = kind; this.paused = false; this.acc = 0; this.lastOutcome = ''; this.firedThresholds.clear();
+    this.sims = sims; this.kind = kind; this.early = early; this.paused = this.over = this.away = false; this.acc = this.seconds = 0; this.lastOutcome = ''; this.firedThresholds.clear();
     this.vp.particles.clear(); this.clearExhaust(); this.tape.clear(); this.record();
     this.vp.setSims(sims, this.tape.shown);
     for (const s of sims.slice(0, 1)) this.handleEvents(s.events);
@@ -135,7 +152,7 @@ export class SimController {
     store.emit('sim');
   }
   restart() {
-    if (this.kind === 'watch') this.watch(this.nextWatchProvider?.() ?? this.items); // after training has ended there is no newer generation
+    if (this.kind === 'watch') this.replay(this.nextWatchProvider?.() ?? this.items); // the newest there is, also when training has ended
     else if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : this.brainLabel === 'Default outputs' ? 'default' : 'random');
   }
   togglePause() {
@@ -146,7 +163,7 @@ export class SimController {
   /** One step on: through what has been, then through what comes next. */
   stepOnce() {
     if (!this.active) return;
-    this.paused = true;
+    this.paused = true; this.over = false;
     const { tape } = this; if (tape.at !== null) tape.at = tape.at + 1 < tape.list.length ? tape.at + 1 : null; else { this.advance(); if (!this.single) this.record(); }
     this.show(); store.emit('sim');
   }
@@ -157,16 +174,27 @@ export class SimController {
     return alive;
   }
 
+  /** A newer replay takes the place of this one when it is time, or this one plays again. Returns whether one starts. */
+  private moveOn(): boolean {
+    if (this.kind !== 'watch' || !this.loopWatch || !this.nextWatchProvider) return false;
+    const next = this.nextWatchProvider(), newer = next && next !== this.items ? next[0].score ?? 0 : null;
+    const ended = this.sims.every(s => s.done), what = whatNext({ held: this.lookingBack || (this.paused && !this.over), ended, seconds: this.seconds, score: this.items[0].score ?? 0, low: this.low, high: this.high }, newer, this.isTraining());
+    if (what === 'stay') return false;
+    this.replay(what === 'again' ? this.items : next!, false, !ended); return true;
+  }
+
   /** One frame further. Returns whether anything still moves, so that the view can rest when nothing does. */
   private tick(dt: number): boolean {
     const flying = this.updateParticles(dt);
     if (!this.active) { this.playTimeline(dt); return flying || !!store.playing; }
+    if (this.moveOn()) return true;
     if (this.paused) return false;
+    this.seconds += dt;
     const { tape } = this;
     if (tape.at !== null) { // play what has been, up to where the run stands
       this.acc += dt * this.speed; const from = tape.list[tape.at].t, t = from + this.acc; tape.seek(t);
       if (tape.at === null || tape.list[tape.at].t > from) this.acc = tape.at === null ? 0 : t - tape.list[tape.at].t;
-      if (tape.at === null && this.sims[0].done) this.paused = true;
+      if (tape.at === null && this.sims[0].done) this.paused = this.over = true;
       this.show(); store.emit('sim'); return !this.paused;
     }
     const step = this.sims[0].dt;
@@ -174,7 +202,8 @@ export class SimController {
     // capped: at most ~1/4 s of wall-clock work per frame worth of steps, so slow machines degrade gracefully
     const maxSteps = Math.max(1, Math.floor(240 / Math.max(1, this.sims.length)));
     let n = 0, alive = true;
-    while (this.acc >= step && n < maxSteps) { alive = this.advance(); this.acc -= step; n++; if (!alive) break; }
+    // The nearest step, not the last one: a step takes as long as a picture on most screens, and at the edge of a step a picture got none or two by chance, which made agents jerk.
+    while (this.acc >= step / 2 && n < maxSteps) { alive = this.advance(); this.acc -= step; n++; if (!alive) break; }
     if (n >= maxSteps) this.acc = 0;
     if (!this.single) this.record();
     this.show();
@@ -182,8 +211,8 @@ export class SimController {
     if (s0 && store.mode === 'animate') store.setFrame(Math.round(s0.frame()));
     if (!alive) {
       this.lastOutcome = s0.outcome;
-      if (this.kind === 'watch' && this.loopWatch && this.nextWatchProvider) { const next = this.nextWatchProvider(); if (next) { this.watch(next); return true; } }
-      this.paused = true;
+      if (this.moveOn()) return true;
+      this.paused = this.over = true;
     }
     store.emit('sim');
     return !this.paused;
@@ -293,6 +322,7 @@ export class SimController {
 
   /** Burst every 'generation' emitter (called by training when a generation completes). */
   generationBurst() {
+    if (this.kind === 'watch') this.vp.request(); // a replay that has come to its end waits for this
     if (!this.vp.overlays.particles) return;
     for (const o of store.project.objects) if (o.type === 'emitter' && o.emitter?.trigger === 'generation' && isShown(store.project, o)) this.vp.particles.emit(o.id, o.emitter.burst, this.emitterPos(o));
     this.vp.request();

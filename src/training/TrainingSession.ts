@@ -1,7 +1,7 @@
 // Runs evolution: the optimiser lives here (cheap), episodes run in a pool of Web Workers
 // (expensive). Falls back to chunked main-thread evaluation when workers are unavailable.
 import type { GenerationStats, Project, TrainingConfig } from '../model/types';
-import { createEvolver, type Evolver } from './Evolution';
+import { createEvolver, LEARNER, type Evolver } from './Evolution';
 import { cloneGenome, compatible, type Genome } from './NeuralNetwork';
 import { brainShape } from '../agents/AgentIO';
 import { evaluate, spawnJitter, type EpisodeResult } from './Episode';
@@ -37,11 +37,11 @@ export class TrainingSession {
   /** The generation to name, counted from 1: the one in progress, else the last that finished. */
   get shownGen() { return this.gen + (this.state === 'running' || this.state === 'paused' ? 1 : 0); }
 
-  /** Begin, or go on from a snapshot of the same training. */
-  start(project: Project, seed?: Genome | null, limit = project.training.generations, from?: Snapshot) {
+  /** Begin, or go on from a snapshot of the same training. `learner`: the rules it was bred by, when an older run is repeated. */
+  start(project: Project, seed?: Genome | null, limit = project.training.generations, from?: Snapshot, learner = from ? from.cfg.learner ?? 1 : LEARNER) {
     this.stopWorkers();
     this.project = structuredClone({ ...project, runs: [] });
-    this.cfg = { ...project.training };
+    this.cfg = { ...project.training, learner };
     const agent = project.agents.find(a => a.id === this.cfg.agentId) ?? project.agents[0];
     if (!agent) throw new Error('Training needs an agent. Create one in Rig mode or start from a template.');
     if (!this.cfg.populationSize || this.cfg.populationSize < 2) throw new Error('Training cannot begin until a population size of at least 2 is set.');
@@ -141,7 +141,7 @@ export class TrainingSession {
     if (!this.champion || results[bestIdx].fitness > this.champion.result.fitness || !this.cfg.preserveChampion) this.champion = this.lastGeneration[bestIdx];
     this.stats.push(this.summarize(results, bestIdx, performance.now() - p.t0));
     this.gen++;
-    this.evolver.tell(p.results.map(r => r?.fitness ?? below));
+    this.evolver.tell(p.results.map(r => r?.fitness ?? (this.cfg.learner! > 1 ? -Infinity : below)));
     this.onUpdate();
     if (this.state === 'running') setTimeout(() => this.runGeneration(), 0);
     return true;
@@ -159,7 +159,7 @@ export class TrainingSession {
       gen: this.gen, best: f[n - 1], avg: mean(f), worst: f[0], median: n % 2 ? f[(n - 1) / 2] : (f[n / 2 - 1] + f[n / 2]) / 2,
       survival: results.filter(r => r.survived).length / n, completion: results.filter(r => r.success).length / n,
       avgDuration: mean(results.map(r => r.duration)), diversity: this.evolver.diversity, species: this.evolver.species,
-      mutationRate: this.cfg.mutationRate, breakdown, bestBreakdown: { ...results[bestIdx].breakdown }, failures, histogram: hist,
+      mutationRate: this.cfg.mutationRate, mutationAmount: this.evolver.strength, breakdown, bestBreakdown: { ...results[bestIdx].breakdown }, failures, histogram: hist,
       actionActivity: colMean('actionActivity'), sensorActivity: colMean('sensorActivity'), ms,
     };
   }

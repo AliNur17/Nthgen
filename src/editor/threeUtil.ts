@@ -61,7 +61,8 @@ export function sunLight(color: THREE.ColorRepresentation, intensity: number) {
 
 /** The ground: invisible except for shadows and the pools that spotlights and bulbs throw on it. */
 export function groundMaterial() {
-  const m = new THREE.ShadowMaterial({ opacity: 0.28 });
+  // Zones and planes lie at exactly the same height. The ground always loses to them: without the offset both win in patches, which change with every movement of the camera.
+  const m = new THREE.ShadowMaterial({ opacity: 0.28, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 8 });
   m.premultipliedAlpha = true; // so one pass can both darken (alpha) and add light (colour)
   m.onBeforeCompile = sh => {
     sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec3 vEye;\nvoid main() {').replace('#include <project_vertex>', '#include <project_vertex>\nvEye = mvPosition.xyz;');

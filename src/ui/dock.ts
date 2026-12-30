@@ -6,7 +6,7 @@ export interface ToolInfo { icon: string; name: string; desc: string; use: strin
 
 /** Every tool by command id. */
 export const TOOLS: Record<string, ToolInfo> = {
-  'tool.select': { icon: 'select', name: 'Select', desc: 'Pick objects, joints and zones.', use: 'Click to select, Shift+click to add. Double-click to fly to something.' },
+  'tool.select': { icon: 'select', name: 'Select', desc: 'Pick objects, joints and zones.', use: 'Click to select, Shift+click to add. Double-click to fly to something; hold the second click and drag to move through the scene.' },
   'tool.boxselect': { icon: 'box', name: 'Box select', desc: 'Select everything inside a dragged rectangle.', use: 'Drag in the viewport. Shift adds to the selection. In edit mode it selects points.' },
   'tool.move': { icon: 'move', name: 'Move', desc: 'Move the selection.', use: 'Drag an arrow to move along one axis, a square for a plane; while dragging, type a distance such as 25 cm and press Enter for an exact one. With Snap on it lands on the grid, or meets the corners and faces of objects close by; hold Ctrl for the opposite.' },
   'tool.rotate': { icon: 'rotate', name: 'Rotate', desc: 'Rotate the selection.', use: 'Drag a ring; while dragging, type an angle and press Enter for an exact one. With Snap on it turns in steps of 15°; hold Ctrl for the opposite.' },

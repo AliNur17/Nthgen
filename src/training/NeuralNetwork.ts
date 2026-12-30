@@ -96,6 +96,15 @@ export function mutateWeights(g: Genome, r: Rng, rate: number, amount: number) {
   for (const c of g.conns) if (r.next() < rate) { if (r.next() < 0.1) c.w = r.gauss(); else c.w += r.gauss() * amount; c.w = Math.max(-8, Math.min(8, c.w)); }
 }
 
+/** Change some weights by a random step of this size, at least one. Unlike mutateWeights it never replaces a weight altogether: that costs a trained brain
+ *  what it has learned, however small the steps have become. */
+export function nudgeWeights(g: Genome, r: Rng, rate: number, size: number) {
+  if (!(rate > 0) || !g.conns.length) return;
+  let changed = false; const nudge = (c: Genome['conns'][number]) => { c.w = Math.max(-8, Math.min(8, c.w + r.gauss() * size)); changed = true; };
+  for (const c of g.conns) if (r.next() < rate) nudge(c);
+  if (!changed) nudge(g.conns[r.int(g.conns.length)]);
+}
+
 export function mutateAddConnection(g: Genome, r: Rng, inn: Innovations): boolean {
   for (let tries = 0; tries < 20; tries++) {
     const a = g.nodes[r.int(g.nodes.length)], b = g.nodes[r.int(g.nodes.length)];

@@ -18,6 +18,7 @@ import { ParticleField } from '../particles/ParticleSystem';
 import { isShown, worldTransform } from '../scene/SceneUtil';
 import { DEG, quat, v3, type Quat } from '../util/math';
 import { flyPose, focusPose, framePose, wheelNotches, zoomOrtho, zoomPose, type Pose } from './nav';
+import { dragShift, type Spot } from './Walk';
 import type { Sim } from '../physics/Sim';
 import { limitMarks, physicsView, plannedView, type Moment, type PhysicsView } from '../physics/Moment';
 import { MarkLayer, PhysicsLayer, type Drawn } from './Marks';
@@ -65,6 +66,7 @@ export class Viewport {
   follow = true;
   private followFrom: Vec3 = [0, 0, 0];
   private followOff: Vec3 = [0, 0, 0];
+  private followLow = 0; // how far down the view may go: only to an agent that starts below the picture
   private gridFade = [{ value: 0 }, { value: 0 }, { value: 0 }]; // distance at which each grid level has faded out
   private axisColors: Record<'x' | 'y' | 'z' | 'none', THREE.Color> = { x: new THREE.Color(), y: new THREE.Color(), z: new THREE.Color(), none: new THREE.Color() };
   private ground: THREE.Mesh;
@@ -83,7 +85,7 @@ export class Viewport {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.tabIndex = 0;
-    this.renderer.domElement.setAttribute('aria-label', '3D viewport. Drag to orbit, right-drag to pan, wheel to zoom, right-click for a menu.');
+    this.renderer.domElement.setAttribute('aria-label', '3D viewport. Drag to orbit, press twice and drag to move through the scene, right-drag to pan, wheel to zoom, right-click for a menu.');
     host.append(this.renderer.domElement, this.labels.el);
     this.scene.background = new THREE.Color(); this.scene.fog = new THREE.Fog(0, 40, 120); // colors: readColors
     this.overlays = layersFor(store.mode, store.prefs.layers);
@@ -115,7 +117,8 @@ export class Viewport {
     const faded = (m: THREE.LineBasicMaterial, fade: { value: number }) => {
       m.depthWrite = false; m.transparent = true;
       // each level fades out with distance instead of turning into stripes near the horizon
-      m.onBeforeCompile = sh => { sh.uniforms.fade = fade; sh.fragmentShader = `uniform float fade;\n${sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.a *= 1.0 - smoothstep(fade * 0.4, fade, vFogDepth);')}`; };
+      // and stays behind a surface at the height of the ground, by the depth of about two pixels of ground: less would show it in pieces. One pixel is as deep everywhere in the picture and depends only on the height of the camera.
+      m.onBeforeCompile = sh => { sh.uniforms.fade = fade; sh.vertexShader = sh.vertexShader.replace('#include <fog_vertex>', '#include <fog_vertex>\ngl_Position.z += projectionMatrix[3][3] == 1.0 ? 2e-4 : -projectionMatrix[3][2] * 0.0025 * gl_Position.w / max(abs(cameraPosition.y), 0.5);'); sh.fragmentShader = `uniform float fade;\n${sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.a *= 1.0 - smoothstep(fade * 0.4, fade, vFogDepth);')}`; };
     };
     this.grid = new THREE.Group(); this.grid.position.y = 0.001;
     this.grid.add(...([[80, 0.25], [280, 1], [400, 5]] as const).map(([size, cell], i) => {
@@ -253,10 +256,20 @@ export class Viewport {
   /** Back to the camera stored in the project. */
   restoreCamera() { this.flyTo(this.store.project.editor.camera, undefined, true, true); }
 
-  private followAgent(dt: number): boolean {
+  /** A run starts. The camera keeps its place beside the agent, but an agent that would start out of the picture is brought into the middle.
+   *  From another run the view glides over, or it cuts when the start is far away: rushing there shows nothing and can make people dizzy. */
+  private followNew(at: Vec3) {
+    this.camera.updateMatrixWorld();
+    const c = v3t(v3.add(at, this.followOff)).project(this.camera), seen = Math.max(Math.abs(c.x), Math.abs(c.y), Math.abs(c.z)) < 1, middle = v3.sub(this.controls.target.toArray() as Vec3, this.followOff);
+    this.followFrom = seen ? at : middle; this.followLow = seen ? 0 : Math.min(0, at[1] - middle[1]);
+    this.followAgent(0, true);
+  }
+  private followAgent(dt: number, fresh = false): boolean {
     const s = this.sims[0], want: Vec3 = s && this.follow ? v3.sub(this.runRoot(), this.followFrom) : [0, 0, 0];
-    want[1] = Math.max(0, want[1] - 0.15 * this.camera.position.distanceTo(this.controls.target)); // up only when it climbs: a hop must not rock the view
-    const left = v3.sub(want, this.followOff), move = v3.mul(left, s && Math.hypot(...left) > 1e-3 ? 1 - Math.exp(-dt * 6) : 1); // back at once when the run stops
+    const away = this.camera.position.distanceTo(this.controls.target);
+    want[1] = Math.max(s && this.follow ? this.followLow : 0, want[1] - 0.15 * away); // up only when it climbs: a hop must not rock the view
+    const left = v3.sub(want, this.followOff), far = Math.hypot(...left), cut = !s || far <= 1e-3 || (fresh && (far > away || this.store.reducedMotion)); // back at once when the run stops
+    const move = v3.mul(left, cut ? 1 : 1 - Math.exp(-dt * 6));
     if (Math.hypot(...move) < 1e-5) return false;
     this.followOff = v3.add(this.followOff, move);
     const d = v3t(move); this.camera.position.add(d); this.controls.target.add(d);
@@ -321,6 +334,18 @@ export class Viewport {
     const s = this.surfaceHit(e), d = s ? v3.dist(pose.p, s.p) : 0;
     const depth = s && (!s.ground || d <= Math.max(10, r * 2)) ? d : null; // ground near the horizon says nothing about scale
     this.place(zoomPose(pose, this.raycaster.ray.direction.toArray() as Vec3, n, depth));
+  }
+  /** Where the pointer is in the picture, seen from the camera. */
+  spot(ev: { clientX: number; clientY: number }): Spot {
+    const m = this.ndc(ev), v = new THREE.Vector3(m.x, m.y, 0).applyMatrix4(this.camera.projectionMatrixInverse), deep = this.isOrtho ? 1 : -v.z;
+    return [v.x / deep, v.y / deep];
+  }
+  /** The pointer takes hold of the scene: whatever still moves the camera ends. */
+  holdScene() { this.fly = null; this.stopDamping(); }
+  /** The scene comes along with the pointer. Camera and target shift together and are not set, so following a running agent goes on. */
+  dragScene(from: Spot, to: Spot) {
+    const d = v3t(dragShift({ ...this.pose(), q: this.camera.quaternion.toArray() as Quat, flat: this.isOrtho }, from, to));
+    this.camera.position.add(d); this.controls.target.add(d); this.request();
   }
   /** Fly to whatever is under the cursor: an object, or a spot on it or on the ground. */
   focusAt(ev: { clientX: number; clientY: number }) {
@@ -672,7 +697,7 @@ export class Viewport {
       return { sim, vis, trail };
     });
     this.updatePhysics();
-    if (sims.length) this.followFrom = sims[0].rootPos(); else this.followAgent(0); // undo the shift now: a project opened next sets its own camera
+    if (sims.length) this.followNew(sims[0].rootPos()); else this.followAgent(0); // undo the shift now: a project opened next sets its own camera
     this.envOverride.clear();
     for (const a of this.agentCache.values()) a.vis.group.visible = !sims.length && a.vis.agent.visible;
     this.updateOverlays();
@@ -840,9 +865,9 @@ export class Viewport {
   /** Nothing moves and nothing has been drawn for half a second. */
   get idle() { return !this.waiting && performance.now() - this.last > 500; }
 
-  private frame = () => {
+  private frame = (now = performance.now()) => { // the browser passes the time of the picture, which is steadier than the clock
     this.waiting = false; this.drawing = true; this.again = this.store.prefs.alwaysDraw;
-    const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
+    const dt = Math.min(0.1, Math.max(0, now - this.last) / 1000);
     this.last = now;
     this.frames++; this.fpsT += dt;
     if (this.fpsT >= 1) { this.fps = this.frames / this.fpsT; this.frames = 0; this.fpsT = 0; }
