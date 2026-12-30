@@ -130,6 +130,12 @@ describe('throwing work away', () => {
     await p.pm.discardOpen(); await vi.waitFor(() => expect(runs().size).toBe(0)); // the last copy is gone
     expect([p.store.dirty, p.store.mode, [...kept.keys()].filter(k => k.startsWith('nthgen.recovery'))]).toEqual([false, 'project', []]);
   });
+  it('keeps the runs of a project that is open in another tab, or was saved from another copy', async () => {
+    const project = await left('Alpha'); for (let i = 0; i < 2; i++) { const q = await page(); q.start('Alpha', structuredClone(project)); q.leave(); } runs().set(`${project.id}/r`, { id: 'r' });
+    const a = await page(), b = await page(), [one, two, three] = await b.storage.leftRecoveries();
+    await a.pm.recover(one); await b.pm.discard(two); expect([runs().size, (await b.list()).length]).toEqual([1, 1]);
+    await a.pm.save(); await b.pm.discard(three); expect([runs().size, await b.list()]).toEqual([1, []]);
+  });
   it('brings the open project back to its saved version', async () => {
     const p = await page(); p.start('Alpha'); p.edit('saved'); await p.pm.save(); p.edit('not saved'); await p.pm.discardOpen();
     expect([p.store.project.meta.description, p.store.dirty, p.store.mode]).toEqual(['saved', false, 'project']); p.leave();
