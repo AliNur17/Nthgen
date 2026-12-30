@@ -4,6 +4,7 @@ import { differences } from '../src/app/runDiff';
 import { setupIssues } from '../src/agents/Setup';
 import { defaultAir, newAction, newReward, newSensor } from '../src/model/defaults';
 import type { Project } from '../src/model/types';
+import { checkRun } from '../src/persistence/check';
 import { deserialize, serialize } from '../src/persistence/Serializer';
 import { initPhysics } from '../src/physics/Sim';
 import { TEMPLATES } from '../src/templates/templates';
@@ -52,6 +53,8 @@ it('all brains of a generation meet the same conditions, and a run says how ofte
 it('a run remembers which ends were a success, whatever they are called', async () => {
   const p = walker(); p.training.generations = 1; p.rewards.push(Object.assign(newReward('condition', 1, 'Fell over'), { formula: 'y > 0', ends: 'success' })); const g = (await finished(new TrainingSession(), p)).stats[0];
   expect([g.failures, g.won, g.completion]).toEqual([{ 'Fell over': 8 }, { 'Fell over': 8 }, 1]); expect(ending(g, 'Fell over')).toBe('success');
+  const load = (stats: object) => { const repairs: string[] = [], r = checkRun(JSON.parse(JSON.stringify({ id: 'r', name: 'Run', created: 1, algorithm: 'ga', config: p.training, champion: null, championFitness: 0, stats: [stats] })), repairs)!; return [r.stats[0].won, repairs]; };
+  expect(load(g)).toEqual([{ 'Fell over': 8 }, []]); expect(load({ ...g, won: undefined })).toEqual([undefined, []]); // also from a file, and an older run stays as it was
 });
 
 it('where the generations meet different conditions, the champion is the best of the newest one', async () => {
