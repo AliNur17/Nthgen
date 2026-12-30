@@ -126,7 +126,7 @@ export function pushAir(sim: Sim, air: AirField) {
 }
 
 /** How far a ray gets before the dust ends it. A number is only drawn where there is dust. */
-export function sight(air: AirField, from: Vec3, _dir: Vec3, range: number, t: number, r: Rng): number {
+export function sight(air: AirField, from: Vec3, range: number, t: number, r: Rng): number {
   // shortcut: the dust where the ray starts counts for all of its way; sample along the way when dust begins right in front of a sensor
   const { dust } = air(from, t);
   return dust > 0 ? Math.min(range, -DUST_REACH / dust * Math.log(1 - r.next())) : range;

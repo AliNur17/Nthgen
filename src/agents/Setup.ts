@@ -6,7 +6,7 @@ import { brainShape, dofLabel, leafJoints, sensorVars, spareLayers, takingPart, 
 import { LIMITS, layPath, newAction, newReward, newSensor } from '../model/defaults';
 import { compileExpr, FORMULA_VARS, RULE_VARS } from '../rewards/Expr';
 import { misfit } from '../training/NeuralNetwork';
-import { rangeActive, trackValue } from '../animation/Timeline';
+import { frameAt, rangeActive, trackValue } from '../animation/Timeline';
 import { forget } from '../scene/Tree';
 import { findObject, isShown, polylineInfo, toLocal, toWorld, worldTransform, zoneCenter, zoneContains, zoneGap } from '../scene/SceneUtil';
 import { quat, v3 } from '../util/math';
@@ -64,7 +64,7 @@ export interface Goal { zone: SceneObject; body: string; from: Vec3; way: Vec3; 
 const startOf = (a: AgentDef, id: string): Vec3 => { const j = a.joints.find(x => x.id === id), root = rootOf(a)!; return j ? v3.add(a.spawn.p, quat.rotate(quat.fromEulerDeg(a.spawn.r), v3.sub(j.position, root.position))) : a.spawn.p; };
 /** Whether a rule or zone is on at a time of the episode, by its time range and its keyframes. */
 const on = (p: Project, key: string, rangeId: string | null, t: number) => {
-  const an = p.animation, f = t * an.fps, frame = an.loop ? an.start + (f % (an.end - an.start + 1)) : Math.min(an.end, an.start + f), v = trackValue(an, `${key}:active`, frame);
+  const an = p.animation, frame = frameAt(an, t), v = trackValue(an, `${key}:active`, frame);
   return rangeActive(p, rangeId, frame) && (!v || v[0] > 0.5);
 };
 const isGoal = (o: SceneObject) => o.zone?.role === 'goal' || o.zone?.role === 'finish';
@@ -174,7 +174,7 @@ function betterNotToTry(p: Project, a: AgentDef): Issue[] {
   return out;
 }
 
-const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] ?? '');
+export const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] ?? '');
 /** The bodies behind a reference that others can touch, and for each whether it can start a touch: two static ones never do, and one that only keyframes move only when it is what the rule is about. `ref` null: `all`. */
 function solids(p: Project, a: AgentDef, ref: Ref | null, all: 'body' | 'thing', keyed: boolean): boolean[] {
   const of = (x: AgentDef) => (x === a || (x.joins && x.visible) ? x.joints.map(j => !(x.rootFixed && !j.parentId)) : []);

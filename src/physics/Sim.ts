@@ -621,7 +621,7 @@ export class Sim {
       const ang = n === 1 ? 0 : (-s.angle / 2 + (s.angle * i) / (n - 1)) * DEG;
       const d = v3.norm(quat.rotate(q, quat.rotate(quat.axisAngle([0, 1, 0], ang), s.direction)));
       const hit = this.world.castRay(new RAPIER.Ray(vec(o), vec(d)), s.range, true, undefined, undefined, undefined, undefined, c => !this.agentColliders.has(c.handle));
-      const solid = hit ? hit.timeOfImpact : s.range, toi = this.air ? sight(this.air, o, d, solid, this.t, this.r) : solid;
+      const solid = hit ? hit.timeOfImpact : s.range, toi = this.air ? sight(this.air, o, solid, this.t, this.r) : solid;
       if (s.debug) this.rays.push({ sensor: s.id, from: o, to: v3.add(o, v3.mul(d, toi)), hit: !!hit || toi < solid });
       out.push(s.normalize ? 1 - toi / s.range : toi);
     }

@@ -37,6 +37,14 @@ describe('a generation', () => {
   });
 });
 
+describe('a generation that is skipped', () => {
+  it('keeps the champion where conditions differ, for it may not have run again yet', async () => {
+    const p = project({ randomizeSpawn: true, attempts: 2, generations: 2, populationSize: 60 }), s = new TrainingSession(); let first: unknown;
+    await new Promise<void>(done => { s.onUpdate = () => { if (s.gen === 1 && !first) { first = s.champion; const t = setInterval(() => (s.gen > 1 ? clearInterval(t) : s.skip()), 1); } if (s.state === 'finished') done(); }; s.start(p); });
+    expect(s.unlike).toBe(true); expect(s.skipped).toBe(true); expect(first).toBeTruthy(); expect(s.champion).toBe(first);
+  });
+});
+
 describe('settings that cannot work', () => {
   it('are refused with the reason', () => {
     expect(() => new TrainingSession().start(project({ algorithm: 'es', mutationAmount: 0 }))).toThrow(/noise/i);

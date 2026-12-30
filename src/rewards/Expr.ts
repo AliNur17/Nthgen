@@ -19,7 +19,7 @@ export function compileExpr(src: string, allowed?: Set<string>): Node {
     let l = add();
     while (['<', '>', '<=', '>=', '==', '!='].includes(peek())) {
       const op = eat(), a = l, b = add();
-      l = op === '<' ? v => +(a(v) < b(v)) : op === '>' ? v => +(a(v) > b(v)) : op === '<=' ? v => +(a(v) <= b(v)) : op === '>=' ? v => +(a(v) >= b(v)) : op === '==' ? v => +(a(v) === b(v)) : v => +(a(v) !== b(v));
+      l = op === '<' ? v => +(a(v) < b(v)) : op === '>' ? v => +(a(v) > b(v)) : op === '<=' ? v => +(a(v) <= b(v)) : op === '>=' ? v => +(a(v) >= b(v)) : op === '==' ? v => +(a(v) === b(v)) : v => { const x = a(v), y = b(v); return +(x < y || x > y); }; // not true for a missing target either
     }
     return l;
   };

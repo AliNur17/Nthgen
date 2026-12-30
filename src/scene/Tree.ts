@@ -50,6 +50,13 @@ export function forget(p: Project, gone: Set<string>) {
   for (const r of p.rewards) clear(r, 'targetId', 'jointId', 'after');
 }
 
+/** Takes a rule out. What waited for it now waits for what it waited for itself. */
+export function deleteRule(p: Project, id: string) {
+  const after = p.rewards.find(r => r.id === id)?.after ?? null;
+  p.rewards = p.rewards.filter(r => r.id !== id);
+  for (const r of p.rewards) if (r.after === id) r.after = after;
+}
+
 /** Copies of an object and everything inside it, not yet added to the project. What pointed into the original points into the copy. `ids` tells which copy belongs to what. */
 export function copyBranch(p: Project, top: SceneObject, ids = new Map<string, string>()): SceneObject[] {
   const all = branch(p, top), to = (id: string) => ids.get(id) ?? id; for (const o of all) ids.set(o.id, uid());
