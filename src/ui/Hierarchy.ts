@@ -1,7 +1,7 @@
 // Scene panel: collections, parenting by drag-and-drop, search, rename, visibility, lock. Limbs start collapsed.
 import { h, icon, guard, listen, patch, say } from './dom';
 import { menuItem, popover } from './menu';
-import { LIGHT_KINDS, newObject } from '../model/defaults';
+import { LIGHT_KINDS, newObject, roleName } from '../model/defaults';
 import { store, type Sel } from '../app/Store';
 import * as Ops from '../app/Ops';
 import { zoneIcon } from '../editor/Labels';
@@ -166,7 +166,7 @@ export class Hierarchy {
   }
 
   private objRow(o: SceneObject, depth: number, hasKids: boolean) {
-    const role = o.zone && !o.name.toLowerCase().includes(o.zone.role) ? o.zone.role : undefined;
+    const role = o.zone && !o.name.toLowerCase().includes(roleName(o.zone.role)) ? roleName(o.zone.role) : undefined;
     return this.row({ kind: 'object', id: o.id }, o.name, depth, {
       icon: o.zone ? zoneIcon[o.zone.role] : typeIcon[o.type], hasKids, visible: o.visible, under: !isShown(store.project, o), locked: o.locked, drag: true, meta: role,
       onVis: () => store.commit(o.visible ? 'Hide' : 'Show', () => { o.visible = !o.visible; }),

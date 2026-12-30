@@ -7,7 +7,7 @@ import * as Ops from '../app/Ops';
 import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
 import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
 import { forwardKinematics, jointById, meshToSkeleton, setJointKind } from '../skeleton/Skeleton';
-import { LIMITS, segmentsOf, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid, SHAPE_NAMES } from '../model/defaults';
+import { LIMITS, segmentsOf, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid, SHAPE_NAMES, hasSeed, MAX_SEED, roleName } from '../model/defaults';
 import { placeAt, setKey, rangeMembers } from '../animation/Timeline';
 import { isPhone, largerScreen } from './phone';
 import { ops as meshOps, MAX_SPIN, meshParams, setSelectMode, toggleEditMode } from '../editor/MeshEditOps';
@@ -190,7 +190,7 @@ export class Inspector {
     ]);
   }
   private object(o: SceneObject): Node[] {
-    const out: Node[] = [this.head(o.zone ? zoneIcon[o.zone.role] : o.type === 'emitter' ? 'particles' : o.type === 'light' ? 'light' : o.type === 'camera' ? 'camera' : 'cube', o.type === 'zone' ? `${o.zone!.role} zone` : o.type, o.name, v => upd('Rename', () => { o.name = v; }))];
+    const out: Node[] = [this.head(o.zone ? zoneIcon[o.zone.role] : o.type === 'emitter' ? 'particles' : o.type === 'light' ? 'light' : o.type === 'camera' ? 'camera' : 'cube', o.type === 'zone' ? `${roleName(o.zone!.role)} zone` : o.type, o.name, v => upd('Rename', () => { o.name = v; }))];
     if (o.type === 'zone') out.push(this.zone(o));
     out.push(this.transform([o]));
     if (o.type === 'mesh') out.push(this.geometry(o), this.appearance([o]), this.physics([o]));
@@ -214,10 +214,13 @@ export class Inspector {
       !m.F.length && m.E.length ? menuItem('Skeleton', () => guard(() => this.convertToSkeleton(o)), { icon: 'skeleton', title: 'Turn this line structure into an agent skeleton (each point becomes a joint).' }) : null,
     ], { label: 'Use this object as' }), { title: 'Make a body, a hazard or part of an agent from this object' });
     return section('Geometry', [
-      pr ? selectField('Shape', pr.kind, Object.entries(SHAPE_NAMES) as [PrimitiveKind, string][], v => regen(() => { if (segmentsOf(pr.kind) !== segmentsOf(v)) pr.segments = segmentsOf(v); pr.kind = v; if (v === 'gap') pr.gap ??= 0.5; else delete pr.gap; pr.size = pr.size.map(x => x || 1) as Vec3; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
+      pr ? selectField('Shape', pr.kind, Object.entries(SHAPE_NAMES) as [PrimitiveKind, string][], v => regen(() => { if (segmentsOf(pr.kind) !== segmentsOf(v)) pr.segments = segmentsOf(v); pr.kind = v; if (v === 'gap') pr.gap ??= 0.5; else delete pr.gap; if (hasSeed(v)) pr.seed ??= 1; else delete pr.seed; pr.size = pr.size.map(x => x || 1) as Vec3; })) : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Shape'), h('span', {}, 'Custom mesh')),
       pr ? this.dimensions([o], 'Width, height, depth (radius = width / 2 for round shapes).') : null,
       pr?.kind === 'stairs' ? numField('Steps', pr.segments, v => regen(() => { pr.segments = v; }), { min: 1, max: LIMITS.segments[1], int: true, help: `Each is ${+(pr.size[1] * o.transform.s[1] / pr.segments).toFixed(3)} m high.` }) : null,
       pr?.kind === 'gap' ? numField('Gap', pr.gap ?? 0.5, v => regen(() => { if (v > pr.size[0] * 0.9) throw new Error('The gap has to leave room for both platforms: make the width bigger first.'); pr.gap = v; }), { min: 0, step: 0.1, unit: 'm', help: 'The free way between the two platforms. It is part of the width.' }) : null,
+      pr?.kind === 'terrain' ? numField('Squares per side', pr.segments, v => regen(() => { pr.segments = v; }), { min: LIMITS.segments[0], max: LIMITS.segments[1], int: true, help: 'More squares give finer ground, but every run with it takes longer.' }) : null,
+      pr && hasSeed(pr.kind) ? numField('Variation', pr.seed ?? 1, v => regen(() => { pr.seed = v; }), { min: 1, max: MAX_SEED, int: true, help: 'Which of the many shapes of this kind. The same number always gives the same one.' }) : null,
+      pr && hasSeed(pr.kind) ? btn('Another one', () => regen(() => { pr.seed = ((pr.seed ?? 1) % MAX_SEED) + 1; }), { icon: 'rotate', cls: 'small', title: 'Another shape of this kind, of the same size' }) : null,
       pr && segmentsOf(pr.kind) === 16 ? numField('Segments', pr.segments, v => regen(() => { pr.segments = v; }), { min: LIMITS.segments[0], max: LIMITS.segments[1], int: true }) : null,
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Topology'), h('span', { style: 'color:var(--text-2)' }, `${m.V.length} points · ${m.F.length} faces · ${m.E.length} loose edges`)),
       ...issues.map(i => note(i, 'warn')),
@@ -270,7 +273,7 @@ export class Inspector {
     const emitters = store.project.objects.filter(e => e.emitter?.attach.kind === 'zone' && e.emitter.attach.id === o.id);
     return section('Objective', [
       h('div', { class: 'sec-help', style: 'padding:0 0 6px' }, roleHelp[z.role]),
-      selectField('Role', z.role, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish', 'air'], v => upd('Zone role', () => setRole(o, v))),
+      selectField('Role', z.role, ['goal', 'hazard', 'reward', 'penalty', 'spawn', 'boundary', 'path', 'finish', ['air', 'wind']], v => upd('Zone role', () => setRole(o, v))),
       selectField('Shape', z.shape, [['box', 'Box'], ['sphere', 'Sphere'], ['polygon', 'Drawn polygon'], ['polyline', 'Drawn path']], v => upd('Zone shape', () => { z.shape = v; }), { disabled: (z.shape === 'polygon' || z.shape === 'polyline') && !z.points.length }),
       ...(z.air && z.role === 'air' ? airFields(z.air) : []),
       z.role === 'air' ? null : numField('Value', z.value, v => upd('Zone value', () => { z.value = v; }), { step: 0.5, help: 'Reward (+) or penalty (−) applied automatically when an agent triggers this zone.' }),
@@ -280,8 +283,8 @@ export class Inspector {
       z.role === 'path' ? numField('Path width', z.pathWidth, v => upd('Path width', () => { z.pathWidth = v; }), { min: 0.05, step: 0.1, unit: 'm' }) : null,
       ['path', 'finish'].includes(z.role) ? numField('Time limit', z.timeLimit, v => upd('Time limit', () => { z.timeLimit = v; }), { min: 0, step: 0.5, unit: 's', help: 'Completion bonuses only count within this time (0 = no limit).' }) : null,
       outsidePlayable(o) ? note('This objective is outside the playable area (beyond any boundary zone).', 'warn') : null,
-      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Particles'), h('span', {}, emitters.length ? emitters.map(e => e.name).join(', ') : 'none')),
-      btn('Add particle response', () => Ops.addParticleResponse(o), { icon: 'particles', cls: 'small' }),
+      z.role === 'air' && !emitters.length ? null : h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Particles'), h('span', {}, emitters.length ? emitters.map(e => e.name).join(', ') : 'none')),
+      z.role === 'air' ? null : btn('Add particle response', () => Ops.addParticleResponse(o), { icon: 'particles', cls: 'small' }),
     ]);
   }
 
