@@ -53,6 +53,9 @@ export function compileExpr(src: string, allowed?: Set<string>): Node {
   return v => { const r = root(v); return Number.isFinite(r) ? r : 0; };
 }
 
+/** The names a formula uses. */
+export const namesIn = (src: string) => [...new Set(src.match(/[A-Za-z_]\w*/g))];
+
 export const FORMULA_VARS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'speed', 'height', 'upright', 'energy', 't', 'dt', 'dist', 'progress', 'contacts', 'collisions'];
 /** What a rule can also ask about its measured body and its target. Worked out only when a formula names it. */
 export const RULE_VARS: Record<string, string> = {
