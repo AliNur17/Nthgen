@@ -66,6 +66,7 @@ export class Viewport {
   follow = true;
   private followFrom: Vec3 = [0, 0, 0];
   private followOff: Vec3 = [0, 0, 0];
+  private followLow = 0; // how far down the view may go: only to an agent that starts below the picture
   private gridFade = [{ value: 0 }, { value: 0 }, { value: 0 }]; // distance at which each grid level has faded out
   private axisColors: Record<'x' | 'y' | 'z' | 'none', THREE.Color> = { x: new THREE.Color(), y: new THREE.Color(), z: new THREE.Color(), none: new THREE.Color() };
   private ground: THREE.Mesh;
@@ -254,10 +255,20 @@ export class Viewport {
   /** Back to the camera stored in the project. */
   restoreCamera() { this.flyTo(this.store.project.editor.camera, undefined, true, true); }
 
-  private followAgent(dt: number): boolean {
+  /** A run starts. The camera keeps its place beside the agent, but an agent that would start out of the picture is brought into the middle.
+   *  From another run the view glides over, or it cuts when the start is far away: rushing there shows nothing and can make people dizzy. */
+  private followNew(at: Vec3) {
+    this.camera.updateMatrixWorld();
+    const c = v3t(v3.add(at, this.followOff)).project(this.camera), seen = Math.max(Math.abs(c.x), Math.abs(c.y), Math.abs(c.z)) < 1, middle = v3.sub(this.controls.target.toArray() as Vec3, this.followOff);
+    this.followFrom = seen ? at : middle; this.followLow = seen ? 0 : Math.min(0, at[1] - middle[1]);
+    this.followAgent(0, true);
+  }
+  private followAgent(dt: number, fresh = false): boolean {
     const s = this.sims[0], want: Vec3 = s && this.follow ? v3.sub(this.runRoot(), this.followFrom) : [0, 0, 0];
-    want[1] = Math.max(0, want[1] - 0.15 * this.camera.position.distanceTo(this.controls.target)); // up only when it climbs: a hop must not rock the view
-    const left = v3.sub(want, this.followOff), move = v3.mul(left, s && Math.hypot(...left) > 1e-3 ? 1 - Math.exp(-dt * 6) : 1); // back at once when the run stops
+    const away = this.camera.position.distanceTo(this.controls.target);
+    want[1] = Math.max(s && this.follow ? this.followLow : 0, want[1] - 0.15 * away); // up only when it climbs: a hop must not rock the view
+    const left = v3.sub(want, this.followOff), far = Math.hypot(...left), cut = !s || far <= 1e-3 || (fresh && (far > away || this.store.reducedMotion)); // back at once when the run stops
+    const move = v3.mul(left, cut ? 1 : 1 - Math.exp(-dt * 6));
     if (Math.hypot(...move) < 1e-5) return false;
     this.followOff = v3.add(this.followOff, move);
     const d = v3t(move); this.camera.position.add(d); this.controls.target.add(d);
@@ -323,17 +334,6 @@ export class Viewport {
     const depth = s && (!s.ground || d <= Math.max(10, r * 2)) ? d : null; // ground near the horizon says nothing about scale
     this.place(zoomPose(pose, this.raycaster.ray.direction.toArray() as Vec3, n, depth));
   }
-  /** Fly to whatever is under the cursor: an object, or a spot on it or on the ground. */
-  focusAt(ev: { clientX: number; clientY: number }) {
-    const s = this.surfaceHit(ev), sel = this.store.meshSel ? null : this.pick(ev), box = sel ? this.boxOf([sel]) : null;
-    const to = focusPose(this.pose(), s?.p ?? null, box && !box.isEmpty() ? sphere(box) : null, this.room().back);
-    if (to) this.flyTo(to, undefined, undefined, true);
-  }
-  private boxOf(sels: Sel[]) { const b = new THREE.Box3(); for (const o of this.objects3D(sels)) b.expandByObject(o); return b; }
-  frameBox(box: THREE.Box3, instant?: boolean) { if (box.isEmpty()) return; const { c, r } = sphere(box); this.flyTo(framePose(this.pose(), c, r, this.room().back), undefined, instant, true); }
-  frameSelected() { const box = this.boxOf(this.store.selection); this.frameBox(box); return !box.isEmpty(); }
-  /** Open on the agents themselves, with a little room around them; the whole scene when there are none. */
-  frameAgents(instant?: boolean) {
   /** Where the pointer is in the picture, seen from the camera. */
   spot(ev: { clientX: number; clientY: number }): Spot {
     const m = this.ndc(ev), v = new THREE.Vector3(m.x, m.y, 0).applyMatrix4(this.camera.projectionMatrixInverse), deep = this.isOrtho ? 1 : -v.z;
@@ -346,6 +346,17 @@ export class Viewport {
     const d = v3t(dragShift({ ...this.pose(), q: this.camera.quaternion.toArray() as Quat, flat: this.isOrtho }, from, to));
     this.camera.position.add(d); this.controls.target.add(d); this.request();
   }
+  /** Fly to whatever is under the cursor: an object, or a spot on it or on the ground. */
+  focusAt(ev: { clientX: number; clientY: number }) {
+    const s = this.surfaceHit(ev), sel = this.store.meshSel ? null : this.pick(ev), box = sel ? this.boxOf([sel]) : null;
+    const to = focusPose(this.pose(), s?.p ?? null, box && !box.isEmpty() ? sphere(box) : null, this.room().back);
+    if (to) this.flyTo(to, undefined, undefined, true);
+  }
+  private boxOf(sels: Sel[]) { const b = new THREE.Box3(); for (const o of this.objects3D(sels)) b.expandByObject(o); return b; }
+  frameBox(box: THREE.Box3, instant?: boolean) { if (box.isEmpty()) return; const { c, r } = sphere(box); this.flyTo(framePose(this.pose(), c, r, this.room().back), undefined, instant, true); }
+  frameSelected() { const box = this.boxOf(this.store.selection); this.frameBox(box); return !box.isEmpty(); }
+  /** Open on the agents themselves, with a little room around them; the whole scene when there are none. */
+  frameAgents(instant?: boolean) {
     const b = new THREE.Box3();
     for (const a of this.store.project.agents) { const e = this.agentCache.get(a.id); if (e && a.visible) b.expandByObject(e.vis.group); }
     if (b.isEmpty()) this.fitAll(instant); else this.frameBox(b.expandByVector(b.getSize(new THREE.Vector3()).multiplyScalar(0.2)), instant);
@@ -685,7 +696,7 @@ export class Viewport {
       return { sim, vis, trail };
     });
     this.updatePhysics();
-    if (sims.length) this.followFrom = sims[0].rootPos(); else this.followAgent(0); // undo the shift now: a project opened next sets its own camera
+    if (sims.length) this.followNew(sims[0].rootPos()); else this.followAgent(0); // undo the shift now: a project opened next sets its own camera
     this.envOverride.clear();
     for (const a of this.agentCache.values()) a.vis.group.visible = !sims.length && a.vis.agent.visible;
     this.updateOverlays();
