@@ -84,7 +84,7 @@ export const strategyBoard: TemplateInfo = {
     ];
     Object.assign(p.training, { agentId: a.id, episodeSeconds: 15, randomizeSpawn: true, attempts: 5, generations: 50 });
     p.settings.physicsHz = 30; p.settings.solverIterations = 1;
-    p.editor.camera = { p: [-6.2, 5, 5.4], target: [0, 0, 0.3] };
+    p.editor.camera = { p: [-7.4, 5, 4.6], target: [-1.6, 0, 0.3] };
     return p;
   },
 };

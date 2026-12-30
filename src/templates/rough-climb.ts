@@ -50,7 +50,7 @@ export const roughClimb: TemplateInfo = {
       // standing still teaches nothing: who is slower than a walk gives its time to the next one. The goal is 5.8 m away, so no one who could still arrive is stopped
       Object.assign(newReward('condition', -1, 'Falls behind'), { formula: 'x < 0.3 * (t - 2)', hold: 0.5, ends: 'failure' as const })];
     Object.assign(p.training, { agentId: a.id, episodeSeconds: 16, populationSize: 48, generations: 60, mutationAmount: 1, randomizeSpawn: true, attempts: 4 }); // several attempts each: the stones make a single one a matter of luck
-    p.editor.camera = { p: [-1.6, 2.1, 3.4], target: [0.9, 0.7, 0] };
+    p.editor.camera = { p: [-2, 2, 3.5], target: [0.35, 0.65, 0] };
     return p;
   },
 };
