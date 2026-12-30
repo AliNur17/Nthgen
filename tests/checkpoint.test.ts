@@ -24,6 +24,6 @@ for (const algorithm of ['ga', 'es', 'neat'] as const) it(`${algorithm}: a train
 });
 
 it('packed brains come out as they went in, and take little room', () => {
-  const s = new TrainingSession(); s.start(project('ga')); const p = s.snapshot().evolver; s.stop(); if (p.kind !== 'ga') throw new Error();
+  const s = new TrainingSession(); s.start(project('ga')); const p = s.snapshot().evolver; s.stop(); if (p.kind !== 'ga2') throw new Error();
   const all = unpack(p.population); all[2].conns[1].on = false; all[3].conns.pop(); const again = pack(all); expect(unpack(again)).toEqual(all); expect(p.population.shapes.length).toBe(1); expect(again.shapes.length).toBe(2);
 });
