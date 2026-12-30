@@ -85,7 +85,7 @@ Sensors produce brain inputs (`sensorChannels` in `src/agents/AgentIO.ts` lists 
 ## Storage
 
 - Projects: IndexedDB database `nthgen`, store `projects` (key = project id, value = JSON text), with a localStorage fallback (`nthgen.project.<id>`).
-- Recovery copy of unsaved work: localStorage `nthgen.recovery`. It is offered on next start if newer than the stored project.
+- Unsaved work: localStorage, one key `nthgen.recovery.<random>` per page load: `{at, base, noRuns, project}`. `at` is the time of the last change, `base` the save it started from (missing: never saved), `noRuns` says that the saved runs did not fit. A page holds a Web Lock with the name of its key; a copy without one was left behind and is listed on Home under *Unsaved work*, one entry per copy. Older versions wrote the bare project under `nthgen.recovery`; it is still read. Runs and checkpoints of a project that was never saved are deleted with its last copy.
 - Preferences: localStorage `nthgen.prefs`. Last opened project: `nthgen.last`.
 - Export/import: the same JSON as a `.nthgen.json` file. An import always gets a new id, so it never overwrites a stored project.
 

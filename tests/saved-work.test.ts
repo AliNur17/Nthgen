@@ -16,7 +16,7 @@ const { newObject, newProject } = await import('../src/model/defaults');
 const { deserialize, serialize } = await import('../src/persistence/Serializer');
 const { looseRuns, mergeRuns } = await import('../src/persistence/RunStorage');
 const { addRun, deletedRuns, deleteRun, forgetDeletedRuns } = await import('../src/app/Runs');
-const { ChangedElsewhere, dropRecovery, leftRecoveries, loadProject, saveProject, writeRecovery } = await import('../src/persistence/ProjectStorage');
+const { ChangedElsewhere, discardRecovery, leftRecoveries, loadProject, readRecovery, saveProject, writeRecovery } = await import('../src/persistence/ProjectStorage');
 
 const scene = (...links: [name: string, parent: string | null][]) => {
   const p = newProject();
@@ -137,22 +137,22 @@ describe('recovery copies', () => {
     writeRecovery(scene(['Cube', null]), 1000);
     expect(await leftRecoveries()).toEqual([]); // this tab's own
     leaveBehind('nthgen.recovery.gone');
-    const [c] = await leftRecoveries();
-    expect([c.key, c.base, c.noRuns, c.project.objects[0].name]).toEqual(['nthgen.recovery.gone', 1000, false, 'Cube']);
-    expect(c.at).toBeGreaterThan(1000);
-    dropRecovery(c.key); expect(await leftRecoveries()).toEqual([]);
+    const [w] = await leftRecoveries(), c = (await readRecovery(w.key))!;
+    expect([w.key, w.base, c.base, c.noRuns, c.project.objects[0].name]).toEqual(['nthgen.recovery.gone', 1000, 1000, false, 'Cube']);
+    expect(w.at).toBeGreaterThan(1000);
+    expect(await discardRecovery(w.key, '')).toBe(true); expect(await leftRecoveries()).toEqual([]); expect(await readRecovery(w.key)).toBe(null);
   });
   it('of older versions are still read', async () => {
     const p = scene(['Old', null]); p.meta.modified = 1234; data.set('nthgen.recovery', serialize(p));
-    const [c] = await leftRecoveries();
-    expect([c.project.objects[0].name, c.base]).toEqual(['Old', 1234]);
+    const [w] = await leftRecoveries();
+    expect([(await readRecovery(w.key))!.project.objects[0].name, w.base]).toEqual(['Old', 1234]);
   });
   it('leave out the saved runs when storage is nearly full, and say so', async () => {
     const p = scene(['Cube', null]); p.runs = [{ id: 'r', name: 'x'.repeat(5000), stats: [] } as unknown as SavedRun];
     refuse = v => v.length > 5000;
     expect(writeRecovery(p)).toBe('noRuns');
     leaveBehind('nthgen.recovery.gone');
-    expect((await leftRecoveries())[0]).toMatchObject({ noRuns: true, project: { runs: [] } });
+    expect(await readRecovery((await leftRecoveries())[0].key)).toMatchObject({ noRuns: true, project: { runs: [] } });
     refuse = () => true; expect(writeRecovery(p)).toBe('none');
   });
 });
