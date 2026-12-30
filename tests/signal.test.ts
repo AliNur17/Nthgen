@@ -37,7 +37,7 @@ const spread = (p: Project, n = 10) => {
 it('no template has the fault, and every template with a goal has a rule that leads to it', () => {
   for (const t of TEMPLATES) { const p = t.build('P'), a = p.agents[0]; if (!a) continue; expect([t.id, check(p).map(i => i.text)]).toEqual([t.id, []]); expect([t.id, unguided(p, a)]).toEqual([t.id, null]); }
   const having = TEMPLATES.filter(t => { const p = t.build('P'); return p.agents[0] && goalsOf(p, p.agents[0]).length; }).map(t => t.id);
-  expect(having).toEqual(['quadruped', 'flapper', 'car', 'reacher', 'obstacles', 'custom']);
+  expect(having).toEqual(['city-wind', 'sandstorm', 'quadruped', 'flapper', 'car', 'reacher', 'obstacles', 'custom']);
   // without their rules, all of them have it
   for (const id of having) { const p = templateById(id).build('P'); p.rewards = []; expect([id, check(p).map(i => i.fix?.label)]).toEqual([id, [id === 'custom' ? 'Reward progress along “Route”' : 'Reward getting nearer']]); check(p)[0].fix!.run(); expect([id, check(p)]).toEqual([id, []]); }
 });
