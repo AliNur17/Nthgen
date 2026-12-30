@@ -6,8 +6,8 @@ const air = (wind: Vec3, gust: number, turbulence: number, dust: number): AirPro
 const STONE = '#b08a5b', WALL = '#c8ab7c';
 
 export const sandstorm: TemplateInfo = {
-  id: 'sandstorm', name: 'Drone in a sandstorm', difficulty: 'Advanced', learns: 'To fly the same course through strong wind and sand that blurs its sensors.',
-  controls: '4 rotor thrusts, one for each motor.', firstChanges: ['Make the dust thicker', 'Start from the brain of the city drone', 'Turn off the airflow sensor'],
+  id: 'sandstorm', name: 'Drone in a sandstorm', difficulty: 'Advanced', learns: 'To fly a quadcopter through strong wind and blowing sand that blurs its sensors.',
+  controls: '4 actions: the thrust of each rotor.', firstChanges: ['Make the dust thicker', 'Make the wind weaker', 'Turn off the airflow sensor'],
   build: n => droneCourse(n, 'sandstorm', air([-8, 0, 4], 4, 2, 0.4), [
     block('Dunes', 'terrain', [11, 0.6, 0], [44, 1.2, 30], '#cfa96f', { seed: 4 }),
     ...([[1.5, -3.6, 1.6, 2], [6, 4.2, 2.6, 3], [11, -4.6, 3.4, 5], [15.5, 3.9, 1.8, 7], [20, 4.6, 3, 8], [24, -3.8, 2.2, 9]] as const).map(([x, z, size, seed], i) => block(`Rock ${i + 1}`, 'rock', [x, 0.5 + size * 0.35, z], [size * 1.3, size, size], STONE, { seed })),

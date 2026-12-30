@@ -33,7 +33,7 @@ function quadcopter(): AgentDef {
     const at: Vec3 = [x * 0.13, 0.04, z * 0.13];
     part(name + ' rotor', 'cylinder', [0.17, 0.015, 0.17], at, x > 0 ? '#ffd23f' : '#e8edf4', 0.16);
     // the middle of the range, an output of 0, just carries the drone
-    a.actions.push(Object.assign(newAction('thrust', [f.id], name), { dof: 1, min: 0.15, max: 0.65, maxForce: 6, reaction: 0.02 * spin, mount: at }));
+    a.actions.push(Object.assign(newAction('thrust', [f.id], name), { dof: 1, min: 0.05, max: 0.75, maxForce: 6, reaction: 0.02 * spin, mount: at }));
   }
   a.sensors = [
     newSensor('rotation', 'Tilt and heading'), Object.assign(newSensor('angularVelocity', 'Turning'), { range: 5 }),
@@ -58,7 +58,7 @@ export function droneCourse(name: string, template: string, air: AirProps, scene
     Object.assign(newReward('formula', -0.3, 'Off the middle'), { formula: `z*z + (y - ${FLIGHT})*(y - ${FLIGHT})` }),
     newReward('stability', 0.2, 'Calm flight'),
   ];
-  p.training = { ...p.training, agentId: a.id, episodeSeconds: 15, algorithm: 'es', populationSize: 64, attempts: 2, randomizeSpawn: true, generations: 150 };
+  p.training = { ...p.training, agentId: a.id, episodeSeconds: 15, algorithm: 'es', populationSize: 64, attempts: 3, randomizeSpawn: true, generations: 200 };
   p.editor.camera = { p: [-3.4, 4.2, 1.6], target: [1, 2.9, 0] }; // in the street, behind the start
   return p;
 }

@@ -17,7 +17,7 @@ function house(name: string, side: number, [x, wide, high, color]: typeof LEFT[n
 
 export const cityWind: TemplateInfo = {
   id: 'city-wind', name: 'Drone in city wind', difficulty: 'Advanced', learns: 'To keep a quadcopter on its course between buildings while gusts push it.',
-  controls: '4 rotor thrusts, one for each motor.', firstChanges: ['Make the gusts stronger', 'Move a wind zone to another place', 'Give the brain a hidden layer'],
+  controls: '4 actions: the thrust of each rotor.', firstChanges: ['Make the gusts stronger', 'Move a wind zone to another place', 'Give the brain a hidden layer'],
   build: n => droneCourse(n, 'city-wind', air([-5, 0, 1.5], 3, 1.2), [
     block('Street', 'plane', [11, 0.01, 0], [36, 0, 2 * FRONT], '#3b4048', { decor: true }),
     ...LEFT.flatMap((h, i) => house(`Left house ${i + 1}`, -1, h)), ...RIGHT.flatMap((h, i) => house(`Right house ${i + 1}`, 1, h)),
