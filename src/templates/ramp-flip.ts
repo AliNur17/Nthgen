@@ -22,10 +22,10 @@ function roadster(): AgentDef {
   const wheels: JointDef[] = [];
   for (const [name, x, z] of [['front left', 0.57, 0.4], ['front right', 0.57, -0.4], ['rear left', -0.57, 0.4], ['rear right', -0.57, -0.4]] as const) {
     // a slider without keyframes is held at rest by its motor alone: a spring. Without springs the car bounces off the ground and rolls over.
-    const spring = J(a, `Spring ${name}`, body, [x, -0.06, z], { kind: 'slider', axis: [0, 1, 0], minAngle: -0.1, maxAngle: 0.1, restAngle: -0.04, motorStrength: 400, damping: 40, controlMode: 'timeline' });
+    const spring = J(a, `Spring ${name}`, body, [x, -0.06, z], { kind: 'slider', axis: [0, 1, 0], minAngle: -0.1, maxAngle: 0.1, restAngle: -0.04, motorStrength: 400, damping: 18, controlMode: 'timeline' });
     a.parts.push(Object.assign(newPart(spring.id, 'box', [0.08, 0.08, 0.08], [0, 0, -0.3 * z], '#7b8494'), { name: `Hub ${name}`, density: 2 }));
     const w = J(a, `Wheel ${name}`, spring, [x, -0.06, z], { minAngle: -180, maxAngle: 180, motorStrength: 40, damping: 1, axis: [0, 0, -1] }); // -Z: a positive speed rolls forward
-    a.parts.push(Object.assign(newPart(w.id, 'cylinder', [0.4, 0.14, 0.4], [0, 0, 0], '#23262c'), { name: `Tire ${name}`, rotation: [90, 0, 0] as Vec3, friction: 1.2, density: 0.5 }));
+    a.parts.push(Object.assign(newPart(w.id, 'cylinder', [0.4, 0.14, 0.4], [0, 0, 0], '#23262c'), { name: `Tire ${name}`, rotation: [90, 0, 0] as Vec3, friction: 0.9, density: 0.5 }));
     a.parts.push(Object.assign(newPart(w.id, 'box', [0.26, 0.05, 0.15], [0, 0, 0], '#d5dbe3'), { name: `Spoke ${name}`, density: 0.02 }));
     wheels.push(w);
   }
@@ -37,8 +37,11 @@ function roadster(): AgentDef {
   return a;
 }
 
+// What is hard: the turn must be started at the edge, braked in time and end level, all within one second. A car that goes head
+// over heels also turns about its middle axis, where a small roll at take-off grows into a tumble. The spin of the wheels
+// steadies a forward flip and upsets a backward one; heavy wheels help.
 export const rampFlip: TemplateInfo = {
-  id: 'ramp-flip', name: 'Roadster ramp flip', difficulty: 'Advanced', learns: 'To drive up a ramp, turn once head over heels in the air with two thrusters, and land on its wheels.',
+  id: 'ramp-flip', name: 'Roadster ramp flip', difficulty: 'Advanced', learns: 'To drive off a ramp, turn a full flip in the air with two thrusters, and land on its wheels.',
   controls: '3 actions: wheel speed, nose thruster, tail thruster.', firstChanges: ['Make the ramp steeper or lower', 'Weaken the thrusters', 'Ask for two turns'],
   build: n => {
     const p = base(n, 'ramp-flip'), a = roadster(); p.agents.push(a);
@@ -58,10 +61,11 @@ export const rampFlip: TemplateInfo = {
     const top = stage('At the ramp edge', 1, 'touch', { targetId: edge.id });
     pay('Turning in the air', 6, 'min(abs(turnZ), 1)', { after: top.id });
     const flip = stage('Full turn in the air', 4, 'abs(airTurnZ) >= 0.9', { after: top.id });
+    p.rewards.push({ ...newReward('formula', 20, 'Level and calm before landing'), formula: '(air > 0.5) * max(0, upright) * max(0, 1 - spin / 8)', after: flip.id });
     stage('Landed on its wheels', 10, '(upright > 0.906) * (contacts >= 3) * (spin < 0.5)', { hold: 0.5, after: flip.id, ends: 'success' });
     p.rewards.push({ ...newReward('contact', -1, 'Crashed'), jointId: a.joints[0].id, ends: 'failure' });
 
-    p.training.agentId = a.id; p.training.episodeSeconds = 6; p.training.randomizeSpawn = true;
+    p.training.agentId = a.id; p.training.episodeSeconds = 6; p.training.randomizeSpawn = true; p.training.attempts = 3; // one lucky landing is not enough
     return p;
   },
 };
