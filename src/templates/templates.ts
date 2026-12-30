@@ -9,6 +9,7 @@ import { flapper } from './flapper';
 import type { TemplateInfo } from './helpers';
 import { obstacles } from './obstacles';
 import { quadrupedWalker } from './quadruped';
+import { rampFlip } from './ramp-flip';
 import { reacher } from './reacher';
 
 export type { TemplateInfo };
@@ -19,7 +20,7 @@ export const TEMPLATES: TemplateInfo[] = [
   // 3 strategy-board.ts
   // 4 city-wind.ts
   // 5 sandstorm.ts
-  // 6 ramp-flip.ts
+  rampFlip,
   blank, quadrupedWalker, bipedWalker, flapper, carNavigation, reacher, balancer, obstacles, customGoal,
 ];
 
