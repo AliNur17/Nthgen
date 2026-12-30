@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { initPhysics, Sim } from '../src/physics/Sim';
 import { TEMPLATES } from '../src/templates/templates';
-import { agentFromObject, ballQuat, childTransform, forwardKinematics, jointById, linkObject, thrustSurface, toBodySpace } from '../src/skeleton/Skeleton';
+import { agentFromObject, ballQuat, childTransform, forwardKinematics, jointById, linkObject, objectToPart, thrustSurface, toBodySpace } from '../src/skeleton/Skeleton';
 import { migrate } from '../src/persistence/Serializer';
 import { box, centerOfMass } from '../src/geometry/MeshData';
 import { newAction, newAgent, newJoint, newPart, newPrimitive, newProject, newSensor } from '../src/model/defaults';
@@ -100,6 +100,15 @@ describe('motion test drives any joint axis', () => {
 });
 
 describe('bodies from scene objects', () => {
+  it('An object attached to a body keeps its friction, and what hung on it stays in place', () => {
+    const p = newProject(), root = newPrimitive('cube', [0, 1, 0]), pad = newPrimitive('cube', [1, 1, 0]), kid = newPrimitive('sphere', [0, 0.5, 0]);
+    pad.physics.friction = 1.7; kid.parentId = pad.id; p.objects.push(root, pad, kid);
+    const a = agentFromObject(p, root), part = objectToPart(p, a, pad, a.joints[0].id);
+    expect(part.friction).toBe(1.7);
+    expect(kid.parentId).toBeNull();
+    near(kid.transform.p, [1, 1.5, 0], 1e-9);
+  });
+
   it('connects object centres: nodes at the centres of mass, pivot at the contact, parts keep their world placement', () => {
     const p = newProject();
     const A = newPrimitive('cube', [0, 1, 0], [0.4, 0.4, 0.4]), B = newPrimitive('cube', [0.4, 1, 0], [0.4, 0.4, 0.4]);

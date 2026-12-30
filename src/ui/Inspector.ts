@@ -6,7 +6,7 @@ import { store } from '../app/Store';
 import * as Ops from '../app/Ops';
 import type { AgentDef, BodyPart, JointDef, LightProps, PrimitiveKind, SceneObject, Vec3, TimeRange, ControlMode } from '../model/types';
 import { primitiveMesh, validate, isConnected } from '../geometry/MeshData';
-import { forwardKinematics, jointById, meshToSkeleton, setJointKind } from '../skeleton/Skeleton';
+import { forwardKinematics, jointById, meshToSkeleton, objectToPart, setJointKind } from '../skeleton/Skeleton';
 import { LIMITS, segmentsOf, setRole, aimRotation, LIGHT_KINDS, lightProps, MAX_SPOT_SHADOWS, newPart, uid, SHAPE_NAMES, hasSeed, MAX_SEED, roleName } from '../model/defaults';
 import { placeAt, setKey, rangeMembers } from '../animation/Timeline';
 import { isPhone, largerScreen } from './phone';
@@ -252,17 +252,12 @@ export class Inspector {
 
   private attachToJoint(o: SceneObject) {
     const p = store.project;
-    if (!p.agents.length) throw new Error('There is no agent to attach to. Add a skeleton first.');
+    if (!p.agents.length) throw new Error('There is no agent to attach to. Choose “New body” first.');
     const opts = p.agents.flatMap(a => a.joints.map(j => ({ a, j })));
     const sel = h('select', { 'aria-label': 'Joint' }, opts.map((x, i) => h('option', { value: String(i) }, `${x.a.name} / ${x.j.name}`)));
     modal('Attach to joint', [h('p', {}, `“${o.name}” will become a rigid body part of the chosen joint and move with it. Its shape becomes a convex collision hull.`), sel], [{ label: 'Cancel' }, { label: 'Attach', cls: 'primary', onClick: () => {
       const { a, j } = opts[+sel.value];
-      const f = forwardKinematics(a).get(j.id)!, node = this.vp.objectNode(o.id)!;
-      const inv = quat.inv(f.q);
-      const V = o.mesh!.V.map(v => { const w = node.localToWorld(node.position.clone().set(...v)); return quat.rotate(inv, [w.x - f.p[0], w.y - f.p[1], w.z - f.p[2]]); });
-      const part: BodyPart = { ...newPart(j.id, 'mesh', [1, 1, 1], [0, 0, 0], o.material.color), name: o.name, mesh: { V, E: [], F: o.mesh!.F.map(x => [...x]) } };
-      guard(() => store.commit('Attach body part', pr => { a.parts.push(part); pr.objects = pr.objects.filter(x => x.id !== o.id); }));
-      store.select({ kind: 'part', id: part.id, agentId: a.id });
+      guard(() => { let part!: BodyPart; store.commit('Attach body part', pr => { part = objectToPart(pr, a, o, j.id); }); store.select({ kind: 'part', id: part.id, agentId: a.id }); });
     } }]);
   }
 
@@ -344,7 +339,7 @@ export class Inspector {
         checkField('Anchor root', a.rootFixed, v => upd('Anchor root', () => { a.rootFixed = v; }), { help: 'Fix the root body to the world (robot arms, reachers).' }),
       ]),
       section('Brain', [
-        textField('Hidden layers', a.brain.hidden.join(', '), v => upd('Hidden layers', () => { const n = v.split(/[,\s]+/).filter(Boolean).map(x => parseInt(x, 10)); if (n.some(x => !(x > 0 && x <= 256))) throw new Error('Hidden layers must be positive numbers up to 256, e.g. "16, 8". Use "" for none.'); a.brain.hidden = n; a.savedBrain = null; }), { help: 'Neurons per hidden layer for the genetic algorithm and evolution strategy. NEAT grows its own.' }),
+        textField('Hidden layers', a.brain.hidden.join(', '), v => upd('Hidden layers', () => { const n = v.split(/[,\s]+/).filter(Boolean).map(x => parseInt(x, 10)); if (n.some(x => !(x > 0 && x <= 256))) throw new Error('Hidden layers must be positive numbers up to 256, e.g. "16, 8". Use "" for none.'); a.brain.hidden = n; a.savedBrain = null; }), { help: 'Neurons per hidden layer for the genetic algorithm and evolution strategy. Empty: none. NEAT grows its own.' }),
         selectField('Activation', a.brain.activation, ['tanh', 'relu', 'sigmoid'], v => upd('Activation', () => { a.brain.activation = v; a.savedBrain = null; })),
         h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Saved brain'), h('span', {}, a.savedBrain ? `${a.savedBrain.name ? a.savedBrain.name + ': ' : ''}${a.savedBrain.nodes.length} nodes, ${a.savedBrain.conns.length} connections` : 'none')),
         h('div', { class: 'btn-row' },

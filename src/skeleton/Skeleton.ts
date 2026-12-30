@@ -144,9 +144,9 @@ function bodyMesh(o: SceneObject) {
 }
 
 /** Move a scene mesh into the agent as a rigid part of joint jointId, keeping its world placement. */
-function objectToPart(p: Project, a: AgentDef, o: SceneObject, jointId: string): BodyPart {
+export function objectToPart(p: Project, a: AgentDef, o: SceneObject, jointId: string): BodyPart {
   const m = bodyMesh(o), f = forwardKinematics(a).get(jointId)!, inv = quat.inv(f.q), tf = worldTransform(p, o);
-  const part: BodyPart = { ...newPart(jointId, 'mesh', [1, 1, 1], [0, 0, 0], o.material.color), name: o.name, mesh: { V: m.V.map(v => quat.rotate(inv, v3.sub(toWorld(tf, v), f.p))), E: [], F: m.F.map(x => [...x]) } };
+  const part: BodyPart = { ...newPart(jointId, 'mesh', [1, 1, 1], [0, 0, 0], o.material.color), name: o.name, friction: o.physics.friction, mesh: { V: m.V.map(v => quat.rotate(inv, v3.sub(toWorld(tf, v), f.p))), E: [], F: m.F.map(x => [...x]) } };
   a.parts.push(part);
   releaseChildren(p, o);
   p.objects = p.objects.filter(x => x.id !== o.id);

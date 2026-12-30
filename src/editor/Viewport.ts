@@ -7,7 +7,7 @@ import type { AgentDef, Project, SceneObject, Vec3 } from '../model/types';
 import type { Sel, Store } from '../app/Store';
 import { AgentVisual } from './AgentVisual';
 import { trackedJoints } from './Belt';
-import { builtInLight, MAX_SPOT_SHADOWS } from '../model/defaults';
+import { builtInLight, MAX_SPOT_SHADOWS, newProject } from '../model/defaults';
 import { GroundTrail, creases, ctlColor, disposeTree, edgeGeometry, groundMaterial, isClosed, lightFixture, meshGeometry, shell, solidGray, sunLight, v3t, zoneBorder, zoneGeometry, type Look, sphere } from './threeUtil';
 import { layersFor, shows, type Layers } from './layers';
 import { Labels, degrees, meters, zoneIcon, type Label } from './Labels';
@@ -347,6 +347,8 @@ export class Viewport {
   private boxOf(sels: Sel[]) { const b = new THREE.Box3(); for (const o of this.objects3D(sels)) b.expandByObject(o); return b; }
   frameBox(box: THREE.Box3, instant?: boolean) { if (box.isEmpty()) return; const { c, r } = sphere(box); this.flyTo(framePose(this.pose(), c, r, this.room().back), undefined, instant, true); }
   frameSelected() { const box = this.boxOf(this.store.selection); this.frameBox(box); return !box.isEmpty(); }
+  /** Whether the project brings a view of its own, and not the one every new project starts with. */
+  get ownView() { return JSON.stringify(this.store.project.editor.camera) !== JSON.stringify(newProject().editor.camera); }
   /** Open on the agents themselves, with a little room around them; the whole scene when there are none. */
   frameAgents(instant?: boolean) {
     const b = new THREE.Box3();

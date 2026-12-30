@@ -133,7 +133,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .sec-head:hover { color: var(--text-0); }
 .sec-title { min-height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .sec-head h2 + .help-dot { margin-left: -4px; }
 .sec-help { color: var(--text-2); padding: 0 10px; font-size: var(--fs-s); line-height: 1.45; }
-.sec-body { margin: 0 10px 8px; } .section > .help-text { padding: 0 10px 6px; }
+.sec-body { margin: 0 10px 8px; } .section > .help-text { display: block; padding: 0 10px 6px; }
 .field { display: grid; grid-template-columns: calc(116px * var(--ui)) minmax(0, 1fr); align-items: center; gap: 6px; min-height: var(--row); }
 .field.col { grid-template-columns: 1fr; }
 .field-label { color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -146,7 +146,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .vec3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
 .vec3 input { padding: 0 3px; border-left-width: 2px; }
 .vec3 .axis-x { border-left-color: #e5484d; } .vec3 .axis-y { border-left-color: #3ecf6e; } .vec3 .axis-z { border-left-color: #4c9aff; }
-.vec3 input:placeholder-shown { appearance: textfield; } .vec3 input:placeholder-shown::-webkit-inner-spin-button { display: none; } .vec3 input::placeholder { font-size: var(--fs-s); } /* room for “mixed” */
+.vec3 input { appearance: textfield; } .vec3 input::-webkit-inner-spin-button { display: none; } .vec3 input::placeholder { font-size: var(--fs-s); } /* room for every digit and for “mixed” */
 .with-unit { display: flex; align-items: center; gap: 4px; } .unit { color: var(--text-2); font-size: var(--fs-s); }
 .range-wrap { display: flex; align-items: center; gap: 6px; } .range-val { min-width: 38px; text-align: right; font: var(--fs-s) var(--mono); color: var(--text-1); }
 .note { display: flex; gap: 6px; align-items: flex-start; padding: 6px 8px; border-radius: var(--radius); background: var(--bg-2); color: var(--text-1); font-size: var(--fs-s); border-left: 3px solid var(--accent); margin: 6px 0; }

@@ -309,5 +309,5 @@ export function applyPreset(o: SceneObject, preset: keyof typeof PARTICLE_PRESET
   store.commit('Apply particle preset', () => { o.emitter = { ...emitterDefaults(), ...o.emitter!, ...presetValues(preset) }; });
 }
 
-export const prettyType = (t: string) => (t === 'thrust' ? 'Thruster' : t).replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
+export const prettyType = (t: string) => (t === 'thrust' ? 'Thruster' : t).replace(/(?!^)([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
 

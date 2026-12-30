@@ -61,7 +61,7 @@ export function newProjectWizard(pm: ProjectManager, sel = TEMPLATES[0]) {
     if (pop.value) p.training.populationSize = Math.round(within('Population', pop.value, LIMITS.population));
     if (ep.value) p.training.episodeSeconds = within('Episode length', ep.value, LIMITS.episode);
     if (p.agents.length) p.editor.checklist = Object.fromEntries(CHECKLIST.map(([k]) => [k, false]));
-    pm.confirmDiscard().then(ok => { if (!ok) return; m.close(); pm.load(p, 'new'); toast(`Created “${n}”. Follow the hints above the tools to get started.`, 'success'); });
+    pm.confirmDiscard().then(ok => { if (!ok) return; m.close(); pm.load(p, 'new'); toast(`Created “${n}”. Follow the hints at the bottom left to get started.`, 'success'); });
     return false;
   });
   choose();

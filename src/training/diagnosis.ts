@@ -73,7 +73,7 @@ export function diagnose(stats: GenerationStats[], p: Project, episodeSeconds = 
   if (total) {
     const [what, count] = ends[0], share = count / total, how = ending(g, what), by = endedBy(p, what);
     const tip = share < 0.5 || by ? '' : what === 'Fell over' ? ' Pay for staying upright, or allow a larger tilt in the failure conditions.'
-      : what === 'Left boundary' && !a?.sensors.some(s => s.enabled && s.type === 'boundaryProximity') ? ' It has no sensor that notices the edge: add Boundary proximity.'
+      : what === 'Left boundary' && !a?.sensors.some(s => s.enabled && (s.type === 'boundaryProximity' || s.type === 'position')) ? ' It has no sensor that notices the edge: add Boundary proximity.'
         : what === 'Physics instability' ? ' Raise the physics rate, or make very light bodies heavier.' : '';
     add(how === 'success' ? 'good' : how === 'failure' && share >= 0.5 ? 'warn' : 'info', `${count === total ? `All ${total}` : `${count} of ${total}`} ${by ? `met “${what}”, which ends an attempt` : ENDED[what] ?? `ended with “${what}”`}. An episode lasted ${g.avgDuration.toFixed(1)} of ${episodeSeconds} s on average.${tip}`);
   }
