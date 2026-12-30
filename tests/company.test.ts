@@ -126,7 +126,7 @@ describe('marks and the moment', () => {
   it('a rule says whether it was met, how long it holds, and what it waits for', () => {
     const { p, box } = scene(), hold = rule(p, 'condition', { name: 'Wait', formula: 't > 0.2', hold: 1 }), later = rule(p, 'contact', { name: 'Hit', targetId: box.id, after: hold.id }), text = (s: Sim, r: RewardRule) => ruleMarks(s, r)[0].text;
     play(p, 0.1, s => { expect(text(s, hold)).toBe('Wait: +0.00, not met yet'); expect(text(s, later)).toBe('Hit: +0.00, waits for “Wait”'); expect(ruleMarks(s, later).some(m => m.on)).toBe(false); });
-    play(p, 0.7, s => expect(text(s, hold)).toMatch(/^Wait: \+0\.00, held 0\.[45] of 1\.0 s$/)); play(p, 1.5, s => { expect(text(s, hold)).toBe('Wait: +1.00, met'); expect(text(s, later)).toBe('Hit: +1.00, met'); });
+    play(p, 0.7, s => expect(text(s, hold)).toMatch(/^Wait: \+0\.00, held 0\.[45] of 1\.0 s$/)); play(p, 1.5, s => { expect(text(s, hold)).toBe('Wait: +1.00, met'); expect(text(s, later)).toBe('Hit: +1.00, touched'); });
   });
   it('a moment holds the bodies of all agents, and the physics view their shapes', () => {
     const { p, a, g } = scene(); play(p, 0.2, s => {

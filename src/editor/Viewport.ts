@@ -582,7 +582,7 @@ export class Viewport {
           this.overlayRoot.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x38d1c4, transparent: true, opacity: strong ? 1 : 0.35 })));
         }
       }
-      if (this.overlays.rewards) {
+      if (this.overlays.rewards && (!a.joins || a === (p.agents.find(x => x.id === p.training.agentId) ?? p.agents[0]))) { // agents that only join are not rewarded
         const root = fk.get(ordered(a)[0]?.id ?? '');
         for (const r of p.rewards) {
           if (!r.enabled || !(['targetDistance', 'pathProgress', 'goalEnter'].includes(r.type) || (['condition', 'contact'].includes(r.type) && r.targetId)) || !root) continue;

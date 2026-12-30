@@ -130,7 +130,7 @@ export function sensorMarks(sim: Sim, s: SensorDef): Mark[] {
       const hit = sim.touching(s.jointId, s.targetId), names = [...new Set(hit.map(c => nameOf(sim, c.on)))];
       return hit.length ? hit.map((c, i) => ({ of, from: c.p, on: true, text: i ? undefined : `touches ${names.join(', ')}` })) : [{ of, from: p, text: 'touches nothing it looks for', quiet: true }];
     }
-    case 'airflow': { const v = airflow(sim, s.jointId), n = v3.len(v); return [{ of, from: v3.sub(p, v3.mul(v, Math.min(0.1, 1.5 / (n || 1)))), to: p, arrow: true, on: n > 0.01, text: `${num(n)} m/s of air` }]; } // it blows against the body
+    case 'airflow': { const v = airflow(sim, s.jointId), n = v3.len(v); return [{ of, from: v3.sub(p, v3.mul(v, Math.min(0.1, 1.5 / (n || 1)))), to: p, arrow: true, on: n > 0.01, quiet: n < 0.01, text: `${num(n)} m/s of air` }]; } // it blows against the body
   }
 }
 
@@ -139,7 +139,7 @@ export function ruleMarks(sim: Sim, r: RewardRule, perSecond?: number): Mark[] {
   const of = r.id, p = sim.bodyPos(r.jointId), q = sim.bodyQuat(r.jointId), root = sim.rootPos(), name = sim.names.get(r.id) ?? r.name, total = sim.breakdown[name] ?? 0;
   const aimed = r.type === 'targetDistance' || (['pathProgress', 'formula', 'condition'].includes(r.type) && !!r.targetId), aim = aimed ? sim.target(r.targetId, p)?.name : undefined, way = aim ? `, to ${aim}` : r.type === 'velocity' && r.axis !== 'forward' ? `, along ${r.axis.toUpperCase()}` : '';
   const stage = r.after && !sim.met.has(r.after) ? sim.project.rewards.find(x => x.id === r.after) : null, held = r.type === 'condition' ? sim.lasting(r.id) : 0;
-  const state = stage ? `, waits for “${stage.name}”` : r.type !== 'condition' && r.type !== 'contact' ? '' : sim.met.has(r.id) ? ', met' : held > 0 && r.hold ? `, held ${num(held, 1)} of ${num(r.hold, 1)} s` : r.type === 'condition' ? ', not met yet' : ', no touch yet';
+  const state = stage ? `, waits for “${stage.name}”` : r.type !== 'condition' && r.type !== 'contact' ? '' : sim.met.has(r.id) ? (r.type === 'contact' ? ', touched' : ', met') : held > 0 && r.hold ? `, held ${num(held, 1)} of ${num(r.hold, 1)} s` : r.type === 'condition' ? ', not met yet' : ', no touch yet';
   const says = `${name}: ${signed(total)}${perSecond === undefined ? '' : ` (${signed(perSecond)} per s)`}${way}${state}`;
   const zone = (role: string) => { const z = sim.zones.filter(x => x.o.zone!.role === role).map(x => x.tf.p).sort((a, b) => v3.dist(a, p) - v3.dist(b, p))[0]; return z ?? null; };
   const marks = ((): Mark[] => {
