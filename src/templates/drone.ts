@@ -38,8 +38,8 @@ function quadcopter(): AgentDef {
   a.sensors = [
     newSensor('rotation', 'Tilt and heading'), Object.assign(newSensor('angularVelocity', 'Turning'), { range: 5 }),
     Object.assign(newSensor('velocity', 'Speed'), { local: true, range: 5 }), Object.assign(newSensor('position', 'Place'), { range: 2 }),
-    newSensor('airflow', 'Wind felt'), Object.assign(newSensor('raycast', 'Eyes'), { range: 8, angle: 180, resolution: 5 }),
-    Object.assign(newSensor('raycast', 'Height over ground'), { range: 6, angle: 0, resolution: 1, direction: [0, -1, 0] }),
+    newSensor('airflow', 'Wind felt'), Object.assign(newSensor('raycast', 'Eyes'), { range: 4, angle: 180, resolution: 3 }),
+    Object.assign(newSensor('raycast', 'Height over ground'), { range: 4, angle: 0, resolution: 1, direction: [0, -1, 0] }),
   ];
   a.brain.hidden = [];
   a.failure = { ...a.failure, maxTilt: 75 };
@@ -54,9 +54,8 @@ export function droneCourse(name: string, template: string, air: AirProps, scene
   const end = newZone('finish', [COURSE, FLIGHT, 0]); end.name = 'Finish'; end.transform.s = [1, 3, 3];
   p.objects.push(lane, end);
   p.rewards = [
-    newReward('targetDistance', 1, 'Toward the finish'),
+    Object.assign(newReward('formula', 1, 'Steady pace'), { formula: '2.5 - abs(vx - 2.5)' }), // the way made, but less and less above 2.5 m/s, or it dashes through before the wind matters
     Object.assign(newReward('formula', -0.3, 'Off the middle'), { formula: `z*z + (y - ${FLIGHT})*(y - ${FLIGHT})` }),
-    Object.assign(newReward('formula', -1, 'Too fast'), { formula: 'max(0, speed - 3)' }), // else it dashes through before the gusts matter
     newReward('stability', 0.2, 'Calm flight'),
   ];
   p.training = { ...p.training, agentId: a.id, episodeSeconds: 15, algorithm: 'es', populationSize: 64, attempts: 2, randomizeSpawn: true, generations: 150 };

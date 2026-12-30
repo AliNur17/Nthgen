@@ -8,7 +8,7 @@ import { cityWind } from '../src/templates/city-wind';
 import { sandstorm } from '../src/templates/sandstorm';
 import { evaluate, spawnJitter } from '../src/training/Episode';
 import { createMLP } from '../src/training/NeuralNetwork';
-import { rng, v3 } from '../src/util/math';
+import { quat, rng, v3 } from '../src/util/math';
 
 beforeAll(async () => { await initPhysics(); });
 const both = [cityWind, sandstorm], SEEDS = [3, 14, 15, 92, 65, 35, 89, 79];
@@ -45,6 +45,21 @@ it('they are the same task: only the surroundings and the air differ', () => {
   expect(task(storm)).toEqual(task(city));
   expect(storm.settings.air).not.toEqual(city.settings.air);
   expect(v3.len(storm.settings.air!.wind)).toBeGreaterThan(v3.len(city.settings.air!.wind)); expect(city.settings.air!.dust).toBe(0); expect(storm.settings.air!.dust).toBeGreaterThan(0.2);
+});
+
+it('sand blurs where the drone thinks it is and shortens its rays, but not its sense of balance', () => {
+  const [clear, blurred] = both.map(t => {
+    const p = t.build('x'), a = p.agents[0], sim = new Sim(p, a.id, byHand(p), { seed: 5, jitter: 0 }), at = (l: string) => sim.sensorLabels.indexOf(l), off = { place: 0, tilt: 0, ray: 0 }; let n = 0;
+    for (; n < 240 && !sim.done; n++) {
+      sim.step(); const v = sim.sensorValues, up = quat.rotate(sim.bodyQuat(null), [0, 1, 0]), d = sim.rootPos();
+      off.place += Math.abs(v[at('Place.z')] * 2 - d[2]); off.tilt += Math.abs(v[at('Tilt and heading.up.x')] - up[0]);
+      for (const r of sim.rays) if (r.hit && v3.dist(r.from, r.to) < 1.2) off.ray++; // nothing solid is that near
+    }
+    sim.dispose(); return { place: off.place / n, tilt: off.tilt / n, ray: off.ray / n };
+  });
+  expect(clear.place).toBeLessThan(1e-6); expect(clear.ray).toBe(0);
+  expect(blurred.place).toBeGreaterThan(0.03); expect(blurred.ray).toBeGreaterThan(0.05);
+  expect(clear.tilt).toBeLessThan(1e-6); expect(blurred.tilt).toBeLessThan(1e-6);
 });
 
 describe.each(both)('$name', t => {
