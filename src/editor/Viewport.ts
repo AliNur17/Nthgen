@@ -192,7 +192,7 @@ export class Viewport {
     const d = this.persp.position.distanceTo(this.controls.target) * 0.45, a = w / h;
     Object.assign(this.ortho, { left: -d * a, right: d * a, top: d, bottom: -d }); this.ortho.updateProjectionMatrix();
     this.setShift(this.shift);
-    this.particles.setHeight(h); this.exhaust.setHeight(h); this.air.setHeight(h);
+    this.particles.setHeight(h); this.exhaust.setHeight(h);
     this.request();
   }
   /** What the panels at the edges cover of the width, and how much taller the view can become, in CSS pixels. */

@@ -10,7 +10,7 @@ import { createMLP, compatible, misfit } from '../training/NeuralNetwork';
 import { brainShape } from '../agents/AgentIO';
 import { setupIssues } from '../agents/Setup';
 import { spawnJitter } from '../training/Episode';
-import { rng, quat, v3, type Quat } from '../util/math';
+import { clamp, rng, quat, v3, type Quat } from '../util/math';
 import type { AgentDef, SceneObject, TrainingConfig, Vec3 } from '../model/types';
 import { forwardKinematics, thrustSurface } from '../skeleton/Skeleton';
 import { isShown, worldTransform, zoneCenter } from '../scene/SceneUtil';
@@ -22,6 +22,8 @@ import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 
 // thrust exhaust: a short, fast flame; rate and speed are at output 1 and scale with the thrust level
 const EXHAUST = { rate: 140, speed: 3, spread: 12, gravity: 0, drag: 1.5, lifespan: 0.35, size: 0.12, sizeEnd: 0.02, maxParticles: 300 };
+// what turns its body as it pushes is a rotor: it blows air, not fire
+const DOWNWASH = { color: '#dfeaf2', colorEnd: '#8fa3b0', opacity: 0.3, blend: 'normal' as const, spread: 7 };
 
 export type BrainSource = 'auto' | 'random' | 'saved' | 'champion' | 'default' | 'manual';
 export interface WatchItem { genome: Genome; seed: number; label: string; score?: number; gen?: number; /** The training settings it was scored with, when these are not the current ones. */ config?: TrainingConfig }
@@ -96,7 +98,7 @@ export class SimController {
     else if ((source === 'saved' || source === 'auto') && fits(a.savedBrain)) { g = a.savedBrain; this.brainLabel = 'Saved brain'; this.warnAbout(a.savedBrain!, a); }
     else if ((source === 'champion' || source === 'auto') && fits(champ)) { g = champ; this.brainLabel = 'Training champion'; }
     else if (!outs.length) this.brainLabel = 'Timeline only';
-    else if ((source === 'default' || source === 'auto') && outs.some(x => x.formula)) this.brainLabel = 'Script';
+    else if (source !== 'random' && outs.some(x => x.formula)) this.brainLabel = 'Script';
     else if (source === 'default' || (source === 'auto' && outs.some(x => x.defaultValue))) this.brainLabel = 'Default outputs';
     else { g = createMLP(shape.inputs, shape.outputs, shape.hidden, shape.activation, rng(p.training.seed)); this.brainLabel = 'Random (untrained) brain'; if (source !== 'random' && source !== 'auto') toast('No compatible trained brain yet; using a random brain.', 'info'); }
     try {
@@ -156,7 +158,7 @@ export class SimController {
   }
   restart() {
     if (this.kind === 'watch') this.replay(this.nextWatchProvider?.() ?? this.items); // the newest there is, also when training has ended
-    else if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : this.brainLabel === 'Default outputs' || this.brainLabel === 'Script' ? 'default' : 'random');
+    else if (this.kind === 'preview') this.preview(this.brainLabel === 'Manual control' ? 'manual' : this.brainLabel === 'Saved brain' ? 'saved' : this.brainLabel === 'Training champion' ? 'champion' : ['Default outputs', 'Script'].includes(this.brainLabel) ? 'default' : 'random');
   }
   togglePause() {
     if (this.paused && !this.lookingBack && this.sims.every(s => s.done)) this.restart(); // at the end there is nothing left to go on with
@@ -173,7 +175,7 @@ export class SimController {
 
   private advance() {
     let alive = false;
-    this.sims.forEach((s, i) => { if (!s.done) { s.step(); alive = true; if (i === 0) { this.handleEvents(s.events); this.emitExhaust(s); if (this.single) this.record(); } } });
+    this.sims.forEach((s, i) => { if (!s.done) { s.step(); alive = true; if (i === 0) { this.handleEvents(s.events); for (const x of [s, ...s.others]) this.emitExhaust(x); if (this.single) this.record(); } } });
     return alive;
   }
 
@@ -281,21 +283,34 @@ export class SimController {
     this.vp.particles.update(this.paused ? 0 : dt * Math.min(this.speed, 4), sources);
     this.vp.exhaust.maxTotal = store.prefs.maxParticles;
     this.vp.exhaust.update(this.paused ? 0 : dt * Math.min(this.speed, 4), new Map());
+    this.drawAir(dt);
     return !this.paused && (this.particlePreview || this.vp.particles.total + this.vp.exhaust.total > 0);
+  }
+
+  /** The air at the moment on show, also when that is an earlier one: it only depends on the place and the time. */
+  private drawAir(dt: number) {
+    const s = this.primary, now = this.tape.shown, air = this.vp.overlays.particles && s?.air;
+    this.vp.air.update(this.paused || store.reducedMotion ? 0 : dt * Math.min(this.speed, 4), air || null, now?.root ?? s?.rootPos() ?? [0, 0, 0], now?.t ?? s?.t ?? 0, store.prefs.maxParticles);
   }
 
   private exhaustDefs = new Map<string, SceneObject>(); private exhaustAcc = new Map<string, number>();
   private clearExhaust() { this.exhaustDefs.clear(); this.exhaustAcc.clear(); this.vp.exhaust.sync([]); }
 
-  /** One flame per thrust action of the main agent: out of its body against the push, denser and faster the harder it pushes. */
+  /** One flame per thrust action of an agent: out of its body against the push, denser and faster the harder it pushes. Its size goes with
+   *  its force, compared with the weight of the agent. */
   private emitExhaust(s: Sim) {
     if (!this.vp.overlays.particles) return;
     for (const t of s.thrusts) {
       const mag = Math.min(2, Math.abs(t.u)); if (mag < 0.02) continue;
       let def = this.exhaustDefs.get(t.actionId);
-      if (!def) { def = newEmitter(); def.id = t.actionId; Object.assign(def.emitter!, PARTICLE_PRESETS.fire, EXHAUST); this.exhaustDefs.set(t.actionId, def); this.vp.exhaust.sync([...this.exhaustDefs.values()]); }
+      if (!def) {
+        const act = s.agent.actions.find(a => a.id === t.actionId)!, weight = 9.81 * [...s.bodies.values()].reduce((sum, b) => sum + b.mass(), 0);
+        const size = Math.sqrt(clamp((act.maxForce ?? weight) / weight, 0.1, 4));
+        def = newEmitter(); def.id = t.actionId; Object.assign(def.emitter!, PARTICLE_PRESETS.fire, EXHAUST, { size: EXHAUST.size * size, sizeEnd: EXHAUST.sizeEnd * size }, act.reaction ? DOWNWASH : {});
+        this.exhaustDefs.set(t.actionId, def); this.vp.exhaust.sync([...this.exhaustDefs.values()]);
+      }
       const e = def.emitter!, k = t.u > 0 ? -1 : 1; // exhaust leaves against the push
-      e.direction = [t.dir[0] * k, t.dir[1] * k, t.dir[2] * k]; e.speed = EXHAUST.speed * (0.5 + mag / 2);
+      e.direction = [t.dir[0] * k, t.dir[1] * k, t.dir[2] * k]; e.speed = EXHAUST.speed * (e.size / EXHAUST.size) * (0.5 + mag / 2);
       const n = (this.exhaustAcc.get(t.actionId) ?? 0) + EXHAUST.rate * mag * s.dt, whole = Math.floor(n);
       this.exhaustAcc.set(t.actionId, n - whole);
       // from the thruster's mount, else from the body's surface on the exhaust side
