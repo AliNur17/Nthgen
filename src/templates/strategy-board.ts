@@ -42,17 +42,17 @@ function tank(): AgentDef {
     a.parts.push(Object.assign(newPart(w.id, 'cylinder', [0.22, 0.13, 0.22], [0, 0, 0], '#4a525e'), { name: `${w.name} tire`, rotation: [90, 0, 0] as Vec3, friction: 1.6 }));
     return w.id;
   }));
-  a.actions = tracks.map((ids, i) => Object.assign(newAction('jointSpeed', ids, i ? 'Right track' : 'Left track'), { scale: 1.7, track: true }));
+  a.actions = tracks.map((ids, i) => Object.assign(newAction('jointSpeed', ids, i ? 'Right track' : 'Left track'), { scale: 2, track: true }));
   a.failure.maxTilt = 60; a.brain.hidden = [8];
   return a;
 }
 
 export const strategyBoard: TemplateInfo = {
-  id: 'strategy-board', name: 'Strategy board', difficulty: 'Advanced', learns: 'To reach the opposing king with a tank that takes pieces with its front and must not be touched elsewhere.',
+  id: 'strategy-board', name: 'Strategy board', difficulty: 'Advanced', learns: 'To reach the opposing king with a tank that takes pieces with its front and guards its sides.',
   controls: '2 actions: left and right track speed.', firstChanges: ['Make a piece worth more', 'Change the formula of a guard', 'Give the king another guard'],
   build: n => {
     const p = base(n, 'strategy-board'), a = tank(); p.agents.push(a);
-    p.meta.description = 'A tank plays against pieces that answer its moves. What its yellow front touches is taken, and the king wins the game. An opponent that touches it anywhere else wins instead. Worth: pawns 1, bishop and knight 3, rooks 5, king 20. Opponents pay that when they are taken, and the tank’s own pieces cost it. What is hard: two guards wait beside the king until the tank is close, the knight circles in from the side, and meanwhile the rook goes for the tank’s own pieces.';
+    p.meta.description = 'A tank plays against pieces that answer its moves. What its yellow front touches is taken, and the king wins the game. An opponent that touches it anywhere else wins instead. Worth: pawns 1, bishop and knight 3, rooks 5, king 20. Opponents pay that when they are taken, and the tank’s own pieces cost it. What is hard: two guards wait beside the king until the tank is close, the bishop circles around him, the knight comes in from the side, and meanwhile the rook goes for the tank’s own pieces.';
     const board = newPrimitive('cube', [0, TOP / 2, 0], [8, TOP, 8]); board.name = 'Board'; board.material.color = '#d8c7a3'; board.physics.friction = 0.4;
     const dark = newPrimitive('plane', [0, TOP + 0.004, 0], [2, 1, 2]); dark.name = 'Dark squares'; dark.material.color = '#80603f'; Object.assign(dark.physics, { body: 'none', collider: 'none' });
     // a plane, subdivided three times, without every other face
@@ -69,19 +69,20 @@ export const strategyBoard: TemplateInfo = {
     for (const s of [1, -1]) moves(piece(p, 'pawn', s > 0 ? 'Left guard' : 'Right guard', [1.5, 0.5 + s], 1, theirs, 0.3, red), { Tank: a.id }, '2 * step(1.4 - Tank_dist)', 'Tank_dirZ');
     moves(piece(p, 'knight', 'Knight', [1.5, 3.5], 3, theirs, 0.2, red), { Tank: a.id }, '1.1', 'Tank_dirZ - 0.7 * step(Tank_dist - 1.2)');
     const rook = piece(p, 'rook', 'Rook', [2.5, -2.5], 5, theirs, 0.4, red);
-    moves(rook, { Prey: `team:${OWN}`, Tank: a.id }, '1', 'Prey_dirZ + step(Prey_dist - 9.9) * Tank_dirZ');
+    moves(rook, { Prey: `team:${OWN}`, Tank: a.id }, '1.3', 'Prey_dirZ + step(Prey_dist - 9.9) * Tank_dirZ');
+    moves(piece(p, 'bishop', 'Bishop', [3.5, 0.5], 3, theirs, 0.2, red), { King: king.id }, '1', 'King_dirZ - 0.8 * step(1.3 - King_dist)');
     moves(king, { Tank: a.id }, '0.5 * step(2 - Tank_dist)', '-Tank_dirZ');
 
     a.sensors = ([['King', king.id], ['Nearest opponent', `team:${THEIRS}`], ['Rook', rook.id]] as const).map(([name, targetId]) => Object.assign(newSensor('targetDistance', name), { targetId, range: 8 }));
     const front = a.joints[1].id, win = { ends: 'success' as const }, loss = { ends: 'failure' as const };
     p.rewards = [ // in this order: what the front touches is taken before it can harm the tank
-      Object.assign(newReward('targetDistance', 1, 'Approach the king'), { targetId: king.id }),
+      Object.assign(newReward('targetDistance', 2, 'Approach the king'), { targetId: king.id }),
       Object.assign(newReward('contact', 1, 'King reached'), { jointId: front, targetId: king.id, ...win }),
       Object.assign(newReward('contact', 1, 'Pieces taken'), { jointId: front, targetId: `team:${THEIRS}`, take: true }),
       Object.assign(newReward('contact', -1, 'Pieces lost'), { jointId: `team:${THEIRS}`, targetId: `team:${OWN}`, take: true }),
       Object.assign(newReward('contact', -5, 'Tank lost'), { jointId: `team:${THEIRS}`, targetId: a.id, ...loss }),
     ];
-    Object.assign(p.training, { agentId: a.id, episodeSeconds: 18, randomizeSpawn: true, attempts: 3, generations: 60 });
+    Object.assign(p.training, { agentId: a.id, episodeSeconds: 15, randomizeSpawn: true, attempts: 2, generations: 60 });
     p.settings.physicsHz = 30; p.settings.solverIterations = 1;
     p.editor.camera = { p: [-6.2, 5, 5.4], target: [0, 0, 0.3] };
     return p;
