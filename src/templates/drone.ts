@@ -1,4 +1,6 @@
 // A quadcopter that has to fly a straight course through moving air. Where that is, and what the air is like, comes from the caller.
+// What is hard: nothing keeps it upright but its four rotors, and a random brain tips over within half a second; each gust must be met by leaning
+// into it, and leaning costs lift. A brain without hidden neurons can do it. The sensor ranges fit the course, so that no weight has to be large.
 import type { AgentDef, AirProps, PrimitiveKind, Project, SceneObject, Vec3 } from '../model/types';
 import { newAction, newAgent, newPart, newPrimitive, newReward, newSensor, newZone } from '../model/defaults';
 import { primitiveMesh } from '../geometry/MeshData';
@@ -8,10 +10,9 @@ import { base, J } from './helpers';
 export const FLIGHT = 3, COURSE = 22;
 
 /** A solid thing beside the course; `decor` is only to be looked at. */
-export function block(name: string, kind: PrimitiveKind, p: Vec3, size: Vec3, color: string, o: { turn?: Vec3; seed?: number; decor?: boolean } = {}): SceneObject {
+export function block(name: string, kind: PrimitiveKind, p: Vec3, size: Vec3, color: string, o: { seed?: number; decor?: boolean } = {}): SceneObject {
   const b = newPrimitive(kind, p); b.name = name; b.collection = 'Surroundings'; b.material.color = color;
   b.primitive = { ...b.primitive!, size, ...(o.seed ? { seed: o.seed } : {}) }; b.mesh = primitiveMesh(b.primitive);
-  if (o.turn) b.transform.r = o.turn;
   if (o.decor) b.physics.body = 'none';
   return b;
 }
@@ -58,7 +59,7 @@ export function droneCourse(name: string, template: string, air: AirProps, scene
     Object.assign(newReward('formula', -0.5, 'Off the middle'), { formula: `z*z + (y - ${FLIGHT})*(y - ${FLIGHT})` }),
     newReward('stability', 0.2, 'Calm flight'),
   ];
-  p.training = { ...p.training, agentId: a.id, episodeSeconds: 15, algorithm: 'es', populationSize: 64, attempts: 3, randomizeSpawn: true, generations: 200 };
-  p.editor.camera = { p: [-3.4, 4.2, 1.6], target: [1, 2.9, 0] }; // in the street, behind the start
+  p.training = { ...p.training, agentId: a.id, episodeSeconds: 15, algorithm: 'es', populationSize: 64, attempts: 3, randomizeSpawn: true, generations: 172 };
+  p.editor.camera = { p: [-2.2, 3.7, 1.1], target: [0.4, 2.9, 0] }; // in the street, behind the start
   return p;
 }
