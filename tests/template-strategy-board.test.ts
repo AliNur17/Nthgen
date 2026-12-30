@@ -12,7 +12,7 @@ const clamp = (x: number) => Math.max(-1, Math.min(1, x)), named = (p: Project, 
 /** Both tracks for a target in a direction seen from the tank: x ahead, z to the right. */
 const towards = (x: number, z: number) => { const turn = x < 0 ? Math.sign(z || 1) : clamp(2.5 * z), ahead = Math.max(0, x) ** 2; return [clamp(ahead + turn), clamp(ahead - turn)]; };
 type Driver = (sensors: number[]) => number[];
-const still: Driver = () => [0, 0], ahead: Driver = () => [1, 1], straight: Driver = s => towards(s[1], s[2]), careful: Driver = s => (s[3] < 2 / 8 ? towards(s[4], s[5]) : straight(s));
+const still: Driver = () => [0, 0], ahead: Driver = () => [1, 1], straight: Driver = s => towards(s[1], s[2]), careful: Driver = s => (s[3] < 1.8 / 8 ? towards(s[4], s[5]) : s[6] < 1 ? towards(s[7], s[8]) : straight(s)); // who is close, then the rook, then the king
 
 function game(p: Project, drive: Driver, seed: number, jitter = spawnJitter(p.agents[0], p.training)) {
   const s = new Sim(p, null, null, { seed, jitter });
@@ -42,7 +42,7 @@ describe('the strategy board', () => {
   });
 
   it('pays the worth of what the front takes, and costs the worth of what the others take', () => {
-    for (const [name, worth] of [['Left guard', 1], ['Knight', 3], ['Rook', 5]] as const) {
+    for (const [name, worth] of [['Left guard', 1], ['Knight', 3], ['Bishop', 3], ['Rook', 5]] as const) {
       const p = only(name, 'King'); at(named(p, name), p, 1, 0); const r = game(p, ahead, 1, 0);
       expect(r.gone).toEqual([name]); expect(r.pays['Pieces taken']).toBe(worth); expect(r.how).toBe('Timed out');
     }
@@ -55,7 +55,7 @@ describe('the strategy board', () => {
     const a = start(1), b = start(2); expect(start(1)).toEqual(a); a.forEach((x, i) => expect(Math.hypot(x[0] - b[i][0], x[2] - b[i][2])).toBeGreaterThan(0.01));
   });
 
-  it('is not won by standing still, and hardly by driving at the king, but by facing who comes near', () => {
+  it('is not won by standing still, and hardly by driving at the king, but by facing who comes near and stopping the rook', () => {
     const won = (d: Driver, n = 12) => games(d, n).filter(r => r.won).length;
     expect(won(still, 4)).toBe(0); expect(won(straight)).toBeLessThanOrEqual(5); expect(won(careful)).toBeGreaterThanOrEqual(9);
   }, 60000);

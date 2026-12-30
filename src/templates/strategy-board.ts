@@ -49,7 +49,7 @@ function tank(): AgentDef {
 
 export const strategyBoard: TemplateInfo = {
   id: 'strategy-board', name: 'Strategy board', difficulty: 'Advanced', learns: 'To reach the opposing king with a tank that takes pieces with its front and guards its sides.',
-  controls: '2 actions: left and right track speed.', firstChanges: ['Make a piece worth more', 'Change the formula of a guard', 'Give the king another guard'],
+  controls: '2 actions: left and right track speed.', firstChanges: ['Make a piece worth more', 'Change the script of a guard', 'Give the king another guard'],
   build: n => {
     const p = base(n, 'strategy-board'), a = tank(); p.agents.push(a);
     p.meta.description = 'A tank plays against pieces that answer its moves. What its yellow front touches is taken, and the king wins the game. An opponent that touches it anywhere else wins instead. Worth: pawns 1, bishop and knight 3, rooks 5, king 20. Opponents pay that when they are taken, and the tank’s own pieces cost it. What is hard: two guards wait beside the king until the tank is close, the bishop circles around him, the knight comes in from the side, and meanwhile the rook goes for the tank’s own pieces.';
@@ -82,7 +82,7 @@ export const strategyBoard: TemplateInfo = {
       Object.assign(newReward('contact', -1, 'Pieces lost'), { jointId: `team:${THEIRS}`, targetId: `team:${OWN}`, take: true }),
       Object.assign(newReward('contact', -5, 'Tank lost'), { jointId: `team:${THEIRS}`, targetId: a.id, ...loss }),
     ];
-    Object.assign(p.training, { agentId: a.id, episodeSeconds: 15, randomizeSpawn: true, attempts: 2, generations: 60 });
+    Object.assign(p.training, { agentId: a.id, episodeSeconds: 15, randomizeSpawn: true, attempts: 5, generations: 50 });
     p.settings.physicsHz = 30; p.settings.solverIterations = 1;
     p.editor.camera = { p: [-6.2, 5, 5.4], target: [0, 0, 0.3] };
     return p;
