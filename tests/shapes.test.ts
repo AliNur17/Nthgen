@@ -9,7 +9,7 @@ import { initPhysics, Sim } from '../src/physics/Sim';
 import { templateById } from '../src/templates/templates';
 
 beforeAll(initPhysics);
-const KINDS: PrimitiveKind[] = ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox', 'ramp', 'stairs', 'terrain', 'rock', 'gap'], COLLIDERS: ColliderType[] = ['auto', 'box', 'sphere', 'convex', 'mesh'];
+const KINDS: PrimitiveKind[] = ['cube', 'sphere', 'cylinder', 'cone', 'capsule', 'plane', 'roundedBox', 'ramp', 'stairs', 'terrain', 'rock', 'gap', 'curve', 'letterN'], COLLIDERS: ColliderType[] = ['auto', 'box', 'sphere', 'convex', 'mesh'];
 
 describe('objects without a volume', () => {
   it('either run or are named in the message', () => {

@@ -18,7 +18,7 @@ export interface Issue { level: 'error' | 'warn'; text: string; fix?: { label: s
 const NEEDS_JOINT = ['jointTarget', 'jointTorque', 'jointSpeed', 'flap', 'extend', 'retract'];
 /** What a rule or sensor measures; without any such zone it stays at nothing. */
 const NEEDS_ZONE: Partial<Record<RewardType | SensorType, { roles: ZoneRole[]; none: string }>> = {
-  goalEnter: { roles: ['goal', 'finish'], none: 'goal zone' }, targetDistance: { roles: ['goal', 'finish'], none: 'target chosen and no goal zone' }, relativePosition: { roles: ['goal', 'finish'], none: 'target chosen and no goal zone' }, completionTime: { roles: ['goal', 'finish', 'path'], none: 'goal zone or path' },
+  goalEnter: { roles: ['goal', 'finish'], none: 'goal zone' }, targetDistance: { roles: ['goal', 'finish'], none: 'target chosen and no goal zone' }, relativePosition: { roles: ['goal', 'finish'], none: 'target chosen and no goal zone' }, relativeRotation: { roles: ['goal', 'finish'], none: 'target chosen and no goal zone' }, completionTime: { roles: ['goal', 'finish', 'path'], none: 'goal zone or path' },
   hazardTouch: { roles: ['hazard'], none: 'hazard zone' }, boundaryLeave: { roles: ['boundary'], none: 'boundary zone' }, boundaryProximity: { roles: ['boundary'], none: 'boundary zone' }, pathProgress: { roles: ['path'], none: 'path' },
 };
 const FAST = 25; // m/s, the average of a fast car or drone; whatever needs more than this is out of reach
@@ -285,7 +285,7 @@ export function setupIssues(p: Project, a: AgentDef | null, use: Use = 'preview'
   }
   for (const [what, x] of [...p.rewards.map(r => ['rule', r] as const), ...a.sensors.map(s => ['sensor', s] as const)]) {
     const need = x.enabled && NEEDS_ZONE[x.type]; if (!need) continue;
-    const aims = x.type === 'targetDistance' || x.type === 'relativePosition', target = x.type === 'pathProgress' ? findObject(p, x.targetId) : null;
+    const aims = x.type === 'targetDistance' || x.type === 'relativePosition' || x.type === 'relativeRotation', target = x.type === 'pathProgress' ? findObject(p, x.targetId) : null;
     if ((aims && refName(p, x.targetId)) || (x.type === 'completionTime' && winningRules(p).length)) continue;
     if (!zones.some(o => need.roles.includes(o.zone!.role) && (!target || o === target))) add(false, `The ${what} “${x.name}” ${what === 'rule' ? 'can never pay' : 'has nothing to measure'}, because there is no ${need.none}.`, what === 'rule' ? { label: 'Turn the rule off', run: () => { x.enabled = false; } } : undefined);
   }

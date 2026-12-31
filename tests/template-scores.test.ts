@@ -21,7 +21,7 @@ it('every template scores as recorded', () => {
     now[t.id] = [1, 2, 3].map(seed => +evaluate(p, null, createMLP(s.inputs, s.outputs, s.hidden, s.activation, rng(seed)), seed, 0).fitness.toFixed(4));
   }
   const recorded: Record<string, number[]> = scores;
-  expect(Object.keys(now)).toEqual(Object.keys(recorded));
+  expect(Object.keys(now), `Scores now: ${JSON.stringify(now)}`).toEqual(Object.keys(recorded));
   // short runs and some room, so that another version of Node cannot fail this by a rounding difference
   const off = Object.keys(now).filter(id => now[id].some((x, i) => Math.abs(x - recorded[id][i]) > 0.02 * (1 + Math.abs(recorded[id][i]))));
   expect(off, `Scores now: ${JSON.stringify(now)}`).toEqual([]);

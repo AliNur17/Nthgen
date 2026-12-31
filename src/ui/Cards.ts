@@ -33,6 +33,9 @@ export const SENSOR_HELP: Record<SensorDef['type'], string> = {
   angularVelocity: 'How fast the body turns about its own x, y and z axes, divided by Range (rad/s).',
   relativePosition: 'Where the target is, seen from the body: along its own x, y and z axes, divided by Range. All 0 when there is no target.',
   touch: 'Whether the body touches the target (1) or not (0). Without a target, anything counts.',
+  relativeRotation: 'How the target is turned, seen from the body: which way the target’s up (Y) and its front (X) point along the body’s own axes.',
+  propellant: 'How much propellant is left in all thrusters that have a limit: 1 full, 0 empty.',
+  damage: 'How badly the agent is damaged: 0 whole, 1 wrecked. Toughness is set under Failure conditions.',
   airflow: 'The air that streams past the body, wind and its own motion together, along its own x, y and z axes, divided by Range (m/s).',
 };
 export const ACTION_HELP: Record<ActionDef['type'], string> = {
@@ -46,6 +49,7 @@ export const ACTION_HELP: Record<ActionDef['type'], string> = {
   extend: 'Positive output moves the joint(s) toward their maximum angle.',
   retract: 'Positive output moves the joint(s) toward their minimum angle.',
   thrust: 'Pushes one body along one of its own axes: a rocket, a rotor or a fan. The brain sets how hard, up to Max force. Works on any body, even with stiff joints: the push moves the rest of the model through its joints. Output below zero pushes the other way (set Min to 0 for one-way).',
+  suction: 'A fan under a body that pulls it toward the surface below (its own −Y side), so that wheels grip walls and ceilings. The brain sets how hard, up to Max force. Farther than Reach from a surface it does nothing.',
   particleEvent: 'Fires a particle burst on the chosen emitter when the output rises above 0.5.',
   custom: 'A spare brain output that is recorded but does not move anything.',
 };
@@ -118,7 +122,7 @@ export function sensorCard(a: AgentDef, s: SensorDef, open: boolean, onOpen: () 
     textField('Name', s.name, v => upd('Rename sensor', () => renameIn(a, () => { s.name = v; })), { required: true }),
     selectField('Type', s.type, Object.keys(SENSOR_HELP).map(k => [k, prettyType(k)] as [SensorDef['type'], string]), v => upd('Change sensor type', () => { s.type = v; if (v === 'raycast') { s.range = 6; s.angle = 90; s.resolution = 5; } if (v === 'clock') s.range = 1; if (['angularVelocity', 'relativePosition', 'airflow'].includes(v)) s.range = newSensor(v).range; if (v === 'targetDistance' || v === 'objectProximity') s.height = true; }, a)),
     selectField('Origin', s.jointId ?? '', jointOptions(a, ['jointAngle', 'jointVelocity'].includes(s.type) ? 'All controllable joints' : s.type === 'groundContact' ? 'All feet (leaf joints)' : s.type === 'touch' ? 'Any body' : 'Root body'), v => upd('Sensor origin', () => { s.jointId = v || null; }, a), { help: 'The body this sensor is mounted on.' }),
-    ['targetDistance', 'objectProximity', 'relativePosition', 'touch'].includes(s.type) ? selectField('Target', s.targetId ?? '', targetOptions(s.targetId, s.type === 'touch' ? 'Anything' : s.type === 'objectProximity' ? 'Nearest object' : 'Nearest goal', a), v => upd('Sensor target', () => { s.targetId = v || null; })) : null,
+    ['targetDistance', 'objectProximity', 'relativePosition', 'relativeRotation', 'touch'].includes(s.type) ? selectField('Target', s.targetId ?? '', targetOptions(s.targetId, s.type === 'touch' ? 'Anything' : s.type === 'objectProximity' ? 'Nearest object' : 'Nearest goal', a), v => upd('Sensor target', () => { s.targetId = v || null; })) : null,
     ['targetDistance', 'objectProximity'].includes(s.type) ? heightField(s) : null,
     s.type === 'velocity' ? checkField('Body’s own axes', !!s.local, v => upd('Sensor axes', () => { if (v) s.local = true; else delete s.local; }), { help: 'Measure forward, up and sideways as the body sees it, so that the reading does not depend on where it faces. Range then says which speed reads 1. Off: along the axes of the world, where 5 m/s reads 1.' }) : null,
     s.type === 'raycast' ? vecField('Direction', s.direction, v => upd('Ray direction', () => { if (!v.some(Boolean)) throw new Error('The ray direction cannot be zero.'); s.direction = v; }), { help: 'Center ray direction in the body’s frame (+X is forward).' }) : null,
@@ -137,20 +141,24 @@ export function sensorCard(a: AgentDef, s: SensorDef, open: boolean, onOpen: () 
 export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () => void) {
   const jointNames = x.jointIds.map(id => a.joints.find(j => j.id === id)?.name).filter(Boolean).join(', ');
   const needsJoints = ['jointTarget', 'jointTorque', 'jointSpeed', 'flap', 'extend', 'retract'].includes(x.type);
+  const fixed = x.type === 'thrust' || x.type === 'suction'; // sits on one body
   const card = h('div', { 'data-key': x.id, class: 'card' + (store.isSelected('action', x.id) ? ' sel' : '') + (x.enabled ? '' : ' disabled-card') },
-    head(x.name, needsJoints ? (jointNames === x.name ? '' : jointNames || 'no joint!') : x.type === 'thrust' ? `Thruster · ${(a.joints.find(j => j.id === x.jointIds[0]) ?? a.joints.find(j => !j.parentId))?.name ?? 'root'}` : prettyType(x.type), x.enabled, v => upd('Toggle action', () => { x.enabled = v; }, a), () => upd('Delete action', () => { a.actions = a.actions.filter(y => y !== x); }, a), open, onOpen));
+    head(x.name, needsJoints ? (jointNames === x.name ? '' : jointNames || 'no joint!') : fixed ? `${prettyType(x.type)} · ${(a.joints.find(j => j.id === x.jointIds[0]) ?? a.joints.find(j => !j.parentId))?.name ?? 'root'}` : prettyType(x.type), x.enabled, v => upd('Toggle action', () => { x.enabled = v; }, a), () => upd('Delete action', () => { a.actions = a.actions.filter(y => y !== x); }, a), open, onOpen));
   if (!open) return card;
   const jointPicker = h('div', { class: 'btn-row', style: 'margin:4px 0' }, a.joints.filter(j => j.parentId && j.controlMode !== 'stiff').map(j => h('button', { class: 'btn small' + (x.jointIds.includes(j.id) ? ' on' : ''), 'aria-pressed': String(x.jointIds.includes(j.id)), onclick: () => upd('Action joints', () => { x.jointIds = x.jointIds.includes(j.id) ? x.jointIds.filter(k => k !== j.id) : [...x.jointIds, j.id]; }) }, j.name)));
   card.append(h('div', { class: 'card-body' }, h('div', { class: 'explain' }, ACTION_HELP[x.type]),
     textField('Name', x.name, v => upd('Rename action', () => renameIn(a, () => { x.name = v; })), { required: true }),
-    selectField('Type', x.type, Object.keys(ACTION_HELP).map(k => [k, prettyType(k)] as [ActionDef['type'], string]), v => upd('Change action type', () => { x.type = v; })),
+    selectField('Type', x.type, Object.keys(ACTION_HELP).map(k => [k, prettyType(k)] as [ActionDef['type'], string]), v => upd('Change action type', () => { if (v === 'suction' && x.min === -1) x.min = 0; x.type = v; })),
     needsJoints ? h('div', {}, h('span', { class: 'field-label' }, 'Target joints'), jointPicker, !x.jointIds.length ? note('Pick at least one joint for this action to move anything.', 'warn') : null) : null,
     needsJoints && x.jointIds.some(id => a.joints.find(j => j.id === id)?.kind === 'ball') ? selectField('Ball axis', String(x.dof), [['0', 'X'], ['1', 'Y'], ['2', 'Z']], v => upd('Action axis', () => { x.dof = +v; }, a), { help: 'Which of the ball joint’s three axes this action moves. Hinges and sliders ignore it.' }) : null,
     x.type === 'jointSpeed' ? checkField('Draw a belt', !!x.track, v => upd('Draw a belt', () => { if (v) x.track = true; else delete x.track; }), { help: 'Shows a belt around the wheels this action drives, like the track of a tank. It changes nothing in the simulation.' }) : null,
-    x.type === 'thrust' ? selectField('Body', x.jointIds[0] ?? a.joints.find(j => !j.parentId)?.id ?? '', a.joints.map(j => [j.id, j.name + (j.parentId ? (j.controlMode === 'stiff' ? ' (stiff)' : '') : ' (root)')] as [string, string]), v => upd('Thrust body', () => { x.jointIds = [v]; delete x.mount; }, a), { help: 'The body the thruster is fixed to.' }) : null,
+    fixed ? selectField('Body', x.jointIds[0] ?? a.joints.find(j => !j.parentId)?.id ?? '', a.joints.map(j => [j.id, j.name + (j.parentId ? (j.controlMode === 'stiff' ? ' (stiff)' : '') : ' (root)')] as [string, string]), v => upd('Action body', () => { x.jointIds = [v]; delete x.mount; }, a), { help: 'The body it is fixed to.' }) : null,
     x.type === 'thrust' ? selectField('Direction', String(x.dof), [['0', 'Body’s X (forward)'], ['1', 'Body’s Y (up)'], ['2', 'Body’s Z (side)']], v => upd('Thrust direction', () => { x.dof = +v; }, a), { help: 'Fixed to the body, so the push turns with it.' }) : null,
     x.type === 'thrust' ? thrustMount(a, x) : null,
-    x.type === 'thrust' ? numField('Max force', x.maxForce ?? 0, v => upd('Thruster force', () => { if (v) x.maxForce = v; else delete x.maxForce; }), { min: 0, step: 1, unit: 'N', help: 'The push at an output of 1. 0: the weight of the whole agent.' }) : null,
+    x.type === 'suction' ? vecField('Mount', x.mount ?? [0, 0, 0], v => upd('Fan mount', () => { if (v.some(Boolean)) x.mount = v; else delete x.mount; }), { step: 0.05, help: 'Where the fan sits, in the body’s own coordinates (meters from its joint node).' }) : null,
+    x.type === 'suction' ? numField('Reach', x.reach ?? 0.4, v => upd('Fan reach', () => { x.reach = v; }), { min: 0.01, step: 0.05, unit: 'm', help: 'Up to half this distance from the surface the pull is full; then it fades and ends here.' }) : null,
+    fixed ? numField('Max force', x.maxForce ?? 0, v => upd('Maximum force', () => { if (v) x.maxForce = v; else delete x.maxForce; }), { min: 0, step: 1, unit: 'N', help: 'The push at an output of 1. 0: the weight of the whole agent.' }) : null,
+    x.type === 'thrust' ? numField('Propellant', x.propellant ?? 0, v => upd('Propellant', () => { if (v) x.propellant = v; else delete x.propellant; }), { min: 0, step: 10, unit: 'N·s', help: 'What its tank holds: 100 N·s push with 100 N for one second, or with 50 N for two. Then it is empty. 0: endless.' }) : null,
     x.type === 'thrust' ? numField('Reaction', x.reaction ?? 0, v => upd('Thruster reaction', () => { if (v) x.reaction = v; else delete x.reaction; }), { step: 0.01, unit: 'N·m/N', help: 'A spinning rotor turns its body the other way. This is that twist for each newton of push; the sign says which way. 0: none.' }) : null,
     x.type === 'particleEvent' ? selectField('Emitter', x.targetId ?? '', [['', '— choose —'], ...store.project.objects.filter(o => o.type === 'emitter').map(o => [o.id, o.name] as [string, string])], v => upd('Action emitter', () => { x.targetId = v || null; })) : null,
     numField('Min', x.min, v => upd('Action range', () => { x.min = v; }), { step: 0.1, help: 'Output −1 maps to this value.' }),
@@ -158,6 +166,7 @@ export function actionCard(a: AgentDef, x: ActionDef, open: boolean, onOpen: () 
     x.min > x.max ? note('The minimum is above the maximum, so this action works backwards.', 'warn') : null,
     numField('Default', x.defaultValue, v => upd('Action default', () => { x.defaultValue = v; }), { min: -1, max: 1, step: 0.1, help: 'The output in a preview without a brain, and where its slider starts in a manual test: −1 gives Min, +1 gives Max. While every default is 0, a preview without a trained brain uses a random one.' }),
     numField('Scale', x.scale, v => upd('Action scale', () => { x.scale = v; }), { step: 0.1, help: 'Multiplies the mapped value.' }),
+    numField('Dead zone', x.deadZone ?? 0, v => upd('Dead zone', () => { if (v) x.deadZone = v; else delete x.deadZone; }), { min: 0, max: 0.9, step: 0.05, help: 'An output of the brain this near to 0 counts as 0, like a valve that needs a clear command to open. 0: every little output acts.' }),
     numField('Smoothing', x.smoothing, v => upd('Action smoothing', () => { x.smoothing = v; }), { min: 0, max: 0.95, step: 0.05, help: '0 = instant. Higher values filter jittery outputs.' }),
     checkField('Invert', x.invert, v => upd('Action invert', () => { x.invert = v; })),
     textField('Script', x.formula ?? '', v => upd('Action script', () => { if (v.trim()) { compileExpr(v, SCRIPT_NAMES(a)); x.formula = v; } else delete x.formula; }), { placeholder: 'e.g. sin(6 * t)', help: 'A formula that gives the output, −1 to 1, when no brain drives the agent: in a preview without a brain, or when it joins the runs of others with its script.' }),

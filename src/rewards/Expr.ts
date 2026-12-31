@@ -63,5 +63,7 @@ export const RULE_VARS: Record<string, string> = {
   held: '1 while two or more bodies of the agent touch the target and nothing else does', lift: 'meters the target has risen since the start',
   targetHeight: 'height of the middle of the target', targetSpeed: 'speed of the target in m/s', spin: 'how fast the measured body turns, in rad/s',
   turnX: 'full turns the measured body has made about its own X axis since the start', turnY: 'the same about its Y axis', turnZ: 'the same about its Z axis',
+  targetUpright: 'how upright the target stands, 1 to -1 (0 = on its side); of a team, the least upright of them',
+  propellant: 'share of the propellant that is left, 1 to 0 (1 where no thruster has a limit)', damage: 'how badly the agent is damaged: 0 whole, 1 wrecked',
   air: 'seconds since any body of the agent last touched something', airTurnX: 'full turns about its own X axis in that time', airTurnY: 'the same about its Y axis', airTurnZ: 'the same about its Z axis',
 };

@@ -6,7 +6,7 @@ import { primitiveMesh } from '../geometry/MeshData';
 export const uid = (): string => Math.random().toString(36).slice(2, 10);
 
 /** The smallest and largest usable values, for the fields and for the check of stored projects. */
-export const LIMITS = { fps: [1, 240], frame: [0, 100000], population: [2, 1000], episode: [0.5, 3600], physicsHz: [20, 240], solver: [1, 20], workers: [0, 16], attempts: [1, 10], rays: [1, 32], segments: [3, 64], particles: [1, 20000] } as const;
+export const LIMITS = { fps: [1, 240], frame: [0, 100000], population: [2, 1000], episode: [0.5, 3600], physicsHz: [20, 240], solver: [1, 20], workers: [0, 16], attempts: [1, 10], rays: [1, 32], arc: [10, 330], segments: [3, 64], particles: [1, 20000] } as const;
 
 export const defaultPhysics = (body: PhysicsProps['body'] = 'static'): PhysicsProps => ({
   body, collider: 'auto', mass: 1, friction: 0.8, restitution: 0.1, damping: 0.05, layer: 0, mask: 0xffff,
@@ -38,18 +38,18 @@ export function newObject(type: SceneObject['type'], name: string, p: Vec3 = [0,
 }
 
 /** How finely a shape is made unless something else is chosen. */
-export const segmentsOf = (kind: PrimitiveKind) => (kind === 'roundedBox' ? 3 : kind === 'stairs' ? 5 : kind === 'terrain' ? 24 : kind === 'rock' ? 1 : ['cube', 'plane', 'ramp', 'gap'].includes(kind) ? 1 : 16);
+export const segmentsOf = (kind: PrimitiveKind) => (kind === 'roundedBox' ? 3 : kind === 'stairs' ? 5 : kind === 'terrain' ? 24 : kind === 'rock' ? 1 : kind === 'curve' ? 48 : kind === 'letterN' ? 10 : ['cube', 'plane', 'ramp', 'gap'].includes(kind) ? 1 : 16);
 /** Shapes of which there are many: `seed` says which one. */
 export const MAX_SEED = 9999;
 export const hasSeed = (kind: PrimitiveKind) => kind === 'terrain' || kind === 'rock';
-export const SHAPE_NAMES: Record<PrimitiveKind, string> = { cube: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', plane: 'Plane', roundedBox: 'Rounded box', ramp: 'Ramp', stairs: 'Stairs', gap: 'Gap', terrain: 'Rough ground', rock: 'Rock' };
+export const SHAPE_NAMES: Record<PrimitiveKind, string> = { cube: 'Cube', sphere: 'Sphere', cylinder: 'Cylinder', cone: 'Cone', capsule: 'Capsule', plane: 'Plane', roundedBox: 'Rounded box', ramp: 'Ramp', stairs: 'Stairs', gap: 'Gap', terrain: 'Rough ground', rock: 'Rock', curve: 'Curved ramp', letterN: 'Letter n' };
 /** Size of a new shape. Ramps and stairs go up, and a gap is crossed, along +X: the way the agents of the templates walk. */
-const START: Partial<Record<PrimitiveKind, Vec3>> = { plane: [4, 0, 4], ramp: [2, 0.5, 2], stairs: [2, 1, 2], gap: [4.5, 0.5, 2], terrain: [6, 0.4, 6], rock: [0.5, 0.35, 0.5] };
+const START: Partial<Record<PrimitiveKind, Vec3>> = { plane: [4, 0, 4], ramp: [2, 0.5, 2], stairs: [2, 1, 2], gap: [4.5, 0.5, 2], terrain: [6, 0.4, 6], rock: [0.5, 0.35, 0.5], curve: [2.08, 4.16, 2], letterN: [0.8, 1, 0.4] };
 export const startSize = (kind: PrimitiveKind): Vec3 => START[kind] ?? [1, 1, 1];
 
 export function newPrimitive(kind: PrimitiveKind, p: Vec3 = [0, 0.5, 0], size: Vec3 = [1, 1, 1]): SceneObject {
   const o = newObject('mesh', SHAPE_NAMES[kind], p);
-  o.primitive = { kind, size: startSize(kind).map((v, i) => v * size[i]) as Vec3, segments: segmentsOf(kind), ...(kind === 'gap' ? { gap: 0.5 } : {}) };
+  o.primitive = { kind, size: startSize(kind).map((v, i) => v * size[i]) as Vec3, segments: segmentsOf(kind), ...(kind === 'gap' ? { gap: 0.5 } : kind === 'curve' ? { arc: 180 } : {}) };
   o.mesh = primitiveMesh(o.primitive);
   return o;
 }
@@ -130,7 +130,7 @@ export function newSensor(type: SensorDef['type'], name: string = type): SensorD
 }
 
 export function newAction(type: ActionDef['type'], jointIds: string[] = [], name: string = type): ActionDef {
-  return { id: uid(), name, type, jointIds, dof: 0, targetId: null, min: -1, max: 1, defaultValue: 0, scale: 1, smoothing: 0, invert: false, enabled: true };
+  return { id: uid(), name, type, jointIds, dof: 0, targetId: null, min: type === 'suction' ? 0 : -1, max: 1, defaultValue: 0, scale: 1, smoothing: 0, invert: false, enabled: true };
 }
 
 export function newReward(type: RewardRule['type'], value: number, name: string = type): RewardRule {

@@ -122,10 +122,10 @@ export function sensorMarks(sim: Sim, s: SensorDef): Mark[] {
     case 'groundContact': { const js = s.jointId ? [s.jointId] : leafJoints(a).map(j => j.id); return touches(sim, of, js.length ? js : [sim.rootId()]); }
     case 'collision': return bumps(sim, of);
     case 'boundaryProximity': return lineTo(of, p, boundary(sim, p), true, d => `${num(d)} m to the edge`, 'no boundary');
-    case 'timeRemaining': { const left = clamp(1 - sim.t / sim.T, 0, 1); return left > 1e-6 ? arc(of, root, up, [SIZE, 0, 0], 0, left * 2 * Math.PI, { on: true, quiet: true }).map((m, i) => (i ? m : { ...m, text: `${num(sim.T - sim.t, 1)} s left` })) : [{ of, from: root, text: '0.0 s left', quiet: true }]; }
+    case 'timeRemaining': case 'propellant': case 'damage': { const left = clamp(s.type === 'propellant' ? sim.propellantLeft() : s.type === 'damage' ? sim.damage : 1 - sim.t / sim.T, 0, 1); return left > 1e-6 ? arc(of, root, up, [SIZE, 0, 0], 0, left * 2 * Math.PI, { on: true, quiet: true }).map((m, i) => (i ? m : { ...m, text: `${num(sim.T - sim.t, 1)} s left` })) : [{ of, from: root, text: '0.0 s left', quiet: true }]; }
     case 'clock': { const ph = (2 * Math.PI * sim.t) / Math.max(0.05, s.range); return [...arc(of, root, up, [SIZE, 0, 0], 0, 2 * Math.PI, { quiet: true }), { of, from: root, to: at(root, up, [SIZE, 0, 0], ph), arrow: true, on: true, quiet: true, text: `wave ${num(Math.sin(ph))}` }]; }
     case 'angularVelocity': { const w = sim.bodySpin(s.jointId); return v3.len(w) < 0.01 ? [{ of, from: p, text: '0.00 rad/s', quiet: true }] : speed(of, p, w, `${num(v3.len(w))} rad/s`); } // the axis it turns about
-    case 'relativePosition': return lineTo(of, p, sim.targetPoint(s.targetId, p), true, d => `${num(d)} m`, 'no target');
+    case 'relativePosition': case 'relativeRotation': return lineTo(of, p, sim.targetPoint(s.targetId, p), true, d => `${num(d)} m`, 'no target');
     case 'touch': {
       const hit = sim.touching(s.jointId, s.targetId), names = [...new Set(hit.map(c => nameOf(sim, c.on)))];
       return hit.length ? hit.map((c, i) => ({ of, from: c.p, on: true, text: i ? undefined : `touches ${names.join(', ')}` })) : [{ of, from: p, text: 'touches nothing it looks for', quiet: true }];
@@ -212,7 +212,7 @@ export function plannedView(p: Project): PhysicsView {
   for (const o of p.objects) {
     if (o.type !== 'mesh' || !o.mesh || o.physics.body === 'none' || o.physics.collider === 'none' || !isShown(p, o)) continue;
     const { s } = worldTransform(p, o); if (!s.every(k => k && Number.isFinite(k))) continue;
-    try { const cd = Sim.envCollider(o, s); if (cd) add(cd, world.createRigidBody(RAPIER.RigidBodyDesc.fixed()), o.physics.body, o.id); } catch { /* no usable shape */ }
+    try { for (const cd of Sim.envColliders(o, s)) add(cd, world.createRigidBody(RAPIER.RigidBodyDesc.fixed()), o.physics.body, o.id); } catch { /* no usable shape */ }
   }
   for (const a of p.agents) if (a.visible) for (const j of a.joints) {
     const b = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()), parts = a.parts.filter(x => x.jointId === j.id);

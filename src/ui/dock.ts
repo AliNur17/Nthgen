@@ -26,6 +26,8 @@ export const TOOLS: Record<string, ToolInfo> = {
   'add.plane': { icon: 'plane', name: 'Plane', desc: 'A flat surface.', use: '' },
   'add.roundedBox': { icon: 'cube', name: 'Rounded box', desc: 'A box with soft edges.', use: '' },
   'add.ramp': { icon: 'ramp', name: 'Ramp', desc: 'A slope that goes up along X. Set its length and height in Properties.', use: '' },
+  'add.curve': { icon: 'curve', name: 'Curved ramp', desc: 'A plate that bends up along X, as far as upside down. Set its bend in Properties.', use: '' },
+  'add.letterN': { icon: 'letterN', name: 'Letter n', desc: 'A solid small n that stands on its two feet. Things can reach through its arch.', use: '' },
   'add.stairs': { icon: 'stairs', name: 'Stairs', desc: 'Steps that go up along X. Set their number and height in Properties.', use: '' },
   'add.gap': { icon: 'gap', name: 'Gap', desc: 'Two platforms with a gap to jump or step over.', use: '' },
   'add.terrain': { icon: 'terrain', name: 'Rough ground', desc: 'Uneven ground with bumps and hollows. Turn it for a rough slope. Set how fine it is, and which one, in Properties.', use: '' },
@@ -49,7 +51,7 @@ const SELECT: DockEntry = { primary: 'tool.select', items: ['tool.select', 'tool
 const BASE: DockEntry[] = [SELECT, 'tool.move', 'tool.rotate', 'tool.scale'];
 const add = (...items: (string | null)[]): DockEntry => ({ label: 'Add', icon: 'plus', items });
 
-const SHAPES = add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.ramp', 'add.stairs', 'add.gap', 'add.terrain', 'add.rock', null, 'add.obj', 'library.open', null, 'add.groundlight', 'add.spotlight', 'add.light', null, 'add.camera', 'add.emitter', 'add.air');
+const SHAPES = add('add.cube', 'add.sphere', 'add.cylinder', 'add.cone', 'add.capsule', 'add.plane', 'add.roundedBox', null, 'add.ramp', 'add.curve', 'add.stairs', 'add.gap', 'add.terrain', 'add.rock', 'add.letterN', null, 'add.obj', 'library.open', null, 'add.groundlight', 'add.spotlight', 'add.light', null, 'add.camera', 'add.emitter', 'add.air');
 const BODIES = add('add.agent', null, 'add.cube', 'add.sphere', 'add.cylinder', 'add.capsule', null, 'add.obj', 'library.open');
 
 const DOCK: Record<AppMode, DockEntry[]> = {

@@ -2,7 +2,7 @@
 
 A template is only project data. Everything in this table is a general feature that any project can use from the normal UI.
 
-Challenges: **1** pick and lift, **2** rough terrain climb, **3** strategy board, **4** drone in city wind, **5** drone in a sandstorm, **6** roadster ramp flip.
+Challenges: **1** robotic arm that stands letters up (which replaced pick and lift and added the letter shape, colliders in several pieces, starts turned any way up, `relativeRotation` and `targetUpright`), **2** rough terrain climb, **3** strategy board, **4** drone in city wind, **5** drone in a sandstorm, **6** roadster ramp roll (which replaced the ramp flip and added the curved ramp, suction, propellant and damage).
 "Before" is the state found by the audit of commit `a59d8c1`; file references are to that commit unless a file is new.
 
 | Capability | 1 | 2 | 3 | 4 | 5 | 6 | Before | Where, and what was found | Now |

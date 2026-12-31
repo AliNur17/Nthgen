@@ -27,7 +27,7 @@ export function sensorChannels(a: AgentDef, s: SensorDef): string[] {
     case 'position': return [`${n}.x`, `${n}.y`, `${n}.z`];
     case 'angularVelocity': case 'relativePosition': case 'airflow': return [`${n}.x`, `${n}.y`, `${n}.z`];
     case 'velocity': return [`${n}.vx`, `${n}.vy`, `${n}.vz`];
-    case 'rotation': return [`${n}.up.x`, `${n}.up.y`, `${n}.up.z`, `${n}.fwd.x`, `${n}.fwd.y`, `${n}.fwd.z`];
+    case 'rotation': case 'relativeRotation': return [`${n}.up.x`, `${n}.up.y`, `${n}.up.z`, `${n}.fwd.x`, `${n}.fwd.y`, `${n}.fwd.z`];
     case 'jointAngle': case 'jointVelocity': {
       const js = s.jointId ? a.joints.filter(j => j.id === s.jointId) : controllable(a);
       return jointDofs(js).map(({ j, dof }) => `${n}.${dofLabel(j, dof)}`);

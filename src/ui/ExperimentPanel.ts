@@ -65,6 +65,7 @@ export class ExperimentPanel {
       section('Failure conditions', [
         numField('Fall height', a.failure.fallHeight, v => guard(() => store.commit('Fall height', () => { a.failure.fallHeight = v; })), { min: 0, step: 0.05, unit: 'm', help: 'Ends the episode (“Fell over”) when the root body drops below this height. 0 = off.' }),
         numField('Max tilt', a.failure.maxTilt, v => guard(() => store.commit('Max tilt', () => { a.failure.maxTilt = v; })), { min: 0, max: 180, step: 5, unit: '°', help: 'Ends the episode when the body tilts more than this. 0 = off.' }),
+        numField('Toughness', a.failure.toughness ?? 0, v => guard(() => store.commit('Toughness', () => { if (v) a.failure.toughness = v; else delete a.failure.toughness; })), { min: 0, step: 1, unit: 'm/s', help: 'A sudden stop from this speed wrecks the agent and ends the episode (“Wrecked”). Lesser hits add up, and a damaged agent drives, pushes and pulls less. 0 = nothing breaks. An agent with a fixed root never does.' }),
         checkField('Hazards end episode', a.failure.hazardEnds, v => guard(() => store.commit('Hazard ends', () => { a.failure.hazardEnds = v; }))),
         checkField('Leaving boundary ends', a.failure.boundaryEnds, v => guard(() => store.commit('Boundary ends', () => { a.failure.boundaryEnds = v; }))),
         checkField('Reaching goal ends', a.failure.goalEnds, v => guard(() => store.commit('Goal ends', () => { a.failure.goalEnds = v; }))),

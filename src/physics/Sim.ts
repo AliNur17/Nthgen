@@ -11,7 +11,7 @@ import { activeAt, frameAt, rangeActive, trackValue } from '../animation/Timelin
 import { Judge } from '../rewards/Judge';
 import { Network, misfit, type Genome } from '../training/NeuralNetwork';
 import { AGENT_LAYER, actionLabels, leafJoints, scriptOf, spareLayers, takingPart, sensorLabels, controllable, dofCount, jointDofs } from '../agents/AgentIO';
-import { triangulate } from '../geometry/MeshData';
+import { convexPieces, triangulate } from '../geometry/MeshData';
 import { airField, airflow, dustNoise, pushAir, sight, type AirField } from './Air';
 
 let ready: Promise<void> | null = null;
@@ -55,6 +55,10 @@ export class Sim {
   sensorLabels: string[] = []; sensorValues: number[] = [];
   actionLabels: string[] = []; actionValues: number[] = [];
   energy = 0; collisions = 0;
+  /** 0 whole, 1 wrecked. */
+  damage = 0;
+  private unhit: Vec3 = [0, 0, 0];
+  private spent = new Map<string, number>(); // propellant used so far by each thruster that has a limit, N·s
   private stood = { step: -1, n: 0 }; // how many bodies touched something, and in which step that was counted
   events: SimEvent[] = [];
   /** This step's thrust actions: body, world push direction (unit) and level, for the exhaust visual. */
@@ -192,17 +196,21 @@ export class Sim {
       const desc = ph.body === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic() : ph.body === 'kinematic' ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.fixed();
       desc.setTranslation(...tf.p).setRotation({ x: tf.q[0], y: tf.q[1], z: tf.q[2], w: tf.q[3] }).setLinearDamping(ph.damping).setAngularDamping(ph.damping);
       const b = this.world.createRigidBody(desc);
-      let cd: RAPIER.ColliderDesc | null, c: RAPIER.Collider;
+      let cds: RAPIER.ColliderDesc[];
       const unusable = () => new Error(`“${o.name}” has no shape that physics can use. Give it a size and scale above 0, or set its collider to none.`);
       if (!tf.s.every(k => k && Number.isFinite(k)) || !o.mesh.V.every(v => v.every(Number.isFinite))) throw unusable();
-      try { cd = Sim.envCollider(o, tf.s); } catch { throw unusable(); }
-      if (!cd) continue;
+      try { cds = Sim.envColliders(o, tf.s); } catch { throw unusable(); }
+      if (cds.some(cd => !cd)) throw unusable();
+      const made: RAPIER.Collider[] = [];
+      for (const cd of cds) {
       cd.setFriction(ph.friction * d.friction).setRestitution(ph.restitution).setCollisionGroups(groups(ph.layer, maskOf(ph.mask)));
-      if (ph.body === 'dynamic') cd.setMass(Math.max(0.01, ph.mass * d.mass));
+      if (ph.body === 'dynamic' && cds.length === 1) cd.setMass(Math.max(0.01, ph.mass * d.mass));
       if (ph.body === 'kinematic' && isMeasured) cd.setActiveCollisionTypes(KEYED); // otherwise two things that no force moves never touch
-      try { c = this.world.createCollider(cd, b); } catch { throw unusable(); }
+      let c: RAPIER.Collider; try { c = this.world.createCollider(cd, b); } catch { throw unusable(); }
       this.colliderOwner.set(c.handle, { kind: 'env', id: o.id });
-      this.envColliders.push({ o, c });
+      this.envColliders.push({ o, c }); made.push(c);
+      }
+      if (ph.body === 'dynamic' && made.length > 1) { const all = made.reduce((m, c) => m + c.volume(), 0); for (const c of made) c.setMass((Math.max(0.01, ph.mass * d.mass) * c.volume()) / all); }
       if (ph.body !== 'static') this.envBodies.set(o.id, b);
       if (ph.body === 'kinematic') this.kinematic.push({ o, b });
     }
@@ -216,10 +224,15 @@ export class Sim {
     let d = this.drawn.get(o.id); if (d) return d;
     const name = o.name + this.project.objects.filter(x => x.name === o.name).indexOf(o);
     const r = rng([...name].reduce((h, c) => Math.imul(h ^ c.codePointAt(0)!, 16777619), this.seed ^ 0x811c9dc5)), by = (k = 0) => r.range(-k, k);
-    d = { move: [by(v.move?.[0]), by(v.move?.[1]), by(v.move?.[2])], turn: quat.axisAngle([0, 1, 0], by(v.turn) * DEG), mass: 1 + by(v.mass), friction: Math.max(0, 1 + by(v.friction)) };
+    d = { move: [by(v.move?.[0]), by(v.move?.[1]), by(v.move?.[2])], turn: v.tumble ? anyWay(r) : quat.axisAngle([0, 1, 0], by(v.turn) * DEG), mass: 1 + by(v.mass), friction: Math.max(0, 1 + by(v.friction)) };
     this.drawn.set(o.id, d); return d;
   }
 
+  /** What an object collides with: one collider, or one for every piece of a shape with a hollow. */
+  static envColliders(o: SceneObject, s: Vec3): RAPIER.ColliderDesc[] {
+    const pieces = o.physics.collider === 'auto' ? convexPieces(o) : null, one = pieces ? null : Sim.envCollider(o, s);
+    return pieces ? pieces.map(P => RAPIER.ColliderDesc.convexHull(new Float32Array(P.flatMap(v => v.map((x, i) => x * s[i]))))!) : one ? [one] : [];
+  }
   static envCollider(o: SceneObject, s: Vec3): RAPIER.ColliderDesc | null {
     const m = o.mesh!, pr = o.primitive, col = o.physics.collider;
     const uniform = Math.abs(s[0] - s[1]) < 1e-6 && Math.abs(s[1] - s[2]) < 1e-6;
@@ -459,16 +472,28 @@ export class Sim {
       if (what === null || what === o.id || this.named(what)?.some(x => x.id === on)) f(c, c2, on);
     });
   }
+  /** Calls back for every point where two colliders press on each other. */
+  private eachPoint(c: RAPIER.Collider, c2: RAPIER.Collider, f: (p: Vec3) => void) {
+    // the library keeps the solver's contacts to itself when one side is a triangle mesh: then what is as good as touching counts
+    const mesh = [c, c2].some(x => x.shapeType() === RAPIER.ShapeType.TriMesh);
+    this.world.contactPair(c, c2, (m, flipped) => {
+      if (!mesh) { for (let k = 0; k < m.numSolverContacts(); k++) { const q = m.solverContactPoint(k); if (q) f([q.x, q.y, q.z]); } return; }
+      for (let k = 0; k < m.numContacts(); k++) {
+        const l = m.contactDist(k) < 0.005 ? (flipped ? m.localContactPoint2(k) : m.localContactPoint1(k)) : null, t = c.translation(), r = c.rotation();
+        if (l) f(v3.add([t.x, t.y, t.z], quat.rotate([r.x, r.y, r.z, r.w], [l.x, l.y, l.z])));
+      }
+    });
+  }
   /** Whether `who` touches `what`; for null see eachTouch. */
   touches(who: Ref | null, what: Ref | null): boolean {
     let hit = false;
-    this.eachTouch(who, what, (c, c2) => { if (!hit) this.world.contactPair(c, c2, m => { if (m.numSolverContacts() > 0) hit = true; }); });
+    this.eachTouch(who, what, (c, c2) => { if (!hit) this.eachPoint(c, c2, () => { hit = true; }); });
     return hit;
   }
   /** The points where `who` touches `what`; `on`: the object or agent that is touched there, or 'ground'; `by`: the joint or object that touches it. */
   touching(who: Ref | null, what: Ref | null): { p: Vec3; on: string; by: string }[] {
     const out: { p: Vec3; on: string; by: string }[] = [];
-    this.eachTouch(who, what, (c, c2, on) => this.world.contactPair(c, c2, m => { for (let k = 0; k < m.numSolverContacts(); k++) { const q = m.solverContactPoint(k); if (q) out.push({ p: [q.x, q.y, q.z], on, by: this.colliderOwner.get(c.handle)!.id }); } }));
+    this.eachTouch(who, what, (c, c2, on) => this.eachPoint(c, c2, p => out.push({ p, on, by: this.colliderOwner.get(c.handle)!.id })));
     return out;
   }
   /** The points where a body touches the scene, and what is there. */
@@ -525,6 +550,17 @@ export class Sim {
     const t = b.translation(), r = b.rotation();
     return toWorld({ p: [t.x, t.y, t.z], q: [r.x, r.y, r.z, r.w], s: at.tf.s }, at.mid);
   }
+  /** How something in the scene is turned now. */
+  private turnOf(id: string): Quat {
+    const s = this.sims.get(id), b = s ? s.rootBody() : this.host.envBodies.get(id), o = findObject(this.project, id);
+    if (b) { const r = b.rotation(); return [r.x, r.y, r.z, r.w]; }
+    return o ? this.host.placed(o).tf.q : quat.id();
+  }
+  /** How upright the least upright of what a reference means stands; NaN when it is not there. */
+  leastUpright(ref: Ref | null) {
+    const l = this.named(ref)?.map(x => x.id) ?? [this.target(ref)?.id].filter(x => x !== undefined);
+    return l.length ? Math.min(...l.map(id => quat.rotate(this.turnOf(id), [0, 1, 0])[1])) : NaN;
+  }
   /** The point on the surface of the chosen object or agent, or else of the nearest object, that is closest to p. */
   nearestPoint(ref: Ref | null, p: Vec3): Vec3 | null {
     const l = this.named(ref); let best: Vec3 | null = null, dist = Infinity;
@@ -579,6 +615,10 @@ export class Sim {
       case 'rotation': return [...quat.rotate(q, [0, 1, 0]), ...quat.rotate(q, [1, 0, 0])];
       case 'angularVelocity': return scaled(own(this.bodySpin(s.jointId)));
       case 'airflow': return scaled(airflow(this, s.jointId));
+      case 'relativeRotation': {
+        const x = this.target(s.targetId, p); if (!x) return [0, 0, 0, 0, 0, 0];
+        const q = this.turnOf(x.id), back = quat.inv(this.bodyQuat(s.jointId)); return [[0, 1, 0], [1, 0, 0]].flatMap(a => quat.rotate(back, quat.rotate(q, a as Vec3)));
+      }
       case 'relativePosition': {
         const tp = this.targetPoint(s.targetId, p); if (!tp) return [0, 0, 0];
         const d = own(v3.sub(tp, p)); return nrm ? v3.mul(d, 1 / Math.max(s.range, v3.len(d))) : d;
@@ -609,6 +649,8 @@ export class Sim {
         for (const z of this.zones) if (z.o.zone!.role === 'boundary') best = Math.min(best, edgeDistance(z.o.zone!, z.tf, p));
         return [Number.isFinite(best) ? (nrm ? 1 - clamp(best / s.range, 0, 1) : best) : 0];
       }
+      case 'propellant': return [this.propellantLeft()];
+      case 'damage': return [this.damage];
       case 'timeRemaining': return [nrm ? 1 - this.t / this.T : this.T - this.t];
       case 'clock': { const ph = (2 * Math.PI * this.t) / Math.max(0.05, s.range); return [Math.sin(ph), Math.cos(ph)]; }
     }
@@ -652,6 +694,7 @@ export class Sim {
     for (const s of [this, ...this.acting]) s.applyAero();
     if (this.air) pushAir(this, this.air);
     this.extendFloor();
+    for (const s of [this, ...this.acting]) s.expect();
     this.world.step(this.eq);
     this.eq.drainCollisionEvents((h1, h2, started) => {
       const A = this.colliderOwner.get(h1), B = this.colliderOwner.get(h2);
@@ -663,6 +706,7 @@ export class Sim {
     this.t += this.dt; this.steps++;
     this.readSensors();
     this.evaluateZonesAndRewards(frame);
+    for (const s of [this, ...this.acting]) s.takeHits();
     if (this.unstable()) return this.finish('Physics instability', false);
     for (const g of this.acting) { g.t = this.t; g.steps = this.steps; if (g.unstable()) this.remove(g.agent.id); else g.readSensors(); }
     if (!this.done) this.checkFailure();
@@ -689,7 +733,8 @@ export class Sim {
     let stepEnergy = 0;
     for (const b of this.bodies.values()) b.resetForces(false), b.resetTorques(false); // these persist in Rapier; thrust adds them afresh each step
     a.actions.filter(x => x.enabled).forEach((act, k) => {
-      let u = raw[k] ?? act.defaultValue;
+      let u = raw[k] ?? act.defaultValue; const dead = act.deadZone;
+      if (dead) u = Math.sign(u) * Math.max(0, (Math.abs(u) - dead) / (1 - dead));
       if (act.invert) u = -u;
       u = act.min + ((u + 1) / 2) * (act.max - act.min);
       u *= act.scale;
@@ -730,6 +775,7 @@ export class Sim {
     const js = act.jointIds.map(id => jointById(a, id)).filter((j): j is JointDef => !!j && !!j.parentId);
     const toTarget = (j: JointDef, x: number) => j.minAngle + ((clamp(x, -1, 1) + 1) / 2) * (j.maxAngle - j.minAngle);
     const dof = (j: JointDef) => (j.kind === 'ball' ? clamp(Math.round(act.dof), 0, 2) : 0), key = (j: JointDef) => j.id + ':' + dof(j);
+    if (this.damage && ['jointTorque', 'jointSpeed', 'moveForward', 'turn', 'thrust', 'suction'].includes(act.type)) u *= 1 - this.damage;
     switch (act.type) {
       case 'jointTarget': case 'flap':
         for (const j of js) { aiTarget.set(key(j), toTarget(j, u)); aiOffset.set(key(j), clamp(u, -1, 1) * (j.maxAngle - j.minAngle) / 4); }
@@ -766,18 +812,52 @@ export class Sim {
         // a push on one body along its own axis, at its mount or else its centre of mass. Any body, stiff (welded) joints included:
         // the joints carry it to the rest of the model. Unless it has a force of its own, 1 = the whole agent's weight in standard gravity, so one thruster can lift it.
         const id = act.jointIds.find(k => this.bodies.has(k)) ?? this.rootId(), axis = clamp(Math.round(act.dof), 0, 2), q = this.bodyQuat(id);
-        const dir = quat.rotate(q, AXES[axis]), N = u * (act.maxForce ?? this.totalMass * 9.81), f = vec(v3.mul(dir, N)), b = this.bodies.get(id)!;
+        const dir = quat.rotate(q, AXES[axis]), top = act.maxForce ?? this.totalMass * 9.81, N = this.draw(act, u * top), f = vec(v3.mul(dir, N)), b = this.bodies.get(id)!;
         // mounted off the push axis it also twists the body, like a real thruster
         const at = act.mount ? v3.add(this.bodyPos(id), quat.rotate(q, act.mount)) : null;
         // a force, not an impulse: it is integrated with gravity, so a thrust of exactly 1 hovers instead of creeping upward
         if (at) b.addForceAtPoint(f, vec(at), true); else b.addForce(f, true);
         if (act.reaction) b.addTorque(vec(v3.mul(dir, N * act.reaction)), true);
-        this.thrusts.push({ actionId: act.id, jointId: id, axis, dir, u, at });
+        this.thrusts.push({ actionId: act.id, jointId: id, axis, dir, u: top ? N / top : 0, at });
+        break;
+      }
+      case 'suction': {
+        // a fan under a body: it pulls the body and the surface below it together, fully up to half its reach and then less and less
+        const id = act.jointIds.find(k => this.bodies.has(k)) ?? this.rootId(), q = this.bodyQuat(id), b = this.bodies.get(id)!, reach = act.reach ?? 0.4;
+        const at = act.mount ? v3.add(this.bodyPos(id), quat.rotate(q, act.mount)) : this.bodyPos(id), down = quat.rotate(q, [0, -1, 0]);
+        const hit = u > 0 ? this.world.castRay(new RAPIER.Ray(vec(at), vec(down)), reach, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, undefined, c => !this.agentColliders.has(c.handle)) : null;
+        if (!hit) break;
+        const N = clamp(u, 0, 1) * (act.maxForce ?? this.totalMass * 9.81) * clamp(2 - (2 * hit.timeOfImpact) / reach, 0, 1), f = v3.mul(down, N), other = hit.collider.parent();
+        b.addForceAtPoint(vec(f), vec(at), true);
+        if (other?.isDynamic()) other.applyImpulseAtPoint(vec(v3.mul(f, -dt)), vec(v3.add(at, v3.mul(down, hit.timeOfImpact))), true);
         break;
       }
       case 'custom': break;
     }
     this.prevAction.set(act.id, u);
+  }
+
+  /** The force a thruster still can give, out of its tank if it has one. */
+  private draw(act: ActionDef, N: number) {
+    if (act.propellant === undefined) return N;
+    const used = this.spent.get(act.id) ?? 0, J = Math.min(Math.abs(N) * this.dt, act.propellant - used);
+    this.spent.set(act.id, used + J); return (Math.sign(N) * J) / this.dt;
+  }
+  propellantLeft() {
+    const l = this.agent.actions.filter(x => x.enabled && x.type === 'thrust' && x.propellant !== undefined), full = l.reduce((s, x) => s + x.propellant!, 0);
+    return full ? 1 - l.reduce((s, x) => s + (this.spent.get(x.id) ?? 0), 0) / full : 1;
+  }
+  private momentum() { let P: Vec3 = [0, 0, 0]; for (const b of this.bodies.values()) { const v = b.linvel(); P = v3.add(P, v3.mul([v.x, v.y, v.z], b.mass())); } return P; }
+  /** Before the world moves on: the momentum the agent will have after it if nothing hits it. Only an agent that can break needs it. */
+  private expect() {
+    if (!this.agent.failure.toughness || this.agent.rootFixed) return; // what holds a fixed base in place would count as hits
+    this.unhit = v3.add(this.momentum(), [0, -this.project.settings.gravity * this.totalMass * this.dt, 0]);
+    for (const b of this.bodies.values()) { const f = b.userForce(); this.unhit = v3.add(this.unhit, v3.mul([f.x, f.y, f.z], this.dt)); }
+  }
+  /** Damage from hard hits: how much speed this step took from the whole agent, against what it can stand. A fifth of that does no harm. */
+  private takeHits() {
+    const most = this.agent.failure.toughness; if (!most || this.agent.rootFixed || this.damage >= 1) return;
+    this.damage = Math.min(1, this.damage + Math.max(0, v3.dist(this.momentum(), this.unhit) / this.totalMass / most - 0.2) / 0.8);
   }
 
   private applyAero() {
@@ -909,6 +989,7 @@ export class Sim {
 
   private checkFailure() {
     const F = this.agent.failure, p = this.rootPos();
+    if (this.damage >= 1) return this.finish('Wrecked', false);
     if (F.fallHeight > 0 && p[1] < F.fallHeight) return this.finish('Fell over', false);
     if (F.maxTilt > 0) {
       const up = quat.rotate(this.bodyQuat(F.tiltJointId), [0, 1, 0]);
@@ -935,6 +1016,8 @@ export function payNames(p: Project): Map<string, string> {
   }
   return names;
 }
+/** A turn drawn evenly from all there are. */
+const anyWay = (r: Rng): Quat => { const u = r.range(0, 1), a = r.range(0, 2 * Math.PI), b = r.range(0, 2 * Math.PI), p = Math.sqrt(1 - u), q = Math.sqrt(u); return [p * Math.sin(a), p * Math.cos(a), q * Math.sin(b), q * Math.cos(b)]; };
 const vec = (v: Vec3) => ({ x: v[0], y: v[1], z: v[2] });
 const qrot = (q: Quat) => ({ x: q[0], y: q[1], z: q[2], w: q[3] });
 function boundsOf(V: Vec3[]) {

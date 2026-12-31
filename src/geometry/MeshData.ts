@@ -29,6 +29,21 @@ export function primitiveMesh(pr: PrimitiveParams): MeshData {
       return lathe(prof, n);
     }
     case 'ramp': return standing([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2]], d);
+    case 'curve': { // a bent plate that begins level at its lowest point and bends up toward +X; its thickness is 4% of the radius
+      const turn = ((pr.arc ?? 180) * Math.PI) / 180, at = (r: number) => Array.from({ length: n + 1 }, (_, i) => { const a = (i / n) * turn; return [Math.sin(a) * r, 1 - Math.cos(a) * r] as [number, number]; });
+      const out = [...at(1.04), ...at(1).reverse()], xs = out.map(p => p[0]), ys = out.map(p => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys), kx = w / (Math.max(...xs) - x0), ky = h / (Math.max(...ys) - y0);
+      const m = standing(out.map(([x, y]) => [(x - x0) * kx - w / 2, (y - y0) * ky - h / 2]), d), k = 2 * (n + 1);
+      m.F.splice(0, 2, ...Array.from({ length: n }, (_, i) => [[i, i + 1, k - 2 - i, k - 1 - i], [k + i, 2 * k - 1 - i, 2 * k - 2 - i, k + i + 1]]).flat()); // the two sides in quads: one face each would be far from convex
+      return m;
+    }
+    case 'letterN': { // a small n that stands on its two feet, front toward +Z. The first faces, two and two, are the convex pieces it is made of
+      const t = 0.26, arc = (cx: number, rx: number, ry: number, from: number) => Array.from({ length: n + 1 }, (_, i) => { const a = from * (1 - i / n); return [cx + rx * Math.cos(a), 0.55 + ry * Math.sin(a)] as [number, number]; });
+      const under = arc(0.5, 0.5 - t, 0.23, Math.PI), over = arc(0.52, 0.48, 0.45, Math.acos((t - 0.52) / 0.48)), k = n + 1;
+      const m = standing([[0, 0], [t, 0], ...under, [1 - t, 0], [1, 0], ...over.reverse(), [t, 1], [0, 1]].map(([x, y]) => [(x - 0.5) * w, (y - 0.5) * h]), d), all = 2 * k + 6, I = (i: number) => 2 + i, O = (i: number) => 2 * k + 3 - i;
+      const front = [[0, 1, I(0), O(0), all - 2, all - 1], ...Array.from({ length: n }, (_, i) => [I(i), I(i + 1), O(i + 1), O(i)]), [2 + k, 3 + k, O(n), I(n)]];
+      m.F.splice(0, 2, ...front.flatMap(f => [f, f.map(i => i + all).reverse()]));
+      return m;
+    }
     case 'stairs': {
       const n = Math.max(1, pr.segments | 0), out: [number, number][] = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2]], x = (i: number) => -w / 2 + (i / n) * w, y = (i: number) => -h / 2 + (i / n) * h;
       for (let i = n - 1; i > 0; i--) out.push([x(i), y(i + 1)], [x(i), y(i)]);
@@ -52,6 +67,10 @@ function standing(outline: [number, number][], d: number): MeshData {
   const n = outline.length, at = (z: number) => outline.map(([x, y]) => [x, y, z] as Vec3), ids = outline.map((_, i) => i);
   return { V: [...at(d / 2), ...at(-d / 2)], E: [], F: [ids, ids.map(i => 2 * n - 1 - i), ...ids.map(i => { const j = (i + 1) % n; return [i, i + n, j + n, j]; })] };
 }
+
+/** The corners of the convex pieces that make up a shape with a hollow; null for a shape that is one piece. */
+export const convexPieces = (o: { mesh?: MeshData; primitive?: PrimitiveParams }): Vec3[][] | null =>
+  (o.mesh && o.primitive?.kind === 'letterN' ? Array.from({ length: o.primitive.segments + 2 }, (_, i) => [...o.mesh!.F[2 * i], ...o.mesh!.F[2 * i + 1]].map(v => o.mesh!.V[v])) : null);
 
 /** Rough ground: a few broad waves under finer roughness, on a solid block. The lowest place keeps 2% of the height, so that the block is nowhere
  *  without thickness. Sizes are rounded to six digits, because each of the many points is stored. */

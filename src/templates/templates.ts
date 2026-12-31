@@ -9,9 +9,9 @@ import { customGoal } from './custom';
 import { flapper } from './flapper';
 import type { TemplateInfo } from './helpers';
 import { obstacles } from './obstacles';
-import { pickAndLift } from './pick-and-lift';
+import { letterArm } from './letter-arm';
 import { quadrupedWalker } from './quadruped';
-import { rampFlip } from './ramp-flip';
+import { roadsterLoop } from './roadster-loop';
 import { reacher } from './reacher';
 import { roughClimb } from './rough-climb';
 import { sandstorm } from './sandstorm';
@@ -21,11 +21,11 @@ export type { TemplateInfo };
 
 export const TEMPLATES: TemplateInfo[] = [
   blank,
-  pickAndLift,
+  letterArm,
   roughClimb,
   strategyBoard,
   cityWind, sandstorm,
-  rampFlip,
+  roadsterLoop,
   quadrupedWalker, bipedWalker, flapper, carNavigation, reacher, balancer, obstacles, customGoal,
 ];
 

@@ -97,6 +97,9 @@ export class Judge {
       case 'targetHeight': return aim()?.p[1] ?? NaN;
       case 'targetSpeed': { const a = aim(); return a ? (s.bodyOf(a.id) ? v3.len(s.bodyVel(a.id)) : 0) : NaN; }
       case 'spin': return v3.len(s.bodySpin(r.jointId));
+      case 'targetUpright': return s.leastUpright(r.targetId);
+      case 'propellant': return s.propellantLeft();
+      case 'damage': return s.damage;
       case 'air': return s.t - this.landed;
       case 'turnX': case 'turnY': case 'turnZ': case 'airTurnX': case 'airTurnY': case 'airTurnZ': {
         const m = this.turns.get(r.jointId)!; return (name[0] === 'a' ? m.air : m.all)['XYZ'.indexOf(name.at(-1)!)] / (2 * Math.PI);

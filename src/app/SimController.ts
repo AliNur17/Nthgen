@@ -24,6 +24,8 @@ import { PARTICLE_PRESETS } from '../particles/ParticleSystem';
 const EXHAUST = { rate: 140, speed: 3, spread: 12, gravity: 0, drag: 1.5, lifespan: 0.35, size: 0.12, sizeEnd: 0.02, maxParticles: 300 };
 // what turns its body as it pushes is a rotor: it blows air, not fire
 const DOWNWASH = { color: '#dfeaf2', colorEnd: '#8fa3b0', opacity: 0.3, blend: 'normal' as const, spread: 7 };
+// and one that empties a tank blows cold gas
+const COLD_GAS = { color: '#ffffff', colorEnd: '#c9d6e2', opacity: 0.5, blend: 'normal' as const };
 
 export type BrainSource = 'auto' | 'random' | 'saved' | 'champion' | 'default' | 'manual';
 export interface WatchItem { genome: Genome; seed: number; label: string; score?: number; gen?: number; /** The training settings it was scored with, when these are not the current ones. */ config?: TrainingConfig }
@@ -308,7 +310,7 @@ export class SimController {
       if (!def) {
         const act = s.agent.actions.find(a => a.id === t.actionId)!, weight = 9.81 * [...s.bodies.values()].reduce((sum, b) => sum + b.mass(), 0);
         const size = Math.sqrt(clamp((act.maxForce ?? weight) / weight, 0.1, 4));
-        def = newEmitter(); def.id = t.actionId; Object.assign(def.emitter!, PARTICLE_PRESETS.fire, EXHAUST, { size: EXHAUST.size * size, sizeEnd: EXHAUST.sizeEnd * size }, act.reaction ? DOWNWASH : {});
+        def = newEmitter(); def.id = t.actionId; Object.assign(def.emitter!, PARTICLE_PRESETS.fire, EXHAUST, { size: EXHAUST.size * size, sizeEnd: EXHAUST.sizeEnd * size }, act.reaction ? DOWNWASH : act.propellant ? COLD_GAS : {});
         this.exhaustDefs.set(t.actionId, def); this.vp.exhaust.sync([...this.exhaustDefs.values()]);
       }
       const e = def.emitter!, k = t.u > 0 ? -1 : 1; // exhaust leaves against the push

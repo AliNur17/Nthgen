@@ -14,7 +14,7 @@ export interface Transform { p: Vec3; r: Vec3; s: Vec3 } // r = euler XYZ in deg
 /** Polygon mesh: V points, E loose edges (not part of a face), F faces (loops of point indices). */
 export interface MeshData { V: Vec3[]; E: [number, number][]; F: number[][] }
 
-export type PrimitiveKind = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'plane' | 'roundedBox' | 'ramp' | 'stairs' | 'gap' | 'terrain' | 'rock';
+export type PrimitiveKind = 'cube' | 'sphere' | 'cylinder' | 'cone' | 'capsule' | 'plane' | 'roundedBox' | 'ramp' | 'stairs' | 'gap' | 'terrain' | 'rock' | 'curve' | 'letterN';
 export interface PrimitiveParams {
   kind: PrimitiveKind;
   size: Vec3;        // width (x), height (y), depth (z); radius = size.x/2 for round shapes
@@ -23,6 +23,8 @@ export interface PrimitiveParams {
   gap?: number;
   /** terrain, rock: which of the many shapes of this kind. Missing: 1. */
   seed?: number;
+  /** curve: how far it bends, in degrees: 90 ends upright, 180 upside down. Missing: 180. */
+  arc?: number;
 }
 
 export type BodyType = 'static' | 'dynamic' | 'kinematic' | 'none';
@@ -119,7 +121,7 @@ export interface SceneObject {
   light?: LightProps;
   rangeId: ID | null;            // active only during this time range (null = always)
   /** How much it differs from attempt to attempt, each time by a random amount up to this much either way: meters, degrees about the vertical, shares of mass and friction. */
-  vary?: { move?: Vec3; turn?: number; mass?: number; friction?: number };
+  vary?: { move?: Vec3; turn?: number; tumble?: boolean; mass?: number; friction?: number };
   team?: string;                 // a name shared by objects and agents that belong together
   worth?: number;                // what a contact rule counts it as; missing: 1
   meta: Record<string, unknown>;
@@ -168,8 +170,8 @@ export interface BodyPart {
   aero: number;       // flat-plate lift/drag coefficient (0 = none), lets flapping produce thrust
 }
 
-export type SensorType = 'angularVelocity' | 'relativePosition' | 'touch' | 'airflow' | 'position' | 'velocity' | 'rotation' | 'jointAngle' | 'jointVelocity' | 'raycast' |
-  'targetDistance' | 'groundContact' | 'collision' | 'boundaryProximity' | 'timeRemaining' | 'objectProximity' | 'clock';
+export type SensorType = 'angularVelocity' | 'relativePosition' | 'relativeRotation' | 'touch' | 'airflow' | 'position' | 'velocity' | 'rotation' | 'jointAngle' | 'jointVelocity' | 'raycast' |
+  'targetDistance' | 'groundContact' | 'collision' | 'boundaryProximity' | 'timeRemaining' | 'objectProximity' | 'clock' | 'propellant' | 'damage';
 
 export interface SensorDef {
   id: ID; name: string; type: SensorType;
@@ -191,15 +193,17 @@ export interface SensorDef {
 }
 
 export type ActionType = 'jointTarget' | 'jointTorque' | 'jointSpeed' | 'moveForward' | 'turn' | 'jump' |
-  'flap' | 'extend' | 'retract' | 'particleEvent' | 'thrust' | 'custom';
+  'flap' | 'extend' | 'retract' | 'particleEvent' | 'thrust' | 'suction' | 'custom';
 
 export interface ActionDef {
   id: ID; name: string; type: ActionType;
   jointIds: ID[];           // target joints (flap uses several)
   dof: number;              // which axis of a ball joint (0 x, 1 y, 2 z); 0 for hinges and sliders; for thrust, the body's push axis
-  mount?: Vec3;             // thrust only: where the thruster sits, in the body's own coordinates from its node; unset = on its surface, on the push axis
-  maxForce?: number;        // thrust: newtons at output 1; missing: the weight of the whole agent
+  mount?: Vec3;             // thrust, suction: where the thruster or fan sits, in the body's own coordinates from its node; unset = on its surface, on the push axis
+  maxForce?: number;        // thrust, suction: newtons at output 1; missing: the weight of the whole agent
   reaction?: number;        // thrust: how much the thruster turns its body against its own spin, N·m for each newton; the sign says which way; missing: 0
+  propellant?: number;      // thrust: what its tank holds, in newton seconds; empty, it pushes no more; missing: endless
+  reach?: number;           // suction: meters from the fan to a surface at which nothing is left of the pull; missing: 0.4
   track?: boolean;          // jointSpeed: draw a belt around the wheels it drives
   /** What the action puts out, −1 to 1, when formulas drive the agent. Variables: the values of its sensors, and t. */
   formula?: string;
@@ -207,6 +211,7 @@ export interface ActionDef {
   min: number; max: number; defaultValue: number;
   scale: number;
   smoothing: number;        // 0..0.95 exponential smoothing
+  deadZone?: number;        // 0..0.9: an output this near to 0 counts as 0, and the rest is spread over the full range; missing: 0
   invert: boolean;
   enabled: boolean;
 }
@@ -218,6 +223,8 @@ export interface FailureRules {
   hazardEnds: boolean;
   boundaryEnds: boolean;
   goalEnds: boolean;
+  /** m/s: a sudden stop from this speed wrecks the agent. Lesser hits add up, and what is damaged drives, pushes and pulls less. Missing: nothing breaks. */
+  toughness?: number;
 }
 
 export interface AgentDef {
