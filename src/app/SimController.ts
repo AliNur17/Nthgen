@@ -84,6 +84,7 @@ export class SimController {
     else this.tape.now = this.sims.length && this.vp.marking ? momentOf(this.sims[0]) : null;
   }
 
+  private attempt = 0;
   /** Start a single-agent preview of the current agent. */
   async preview(source: BrainSource = 'auto') {
     await initPhysics();
@@ -102,7 +103,8 @@ export class SimController {
     else if (source === 'default' || (source === 'auto' && outs.some(x => x.defaultValue))) this.brainLabel = 'Default outputs';
     else { g = createMLP(shape.inputs, shape.outputs, shape.hidden, shape.activation, rng(p.training.seed)); this.brainLabel = 'Random (untrained) brain'; if (source !== 'random' && source !== 'auto') toast('No compatible trained brain yet; using a random brain.', 'info'); }
     try {
-      const sim = new Sim(p, a.id, g, { episodeSeconds: p.training.episodeSeconds });
+      this.attempt = this.kind === 'preview' ? this.attempt + 1 : 0; // the first attempt is always the same one, each restart meets the next conditions
+      const sim = new Sim(p, a.id, g, { seed: p.settings.seed + this.attempt, episodeSeconds: p.training.episodeSeconds });
       if (source === 'manual') {
         if (!(this.kind === 'preview' && this.brainLabel === 'Manual control' && this.manual.length === sim.actionLabels.length)) this.manual = outs.map(x => x.defaultValue);
         sim.manualActions = this.manual; sim.manualJoints = this.manualJoints;

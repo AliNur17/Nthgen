@@ -31,7 +31,7 @@ import { canKeep, openLibrary, saveToLibrary } from '../ui/Library';
 import { Sheet, STOPS, type SheetTab } from '../ui/Sheet';
 import { isPhone, isTouch, largerScreen, onPhone } from '../ui/phone';
 import { PRECISE } from '../ui/dock';
-import { setupIssues } from '../agents/Setup';
+import { setupIssues, winningRules } from '../agents/Setup';
 import { pickAnyFile } from '../persistence/ProjectStorage';
 import { parseGLTF, parseOBJParts } from '../persistence/ModelImport';
 import { SCHEMA_VERSION, type AppMode, type PrimitiveKind, type Vec3, type ZoneRole } from '../model/types';
@@ -348,9 +348,10 @@ export class App {
       text = 'Watch the best agent of the last generation.'; action = btn('Watch best', () => this.tc.watch('best'), { cls: 'small', icon: 'eye' });
     } else if (!this.stepsHidden) {
       const steps = CHECKLIST.filter(([k]) => k in p.editor.checklist), done = steps.filter(([k]) => p.editor.checklist[k]).length, next = nextStep(store.mode, p.editor.checklist);
-      const zone = p.objects.find(o => o.zone), hints: Record<string, [string, () => void, string]> = {
+      const zone = p.objects.find(o => o.zone && o.zone.role !== 'air'), rule = winningRules(p)[0], hints: Record<string, [string, () => void, string]> = {
         agent: ['Click the agent to see its joints.', () => { if (p.agents[0]) store.select({ kind: 'agent', id: p.agents[0].id }); }, 'Select it'],
-        objective: !zone && isPhone() ? [`The agent has no goal yet. ${largerScreen('Drawing one')}`, () => {}, '']
+        objective: !zone && !rule && isPhone() ? [`The agent has no goal yet. ${largerScreen('Drawing one')}`, () => {}, '']
+          : !zone && rule ? [`The goal here is a rule: “${rule.name}”.`, () => { store.setMode('experiment'); this.reveal('run'); store.check('objective'); }, 'Open rewards']
           : ['Select or draw an objective: the goal the agent should reach.', () => { if (zone) { store.select({ kind: 'object', id: zone.id }); this.vp.frameSelected(); } else this.tools.setTool('objective'); }, 'Show it'],
         // where the panel has the button itself, the hint only names it
         preview: store.mode === 'experiment' ? ['Press Run preview to watch the untrained agent.', () => {}, ''] : ['Run a preview to watch the untrained agent.', () => { store.setMode('experiment'); this.sim.preview('auto'); }, 'Run preview'],

@@ -118,7 +118,7 @@ export class TestPanel {
           btn('', () => s.togglePause(), { icon: s.paused ? 'play' : 'pause', iconOnly: true, title: 'Play / pause (Space)', cls: 'small' }),
           s.single ? btn('', () => s.stepBack(), { icon: 'stepb', iconOnly: true, title: 'Step back', cls: 'small' }) : null,
           btn('', () => s.stepOnce(), { icon: 'stepf', iconOnly: true, title: 'Step one physics tick', cls: 'small' }),
-          btn('', () => s.restart(), { icon: 'sync', iconOnly: true, title: 'Restart episode', cls: 'small' }),
+          btn('', () => s.restart(), { icon: 'sync', iconOnly: true, title: s.kind === 'preview' ? 'Start again. What differs from attempt to attempt is drawn anew' : 'Restart episode', cls: 'small' }),
           btn('', () => s.stop(), { icon: 'stop', iconOnly: true, title: 'Stop', cls: 'small' }),
           speed, s.kind === 'preview' ? brainSel : null),
         s.sims.length === 1 ? h('div', {}, this.slot,

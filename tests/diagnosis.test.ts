@@ -80,7 +80,7 @@ it('names rules that never paid, once there were enough generations to say so', 
 it('names the rule that outweighs the rest, and rewards for standing still', () => {
   const p = make('quadruped'), move = p.rewards.find(r => r.type === 'velocity' || r.type === 'targetDistance')!; p.rewards.push({ ...move, id: 'e', name: 'Save energy', type: 'energy', value: -9 }, { ...move, id: 's', name: 'Stay alive', type: 'survival', value: 5 });
   const t = diagnose([gen({ breakdown: { 'Save energy': -12, [move.name]: 1 }, bestBreakdown: { 'Stay alive': 9, [move.name]: 1 } })], p).map(f => f.text);
-  expect(t[1]).toBe('“Save energy” takes away more than everything else gives: −12.00 against +1.00 per episode. The best way to score may be to do as little as possible.');
+  expect(t[1]).toBe('“Save energy” takes away more than everything else gives: −12.00 against +1.00 per episode. If an agent that does nothing avoids it, that may become the best way to score.');
   expect(diagnose([gen({ breakdown: { [move.name]: -2 } })], p)[1].text).toBe(`“${move.name}” is below zero, at −2.00 per episode on average: most agents move the wrong way.`);
   expect(t[2]).toMatch(/^90 % of what the best agent earned came from “Stay alive”/);
 });
