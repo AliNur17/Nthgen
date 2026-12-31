@@ -178,9 +178,14 @@ export class ProjectManager {
   async openLast(left: LeftWork[]): Promise<boolean> {
     const id = local.get(LAST);
     if (!id || left.some(w => w.id === id) || !(await listProjects()).some(x => x.id === id)) return false; // deleted since: nothing to report
-    const mode = left.length ? 'project' : session.get('nthgen.mode') as AppMode | null, ok = await this.openStored(id);
-    if (ok && mode) store.setMode(mode); // a reload stays where you were
-    return ok;
+    return this.openStored(id);
+  }
+
+  /** The app opens on Home, with the last project or else the sample behind it. A reload stays where you were, unless there is work to recover. */
+  async start(left: LeftWork[], sample: () => Project) {
+    const mode = session.get('nthgen.mode') as AppMode | null; // read before a project opens in its own mode
+    if (!(await this.openLast(left)) && !left.length) this.load(sample(), 'sample');
+    store.setMode(left.length || !mode ? 'project' : mode);
   }
 
   /** Go on with work that an earlier page left. It stays unsaved, and in the list, until it is saved. */

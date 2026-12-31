@@ -168,9 +168,20 @@ describe('starting the app', () => {
   it('opens the last project behind Home while work is left, unless that work is its own', async () => {
     const p = await page(); p.start('Last'); await p.pm.save(); p.leave(); await left('Alpha');
     const q = await page(), work = await q.storage.leftRecoveries();
-    expect([await q.pm.openLast(work), q.store.project.meta.name, q.store.mode, told.length]).toEqual([true, 'Last', 'project', 1]); // 1: “Project saved.”
+    await q.pm.start(work, () => { throw new Error('no sample is needed'); }); expect([q.store.project.meta.name, q.store.mode, told.length]).toEqual(['Last', 'project', 1]); // 1: “Project saved.”
     q.edit('x'); q.leave();
     const r = await page(); expect([await r.pm.openLast(await r.storage.leftRecoveries()), r.store.mode]).toEqual([false, 'project']);
+  });
+
+  it('opens on Home, on a first run and with a last project, and a reload stays where you were', async () => {
+    const tab = new Map<string, string>(); vi.stubGlobal('sessionStorage', { getItem: (k: string) => tab.get(k) ?? null, setItem: (k: string, v: string) => void tab.set(k, v), removeItem: (k: string) => void tab.delete(k) });
+    const { newProject } = await import('../src/model/defaults'), open = async () => { const p = await page(); await p.pm.start([], () => newProject('Sample')); return p; };
+    const a = await open(); expect([a.store.project.meta.name, a.store.mode]).toEqual(['Sample', 'project']);
+    const b = await open(); expect(b.store.mode).toBe('project');
+    b.store.setMode('rig'); await b.pm.save();
+    expect((await open()).store.mode).toBe('rig');
+    tab.clear(); const c = await open(); expect([c.store.project.meta.name, c.store.mode]).toEqual(['Sample', 'project']);
+    vi.unstubAllGlobals();
   });
 });
 

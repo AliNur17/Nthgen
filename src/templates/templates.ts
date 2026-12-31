@@ -20,12 +20,13 @@ import { strategyBoard } from './strategy-board';
 export type { TemplateInfo };
 
 export const TEMPLATES: TemplateInfo[] = [
+  blank,
   pickAndLift,
   roughClimb,
   strategyBoard,
   cityWind, sandstorm,
   rampFlip,
-  blank, quadrupedWalker, bipedWalker, flapper, carNavigation, reacher, balancer, obstacles, customGoal,
+  quadrupedWalker, bipedWalker, flapper, carNavigation, reacher, balancer, obstacles, customGoal,
 ];
 
 /** What someone who opens the app for the first time gets. */
