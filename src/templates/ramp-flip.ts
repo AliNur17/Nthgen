@@ -66,6 +66,7 @@ export const rampFlip: TemplateInfo = {
     p.rewards.push({ ...newReward('contact', -1, 'Crashed'), jointId: a.joints[0].id, ends: 'failure' });
 
     p.training.agentId = a.id; p.training.episodeSeconds = 6; p.training.generations = 43; p.training.randomizeSpawn = true; p.training.attempts = 3; // one lucky landing is not enough
+    p.settings.seed = 2; // the preview's first conditions: under 1 the trained car swerves after landing
     return p;
   },
 };

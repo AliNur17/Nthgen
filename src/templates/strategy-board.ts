@@ -82,7 +82,7 @@ export const strategyBoard: TemplateInfo = {
       Object.assign(newReward('contact', -1, 'Pieces lost'), { jointId: `team:${THEIRS}`, targetId: `team:${OWN}`, take: true }),
       Object.assign(newReward('contact', -5, 'Tank lost'), { jointId: `team:${THEIRS}`, targetId: a.id, ...loss }),
     ];
-    Object.assign(p.training, { agentId: a.id, episodeSeconds: 15, randomizeSpawn: true, attempts: 5, generations: 50 });
+    Object.assign(p.training, { agentId: a.id, episodeSeconds: 15, randomizeSpawn: true, attempts: 5, generations: 50 }); p.settings.seed = p.training.seed = 3;
     p.settings.physicsHz = 30; p.settings.solverIterations = 1;
     p.editor.camera = { p: [-7.4, 5, 4.6], target: [-1.6, 0, 0.3] };
     return p;

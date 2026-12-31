@@ -21,7 +21,7 @@ export const flapper: TemplateInfo = {
     p.agents.push(a);
     const g = newZone('goal', [0, 4, 0], 'sphere'); g.transform.s = [2, 2, 2]; p.objects.push(g);
     p.rewards = [newReward('targetDistance', 3, 'Climb toward goal'), Object.assign(newReward('formula', 0.5, 'Height'), { formula: 'max(0, y - 0.4)' })];
-    p.training.agentId = a.id; p.training.episodeSeconds = 6;
+    p.training.agentId = a.id; p.training.episodeSeconds = 6; p.settings.seed = p.training.seed = 3;
     return p;
   },
 };

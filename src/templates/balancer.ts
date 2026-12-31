@@ -17,7 +17,7 @@ export const balancer: TemplateInfo = {
     a.brain.hidden = [6];
     p.agents.push(a);
     p.rewards = [newReward('survival', 1, 'Keep balancing'), Object.assign(newReward('upright', 1, 'Pole upright'), { jointId: pole.id })];
-    p.training.agentId = a.id; p.training.episodeSeconds = 10; p.training.populationSize = 32;
+    p.training.agentId = a.id; p.training.episodeSeconds = 10; p.training.populationSize = 32; p.settings.seed = p.training.seed = 4;
     return p;
   },
 };

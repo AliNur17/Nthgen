@@ -14,7 +14,7 @@ export const customGoal: TemplateInfo = {
     const fin = newZone('finish', [8, 0.5, 1.5]); fin.transform.s = [0.6, 1, 2];
     p.objects.push(path, bonus, fin);
     p.rewards = [Object.assign(newReward('pathProgress', 3, 'Path progress'), { targetId: path.id }), newReward('upright', 0.3, 'Stay upright'), Object.assign(newReward('formula', -0.2, 'Wobble'), { formula: 'abs(vy)' })];
-    p.training.agentId = a.id; p.training.episodeSeconds = 12;
+    p.training.agentId = a.id; p.training.episodeSeconds = 12; p.settings.seed = p.training.seed = 3;
     return p;
   },
 };

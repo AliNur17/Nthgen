@@ -15,9 +15,9 @@ const both = [cityWind, sandstorm], SEEDS = [3, 14, 15, 92, 65, 35, 89, 79];
 
 /** What the drone, its course and its training are: the project without what only stands or blows around, and with ids by order. */
 function task(p: Project) {
-  const ids = new Map<string, number>(), { air: _air, ...settings } = p.settings;
+  const ids = new Map<string, number>(), { air: _air, seed: _seed, ...settings } = p.settings, { seed: _s, ...training } = p.training; // each has the random seed that works best for it
   const rules = p.objects.filter(o => o.type !== 'mesh' && o.type !== 'light' && o.zone?.role !== 'air');
-  return JSON.parse(JSON.stringify({ settings, rules, agents: p.agents, rewards: p.rewards, animation: p.animation, training: p.training, camera: p.editor.camera }), (k, v) => (/^(id|jointId|agentId|targetId|parentId)$/.test(k) && v ? ids.get(v) ?? (ids.set(v, ids.size), ids.size - 1) : k === 'jointIds' ? v.map((x: string) => ids.get(x)) : v));
+  return JSON.parse(JSON.stringify({ settings, rules, agents: p.agents, rewards: p.rewards, animation: p.animation, training, camera: p.editor.camera }), (k, v) => (/^(id|jointId|agentId|targetId|parentId)$/.test(k) && v ? ids.get(v) ?? (ids.set(v, ids.size), ids.size - 1) : k === 'jointIds' ? v.map((x: string) => ids.get(x)) : v));
 }
 
 /** A brain without hidden neurons, its weights worked out by hand: hold the height and the middle, stay level against the wind, lean forward up to a speed. */

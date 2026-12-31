@@ -25,7 +25,7 @@ const card = (t: TemplateInfo, more: Record<string, unknown>) => h('button', { c
 export function newProjectWizard(pm: ProjectManager, sel = TEMPLATES[0]) {
   const name = h('input', { type: 'text', value: sel.name, 'aria-label': 'Project name' });
   const desc = h('textarea', { rows: 2, 'aria-label': 'Description', placeholder: 'What should the agent learn?' });
-  const seed = h('input', { type: 'number', value: '1', 'aria-label': 'Random seed' });
+  const seed = h('input', { type: 'number', value: '', placeholder: 'template default', 'aria-label': 'Random seed' });
   const fps = h('input', { type: 'number', value: '30', min: '1', max: '240', 'aria-label': 'Frame rate' });
   const algo = h('select', { 'aria-label': 'Algorithm' }, h('option', { value: '' }, 'Template default'), h('option', { value: 'ga' }, 'Genetic algorithm'), h('option', { value: 'es' }, 'Evolution strategy'), h('option', { value: 'neat' }, 'NEAT-style'));
   const pop = h('input', { type: 'number', value: '', placeholder: 'template default', min: '2', 'aria-label': 'Population size' });
